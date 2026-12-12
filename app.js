@@ -6,11 +6,32 @@
 (() => {
     'use strict';
 
-    const LS_CFG_KEY = 'SL_FACTS_RUNTIME_CONFIG';
     const LS_THEME_KEY = 'SL_FACTS_THEME';
+    const LS_CATS_KEY = 'SL_FACTS_CUSTOM_CATEGORIES';
+
+    const DEFAULT_CATEGORIES = [
+        'Grocery',
+        'Beverages',
+        'Biscuits & Bakery',
+        'Dairy',
+        'Snacks',
+        'Confectionery',
+        'Noodles & Pasta',
+        'Spices',
+        'Sauces & Spreads',
+        'Cooking Oils',
+        'Personal Care',
+        'Household',
+        'Baby Care',
+        'Frozen Foods',
+        'Stationery',
+        'Electronics',
+        'General'
+    ];
 
     const state = {
         products: [],
+        categories: [...DEFAULT_CATEGORIES],
         offset: 0,
         hasMore: false,
         loading: false,
@@ -29,14 +50,8 @@
     // ================= CONFIG & THEME HELPERS =================
     function getConfig() {
         const base = window.SL_FACTS_CONFIG || {};
-        let override = null;
-        try {
-            const raw = localStorage.getItem(LS_CFG_KEY);
-            if (raw) override = JSON.parse(raw);
-        } catch (e) {}
-
-        const url = String((override && override.SUPABASE_URL) || base.SUPABASE_URL || '').trim().replace(/\/rest\/v1\/?$/i, '').replace(/\/+$/, '');
-        const key = String((override && override.SUPABASE_ANON_KEY) || base.SUPABASE_ANON_KEY || '').trim();
+        const url = String(base.SUPABASE_URL || '').trim().replace(/\/rest\/v1\/?$/i, '').replace(/\/+$/, '');
+        const key = String(base.SUPABASE_ANON_KEY || '').trim();
         const isConfigured = Boolean(
             url &&
             key &&
@@ -114,23 +129,46 @@
         }, 3600);
     }
 
+    function syncModalBodyLock() {
+        const hasOpenModal = document.querySelector('.modal-backdrop.open') !== null;
+        document.body.classList.toggle('modal-open', hasOpenModal);
+    }
+
     window.openModal = function openModal(id) {
         const el = document.getElementById(id);
         if (el) el.classList.add('open');
+        syncModalBodyLock();
     };
 
     window.closeModal = function closeModal(id) {
         const el = document.getElementById(id);
         if (el) el.classList.remove('open');
+        syncModalBodyLock();
     };
 
-    // Close modal on backdrop click
+    // Close modal on backdrop click or Escape key
     document.addEventListener('click', (e) => {
         if (e.target && e.target.classList && e.target.classList.contains('modal-backdrop')) {
             if (e.target.id === 'scanner-modal') {
                 window.closeScannerModal();
             } else {
                 e.target.classList.remove('open');
+                syncModalBodyLock();
+            }
+        }
+    });
+
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+            const openModals = document.querySelectorAll('.modal-backdrop.open');
+            if (openModals.length > 0) {
+                const top = openModals[openModals.length - 1];
+                if (top.id === 'scanner-modal') {
+                    window.closeScannerModal();
+                } else {
+                    top.classList.remove('open');
+                    syncModalBodyLock();
+                }
             }
         }
     });
@@ -209,9 +247,6 @@
 
     window.reloadProducts = async function reloadProducts(reset = true) {
         const cfg = getConfig();
-        const banner = document.getElementById('setup-banner');
-        banner.style.display = cfg.isConfigured ? 'none' : 'flex';
-
         if (!cfg.isConfigured) {
             renderUnconfiguredState();
             return;
@@ -273,8 +308,120 @@
         window.reloadProducts(false);
     };
 
+    function getSavedCustomCategories() {
+        try {
+            const list = JSON.parse(localStorage.getItem(LS_CATS_KEY) || '[]');
+            return Array.isArray(list) ? list : [];
+        } catch (e) {
+            return [];
+        }
+    }
+
+    function mergeCategories(extraList = []) {
+        const seen = new Set();
+        const merged = [];
+        [...DEFAULT_CATEGORIES, ...getSavedCustomCategories(), ...extraList].forEach((c) => {
+            const clean = String(c || '').trim().replace(/\s+/g, ' ');
+            if (!clean) return;
+            const key = clean.toLowerCase();
+            if (!seen.has(key)) {
+                seen.add(key);
+                merged.push(clean);
+            }
+        });
+        state.categories = merged;
+        populateCategorySelect(document.getElementById('f-category')?.value || 'Grocery');
+        renderCategoryPills();
+    }
+
+    async function loadCategoriesFromDB() {
+        mergeCategories();
+        const cfg = getConfig();
+        if (!cfg.isConfigured) return;
+        try {
+            const { data } = await supaFetch('/rest/v1/sl_products?select=category&limit=1000', { method: 'GET' });
+            if (Array.isArray(data)) {
+                mergeCategories(data.map((r) => r && r.category));
+            }
+        } catch (e) {}
+    }
+
+    function populateCategorySelect(selectedVal = 'Grocery') {
+        const sel = document.getElementById('f-category');
+        if (!sel) return;
+        const targetLower = String(selectedVal || 'Grocery').trim().toLowerCase();
+        let matchedValue = 'Grocery';
+        const optionsHtml = state.categories.map((cat) => {
+            if (cat.toLowerCase() === targetLower) matchedValue = cat;
+            return `<option value="${escapeHtml(cat)}">${escapeHtml(cat)}</option>`;
+        }).join('');
+        sel.innerHTML = optionsHtml + '<option value="__ADD_NEW__">+ Add New Category...</option>';
+        sel.value = matchedValue;
+    }
+
+    function renderCategoryPills() {
+        const bar = document.getElementById('category-pills');
+        if (!bar) return;
+        const fixed = [
+            { val: 'ALL', label: 'All Products' },
+            { val: 'SL479', label: '🇱🇰 Sri Lanka (479)' }
+        ];
+        const fixedHtml = fixed.map((item) => {
+            const active = state.category === item.val ? 'active' : '';
+            return `<button type="button" class="pill ${active}" data-cat="${escapeHtml(item.val)}" onclick="selectCategory(this.dataset.cat, this)">${item.label}</button>`;
+        }).join('');
+        const catHtml = state.categories.map((cat) => {
+            const active = state.category === cat ? 'active' : '';
+            return `<button type="button" class="pill ${active}" data-cat="${escapeHtml(cat)}" onclick="selectCategory(this.dataset.cat, this)">${escapeHtml(cat)}</button>`;
+        }).join('');
+        bar.innerHTML = fixedHtml + catHtml;
+    }
+
+    window.toggleNewCategoryInput = function toggleNewCategoryInput(show) {
+        const wrap = document.getElementById('f-new-category-wrap');
+        const input = document.getElementById('f-new-category-input');
+        if (!wrap) return;
+        wrap.style.display = show ? 'flex' : 'none';
+        if (show && input) {
+            input.value = '';
+            setTimeout(() => input.focus(), 40);
+        } else {
+            const sel = document.getElementById('f-category');
+            if (sel && sel.value === '__ADD_NEW__') sel.value = 'Grocery';
+        }
+    };
+
+    window.handleCategorySelectChange = function handleCategorySelectChange(val) {
+        if (val === '__ADD_NEW__') {
+            window.toggleNewCategoryInput(true);
+        }
+    };
+
+    window.confirmNewCategory = function confirmNewCategory() {
+        const input = document.getElementById('f-new-category-input');
+        const raw = (input ? input.value : '').trim().replace(/\s+/g, ' ');
+        if (raw.length < 2) {
+            showToast('Category name must be at least 2 characters.', 'warn');
+            if (input) input.focus();
+            return null;
+        }
+        const existing = state.categories.find((c) => c.toLowerCase() === raw.toLowerCase());
+        const finalCat = existing || raw;
+        if (!existing) {
+            const custom = getSavedCustomCategories();
+            custom.push(finalCat);
+            localStorage.setItem(LS_CATS_KEY, JSON.stringify(custom));
+            mergeCategories([finalCat]);
+        }
+        populateCategorySelect(finalCat);
+        window.toggleNewCategoryInput(false);
+        showToast(existing ? `Selected existing category "${finalCat}"` : `Added new category "${finalCat}"`);
+        return finalCat;
+    };
+
     window.refreshAll = function refreshAll() {
         loadStats();
+        loadCategoriesFromDB();
         window.reloadProducts(true);
     };
 
@@ -283,9 +430,8 @@
         document.getElementById('products-grid').innerHTML = `
             <div class="empty-state">
                 <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#10b981" stroke-width="1.8"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
-                <h3>Ready to Connect Your SL Product Facts Database</h3>
-                <p>Run <strong>supabase-schema.sql</strong> in your new Supabase project, then connect your Project URL and Anon Key to launch the live catalog.</p>
-                <button type="button" class="btn btn-primary" onclick="openSettingsModal()">Connect Supabase Now</button>
+                <h3>Service Temporarily Unavailable</h3>
+                <p>Registry configuration is currently unavailable. Please try again later.</p>
             </div>
         `;
     }
@@ -531,15 +677,15 @@
     window.openAddModal = function openAddModal(prefillBarcode = '') {
         const cfg = getConfig();
         if (!cfg.isConfigured) {
-            window.openSettingsModal();
-            showToast('Connect your Supabase project first to add products.', 'warn');
+            showToast('Registry service is currently unavailable.', 'warn');
             return;
         }
 
         const form = document.getElementById('add-product-form');
         if (form) form.reset();
         document.getElementById('f-country').value = 'Sri Lanka';
-        document.getElementById('f-category').value = 'Grocery';
+        populateCategorySelect('Grocery');
+        window.toggleNewCategoryInput(false);
         state.compressedImageBlob = null;
         state.barcodeExists = false;
         document.getElementById('f-submit-btn').disabled = false;
@@ -737,12 +883,22 @@
             }
 
             btn.textContent = 'Registering...';
+            let chosenCategory = document.getElementById('f-category').value.trim();
+            const newCatWrap = document.getElementById('f-new-category-wrap');
+            const newCatInp = document.getElementById('f-new-category-input');
+            if ((chosenCategory === '__ADD_NEW__' || (newCatWrap && newCatWrap.style.display !== 'none')) && newCatInp && newCatInp.value.trim()) {
+                chosenCategory = window.confirmNewCategory() || newCatInp.value.trim();
+            }
+            if (!chosenCategory || chosenCategory === '__ADD_NEW__') {
+                chosenCategory = 'General';
+            }
+
             const mrpVal = parseFloat(document.getElementById('f-mrp').value);
             const payload = {
                 p_barcode: check.barcode,
                 p_name: document.getElementById('f-name').value.trim(),
                 p_brand: document.getElementById('f-brand').value.trim(),
-                p_category: document.getElementById('f-category').value.trim() || 'General',
+                p_category: chosenCategory,
                 p_size: document.getElementById('f-size').value.trim(),
                 p_unit: document.getElementById('f-unit').value || 'Pcs',
                 p_description: document.getElementById('f-desc').value.trim(),
@@ -829,7 +985,7 @@
         }
     };
 
-    // ================= API DOCS & RUNTIME SETTINGS =================
+    // ================= API DOCS =================
     window.openApiModal = function openApiModal() {
         const cfg = getConfig();
         const url = cfg.isConfigured ? cfg.SUPABASE_URL : 'https://YOUR_PROJECT_ID.supabase.co';
@@ -859,32 +1015,9 @@ Body:
         window.openModal('api-modal');
     };
 
-    window.openSettingsModal = function openSettingsModal() {
-        const cfg = getConfig();
-        document.getElementById('cfg-url').value = cfg.isConfigured ? cfg.SUPABASE_URL : '';
-        document.getElementById('cfg-key').value = cfg.isConfigured ? cfg.SUPABASE_ANON_KEY : '';
-        window.openModal('settings-modal');
-    };
-
-    window.saveRuntimeConfig = function saveRuntimeConfig(e) {
-        e.preventDefault();
-        const url = document.getElementById('cfg-url').value.trim().replace(/\/+$/, '');
-        const key = document.getElementById('cfg-key').value.trim();
-        localStorage.setItem(LS_CFG_KEY, JSON.stringify({ SUPABASE_URL: url, SUPABASE_ANON_KEY: key }));
-        window.closeModal('settings-modal');
-        showToast('Supabase connection saved in this browser!');
-        window.refreshAll();
-    };
-
-    window.resetRuntimeConfig = function resetRuntimeConfig() {
-        localStorage.removeItem(LS_CFG_KEY);
-        window.closeModal('settings-modal');
-        showToast('Reverted to config.js values.');
-        window.refreshAll();
-    };
-
     // ================= BOOTSTRAP =================
     document.addEventListener('DOMContentLoaded', () => {
+        try { localStorage.removeItem('SL_FACTS_RUNTIME_CONFIG'); } catch (e) {}
         const savedTheme = localStorage.getItem(LS_THEME_KEY) || 'dark';
         applyTheme(savedTheme);
         window.refreshAll();

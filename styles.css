@@ -81,6 +81,11 @@ body {
     overflow-x: hidden;
 }
 
+body.modal-open {
+    overflow: hidden !important;
+    height: 100vh;
+}
+
 /* Subtle ambient background mesh */
 .bg-mesh {
     position: fixed;
@@ -760,6 +765,15 @@ body {
     justify-content: center;
     padding: 18px;
     overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+}
+
+.modal-backdrop::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
 }
 
 .modal-backdrop.open {
@@ -780,9 +794,17 @@ body {
     border-radius: var(--radius-xl);
     box-shadow: var(--shadow-lg);
     overflow: hidden;
-    max-height: 92vh;
+    max-height: 90vh;
     display: flex;
     flex-direction: column;
+}
+
+.modal-card > form {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
 }
 
 .modal-card.wide {
@@ -796,6 +818,7 @@ body {
     align-items: center;
     justify-content: space-between;
     gap: 12px;
+    flex-shrink: 0;
 }
 
 .modal-header h2 {
@@ -809,7 +832,19 @@ body {
 
 .modal-body {
     padding: 22px;
+    flex: 1;
+    min-height: 0;
     overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+}
+
+.modal-body::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
 }
 
 .modal-footer {
@@ -820,6 +855,7 @@ body {
     justify-content: flex-end;
     gap: 10px;
     background: var(--bg-elevated);
+    flex-shrink: 0;
 }
 
 /* Forms */

@@ -73,8 +73,14 @@
         selectedProduct: null,
         compressedImageBlob: null,
         compressedImageExt: 'webp',
+        addOrigBlob: null,
+        addOrigExt: 'webp',
+        addOrigPreviewUrl: '',
         editCompressedImageBlob: null,
         editCompressedImageExt: 'webp',
+        editOrigBlob: null,
+        editOrigExt: 'webp',
+        editOrigImageUrl: '',
         scannerInstance: null,
         scannerTarget: 'search',
         barcodeCheckTimer: null,
@@ -731,6 +737,9 @@
 
         state.editCompressedImageBlob = null;
         state.editCompressedImageExt = 'webp';
+        state.editOrigBlob = null;
+        state.editOrigExt = 'webp';
+        state.editOrigImageUrl = safeImageUrl(p.image_url);
         const fileInp = document.getElementById('e-image-file');
         if (fileInp) fileInp.value = '';
 
@@ -771,6 +780,7 @@
         const metaEl = document.getElementById('e-image-meta');
         const existingImg = safeImageUrl(p.image_url);
         if (previewEl) {
+            previewEl.classList.remove('transparent-bg');
             previewEl.innerHTML = existingImg
                 ? `<img src="${escapeHtml(existingImg)}" alt="${escapeHtml(p.name)}" />`
                 : `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color:var(--text-muted)"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>`;
@@ -780,6 +790,7 @@
                 ? 'Current photo will be kept unless you select a new image'
                 : 'No photo yet • Click to upload a product photo';
         }
+        updatePhotoButtons('edit', { hasImage: Boolean(existingImg), canUndo: false });
 
         const btn = document.getElementById('e-submit-btn');
         if (btn) {
@@ -955,12 +966,19 @@
         window.toggleNewBrandInput(false, 'f');
         window.toggleNewCategoryInput(false, 'f');
         state.compressedImageBlob = null;
+        state.addOrigBlob = null;
+        state.addOrigPreviewUrl = '';
         state.barcodeExists = false;
         document.getElementById('f-submit-btn').disabled = false;
-        document.getElementById('f-image-preview').innerHTML = `
-            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color:var(--text-muted)"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-        `;
+        const fPreview = document.getElementById('f-image-preview');
+        if (fPreview) {
+            fPreview.classList.remove('transparent-bg');
+            fPreview.innerHTML = `
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color:var(--text-muted)"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+            `;
+        }
         document.getElementById('f-image-meta').textContent = 'JPG, PNG, WebP • Resized automatically before upload';
+        updatePhotoButtons('add', { hasImage: false, canUndo: false });
 
         const statusBox = document.getElementById('f-barcode-status');
         statusBox.className = 'barcode-status-box';
@@ -1028,6 +1046,14 @@
         }
     };
 
+    function updatePhotoButtons(mode, { hasImage, canUndo }) {
+        const prefix = mode === 'edit' ? 'e' : 'f';
+        const aiBtn = document.getElementById(`${prefix}-ai-bg-btn`);
+        const undoBtn = document.getElementById(`${prefix}-undo-bg-btn`);
+        if (aiBtn) aiBtn.style.display = hasImage ? 'inline-flex' : 'none';
+        if (undoBtn) undoBtn.style.display = canUndo ? 'inline-flex' : 'none';
+    }
+
     window.handleImageSelected = async function handleImageSelected(inputEl, mode = 'add') {
         const file = inputEl && inputEl.files && inputEl.files[0];
         if (!file) return;
@@ -1040,30 +1066,40 @@
 
         try {
             const compressed = await compressImageFile(file, cfg.IMAGE_MAX_WIDTH, cfg.IMAGE_MAX_HEIGHT, cfg.IMAGE_QUALITY);
+            const objUrl = URL.createObjectURL(compressed.blob);
             if (isEdit) {
                 state.editCompressedImageBlob = compressed.blob;
                 state.editCompressedImageExt = compressed.ext;
+                state.editOrigBlob = compressed.blob;
+                state.editOrigExt = compressed.ext;
+                state.editOrigImageUrl = objUrl;
             } else {
                 state.compressedImageBlob = compressed.blob;
                 state.compressedImageExt = compressed.ext;
+                state.addOrigBlob = compressed.blob;
+                state.addOrigExt = compressed.ext;
+                state.addOrigPreviewUrl = objUrl;
             }
             const kb = (compressed.blob.size / 1024).toFixed(1);
             metaEl.textContent = `Ready: ${compressed.width}×${compressed.height}px (${kb} KB ${compressed.ext.toUpperCase()})`;
-            const objUrl = URL.createObjectURL(compressed.blob);
+            previewEl.classList.remove('transparent-bg');
             previewEl.innerHTML = `<img src="${objUrl}" alt="Preview" />`;
+            updatePhotoButtons(mode, { hasImage: true, canUndo: false });
         } catch (err) {
             metaEl.textContent = `Image error: ${err.message}`;
             if (isEdit) state.editCompressedImageBlob = null;
             else state.compressedImageBlob = null;
+            updatePhotoButtons(mode, { hasImage: false, canUndo: false });
         }
     };
 
-    function compressImageFile(file, maxW, maxH, quality) {
+    function compressImageSource(srcOrFile, maxW, maxH, quality, preserveAlpha = true) {
         return new Promise((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onerror = () => reject(new Error('Failed to read file'));
-            reader.onload = () => {
+            const loadImg = (src) => {
                 const img = new Image();
+                if (typeof src === 'string' && /^https?:\/\//i.test(src)) {
+                    img.crossOrigin = 'anonymous';
+                }
                 img.onerror = () => reject(new Error('Unsupported image format'));
                 img.onload = () => {
                     let w = img.naturalWidth || img.width;
@@ -1076,8 +1112,12 @@
                     canvas.width = w;
                     canvas.height = h;
                     const ctx = canvas.getContext('2d');
-                    ctx.fillStyle = '#ffffff';
-                    ctx.fillRect(0, 0, w, h);
+                    if (!preserveAlpha) {
+                        ctx.fillStyle = '#ffffff';
+                        ctx.fillRect(0, 0, w, h);
+                    } else {
+                        ctx.clearRect(0, 0, w, h);
+                    }
                     ctx.drawImage(img, 0, 0, w, h);
 
                     const tryMime = (mime, ext) => {
@@ -1085,7 +1125,7 @@
                             if (blob) {
                                 resolve({ blob, ext, width: w, height: h });
                             } else if (mime === 'image/webp') {
-                                tryMime('image/jpeg', 'jpg');
+                                tryMime(preserveAlpha ? 'image/png' : 'image/jpeg', preserveAlpha ? 'png' : 'jpg');
                             } else {
                                 reject(new Error('Compression failed'));
                             }
@@ -1093,11 +1133,442 @@
                     };
                     tryMime('image/webp', 'webp');
                 };
-                img.src = reader.result;
+                img.src = src;
             };
-            reader.readAsDataURL(file);
+
+            if (typeof srcOrFile === 'string') {
+                loadImg(srcOrFile);
+                return;
+            }
+            const reader = new FileReader();
+            reader.onerror = () => reject(new Error('Failed to read file'));
+            reader.onload = () => loadImg(reader.result);
+            reader.readAsDataURL(srcOrFile);
         });
     }
+
+    function compressImageFile(file, maxW, maxH, quality) {
+        return compressImageSource(file, maxW, maxH, quality, true);
+    }
+
+    // ================= AI BACKGROUND REMOVAL (BRIA RMBG-1.4 + SMART OFFLINE CUTOUT) =================
+    async function removeImageBackgroundAI(imageInput) {
+        if (!imageInput) throw new Error('No image data provided.');
+
+        const prepareImageForAI = (srcUrl, maxDim = 1080) => new Promise((resolve, reject) => {
+            const img = new Image();
+            if (typeof srcUrl === 'string' && /^https?:\/\//i.test(srcUrl)) {
+                img.crossOrigin = 'anonymous';
+            }
+            img.onload = () => {
+                try {
+                    const origW = img.naturalWidth || img.width;
+                    const origH = img.naturalHeight || img.height;
+                    const scale = (origW > maxDim || origH > maxDim) ? Math.min(maxDim / origW, maxDim / origH) : 1;
+                    const w = Math.max(1, Math.round(origW * scale));
+                    const h = Math.max(1, Math.round(origH * scale));
+                    const c = document.createElement('canvas');
+                    c.width = w;
+                    c.height = h;
+                    c.getContext('2d').drawImage(img, 0, 0, w, h);
+                    resolve(c.toDataURL('image/png'));
+                } catch (err) {
+                    reject(err);
+                }
+            };
+            img.onerror = () => reject(new Error('Unable to read image for background removal.'));
+            img.src = srcUrl;
+        });
+
+        const trimTransparentCutout = (cutoutDataUrl, maxDim = 1080) => new Promise((resolve) => {
+            const img = new Image();
+            img.onload = () => {
+                try {
+                    const origW = img.naturalWidth || img.width;
+                    const origH = img.naturalHeight || img.height;
+                    const c = document.createElement('canvas');
+                    c.width = origW;
+                    c.height = origH;
+                    const ctx = c.getContext('2d', { willReadFrequently: true });
+                    ctx.drawImage(img, 0, 0, origW, origH);
+                    const px = ctx.getImageData(0, 0, origW, origH).data;
+
+                    let minX = origW, minY = origH, maxX = -1, maxY = -1;
+                    for (let y = 0; y < origH; y++) {
+                        const rowOff = y * origW;
+                        for (let x = 0; x < origW; x++) {
+                            if (px[(rowOff + x) * 4 + 3] > 14) {
+                                if (x < minX) minX = x;
+                                if (x > maxX) maxX = x;
+                                if (y < minY) minY = y;
+                                if (y > maxY) maxY = y;
+                            }
+                        }
+                    }
+                    if (maxX <= minX || maxY <= minY) {
+                        resolve(cutoutDataUrl);
+                        return;
+                    }
+                    const cropW = maxX - minX + 1;
+                    const cropH = maxY - minY + 1;
+                    const pad = Math.round(Math.max(cropW, cropH) * 0.04);
+                    const outW0 = cropW + pad * 2;
+                    const outH0 = cropH + pad * 2;
+                    const scale = (outW0 > maxDim || outH0 > maxDim) ? Math.min(maxDim / outW0, maxDim / outH0) : 1;
+                    const outC = document.createElement('canvas');
+                    outC.width = Math.max(1, Math.round(outW0 * scale));
+                    outC.height = Math.max(1, Math.round(outH0 * scale));
+                    outC.getContext('2d').drawImage(
+                        c, minX, minY, cropW, cropH,
+                        Math.round(pad * scale), Math.round(pad * scale),
+                        Math.round(cropW * scale), Math.round(cropH * scale)
+                    );
+                    resolve(outC.toDataURL('image/png'));
+                } catch (e) {
+                    resolve(cutoutDataUrl);
+                }
+            };
+            img.onerror = () => resolve(cutoutDataUrl);
+            img.src = cutoutDataUrl;
+        });
+
+        let dataUrl = '';
+        if (typeof imageInput === 'string' && imageInput.startsWith('data:image/')) {
+            dataUrl = imageInput;
+        } else if (imageInput instanceof Blob || imageInput instanceof File) {
+            dataUrl = await new Promise((resolve, reject) => {
+                const r = new FileReader();
+                r.onload = (e) => resolve(e.target.result);
+                r.onerror = () => reject(new Error('Failed to read image file.'));
+                r.readAsDataURL(imageInput);
+            });
+        } else if (typeof imageInput === 'string') {
+            try {
+                const resp = await fetch(imageInput, { mode: 'cors' });
+                if (resp.ok) {
+                    const b = await resp.blob();
+                    dataUrl = await new Promise((resolve, reject) => {
+                        const r = new FileReader();
+                        r.onload = (e) => resolve(e.target.result);
+                        r.onerror = () => reject(new Error('Failed to convert image.'));
+                        r.readAsDataURL(b);
+                    });
+                } else {
+                    dataUrl = imageInput;
+                }
+            } catch (e) {
+                dataUrl = imageInput;
+            }
+        }
+
+        const preparedDataUrl = await prepareImageForAI(dataUrl, 1080).catch(() => dataUrl);
+        const timeoutMs = 25000;
+
+        // 1. Try local Rupix PRO proxy if served alongside POS server (/api/remove-bg-ai)
+        if (window.location && /^https?:$/i.test(window.location.protocol)) {
+            try {
+                const ac = new AbortController();
+                const t = setTimeout(() => ac.abort(), timeoutMs);
+                try {
+                    const proxyRes = await fetch('/api/remove-bg-ai', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ image: preparedDataUrl, timeoutMs }),
+                        signal: ac.signal
+                    });
+                    if (proxyRes.ok) {
+                        const j = await proxyRes.json().catch(() => null);
+                        if (j && j.success && j.image && j.image.startsWith('data:image/')) {
+                            return { dataUrl: await trimTransparentCutout(j.image, 1080), engine: 'BRIA RMBG-1.4 AI' };
+                        }
+                    }
+                } finally {
+                    clearTimeout(t);
+                }
+            } catch (e) {}
+        }
+
+        // 2. Direct browser BRIA RMBG-1.4 Hugging Face Space (Gradio 5 API)
+        if (preparedDataUrl.startsWith('data:image/')) {
+            try {
+                const HF_BASE = 'https://briaai-bria-rmbg-1-4.hf.space';
+                const ac = new AbortController();
+                const t = setTimeout(() => ac.abort(), timeoutMs);
+                try {
+                    const parts = preparedDataUrl.split(',');
+                    const mime = parts[0].match(/:(.*?);/)?.[1] || 'image/png';
+                    const bin = atob(parts[1]);
+                    const bytes = new Uint8Array(bin.length);
+                    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                    const fd = new FormData();
+                    fd.append('files', new Blob([bytes], { type: mime }), 'product.png');
+                    const upRes = await fetch(`${HF_BASE}/gradio_api/upload`, { method: 'POST', body: fd, signal: ac.signal });
+                    if (upRes.ok) {
+                        const upJson = await upRes.json();
+                        const filePath = Array.isArray(upJson) ? upJson[0] : null;
+                        if (filePath) {
+                            const callRes = await fetch(`${HF_BASE}/gradio_api/call/run`, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ data: [{ path: filePath, meta: { _type: 'gradio.FileData' } }] }),
+                                signal: ac.signal
+                            });
+                            if (callRes.ok) {
+                                const callJson = await callRes.json();
+                                if (callJson && callJson.event_id) {
+                                    const sseRes = await fetch(`${HF_BASE}/gradio_api/call/run/${encodeURIComponent(callJson.event_id)}`, { signal: ac.signal });
+                                    if (sseRes.ok) {
+                                        const sseText = await sseRes.text();
+                                        let resultUrl = null;
+                                        let lastEv = '';
+                                        for (const line of sseText.split(/\r?\n/)) {
+                                            if (line.startsWith('event:')) lastEv = line.slice(6).trim();
+                                            else if (line.startsWith('data:') && lastEv === 'complete') {
+                                                const parsed = JSON.parse(line.slice(5).trim());
+                                                const first = Array.isArray(parsed) ? parsed[0] : null;
+                                                const cand = Array.isArray(first) ? first[0] : first;
+                                                resultUrl = cand?.url || (cand?.path ? `${HF_BASE}/gradio_api/file=${cand.path}` : null);
+                                                break;
+                                            }
+                                        }
+                                        if (resultUrl) {
+                                            const imgRes = await fetch(resultUrl, { signal: ac.signal });
+                                            if (imgRes.ok) {
+                                                const resBlob = await imgRes.blob();
+                                                const cutoutDataUrl = await new Promise((resolve) => {
+                                                    const r = new FileReader();
+                                                    r.onloadend = () => resolve(r.result);
+                                                    r.readAsDataURL(resBlob);
+                                                });
+                                                return { dataUrl: await trimTransparentCutout(cutoutDataUrl, 1080), engine: 'BRIA RMBG-1.4 AI' };
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    clearTimeout(t);
+                }
+            } catch (e) {}
+        }
+
+        // 3. Offline Smart Cutout Fallback (Canvas Border BFS Flood-Fill + Edge Feathering)
+        const localCutout = await new Promise((resolve, reject) => {
+            const img = new Image();
+            if (/^https?:\/\//i.test(preparedDataUrl)) img.crossOrigin = 'anonymous';
+            img.onload = () => {
+                try {
+                    const canvas = document.createElement('canvas');
+                    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+                    const origW = img.naturalWidth || img.width;
+                    const origH = img.naturalHeight || img.height;
+                    const scale = (origW > 900 || origH > 900) ? Math.min(900 / origW, 900 / origH) : 1;
+                    const w = Math.max(1, Math.round(origW * scale));
+                    const h = Math.max(1, Math.round(origH * scale));
+                    canvas.width = w;
+                    canvas.height = h;
+                    ctx.drawImage(img, 0, 0, w, h);
+
+                    const imgData = ctx.getImageData(0, 0, w, h);
+                    const pixels = imgData.data;
+                    const total = w * h;
+                    const colorDist = (r1, g1, b1, r2, g2, b2) => {
+                        const dr = r1 - r2, dg = g1 - g2, db = b1 - b2;
+                        return Math.sqrt((dr * dr * 0.299) + (dg * dg * 0.587) + (db * db * 0.114));
+                    };
+
+                    const samples = [];
+                    const step = Math.max(1, Math.floor(Math.min(w, h) / 60));
+                    const addSample = (pxIdx) => {
+                        if (pixels[pxIdx + 3] < 20) return;
+                        const r = pixels[pxIdx], g = pixels[pxIdx + 1], b = pixels[pxIdx + 2];
+                        for (let i = 0; i < samples.length; i++) {
+                            if (colorDist(r, g, b, samples[i].r, samples[i].g, samples[i].b) < 16) {
+                                samples[i].r = (samples[i].r * samples[i].n + r) / (samples[i].n + 1);
+                                samples[i].g = (samples[i].g * samples[i].n + g) / (samples[i].n + 1);
+                                samples[i].b = (samples[i].b * samples[i].n + b) / (samples[i].n + 1);
+                                samples[i].n++;
+                                return;
+                            }
+                        }
+                        samples.push({ r, g, b, n: 1 });
+                    };
+                    for (let x = 0; x < w; x += step) {
+                        addSample(x * 4);
+                        addSample(((h - 1) * w + x) * 4);
+                    }
+                    for (let y = 0; y < h; y += step) {
+                        addSample((y * w) * 4);
+                        addSample((y * w + (w - 1)) * 4);
+                    }
+                    samples.sort((a, b) => b.n - a.n);
+                    const bgPalette = samples.slice(0, 3);
+                    if (!bgPalette.length) {
+                        resolve(canvas.toDataURL('image/png'));
+                        return;
+                    }
+
+                    const tolerance = 28;
+                    const minBgDist = (r, g, b) => {
+                        let best = 999;
+                        for (let i = 0; i < bgPalette.length; i++) {
+                            const d = colorDist(r, g, b, bgPalette[i].r, bgPalette[i].g, bgPalette[i].b);
+                            if (d < best) best = d;
+                        }
+                        return best;
+                    };
+
+                    const mask = new Uint8Array(total).fill(255);
+                    const visited = new Uint8Array(total);
+                    const queue = new Int32Array(total);
+                    let head = 0, tail = 0;
+                    const trySeed = (idx) => {
+                        if (visited[idx]) return;
+                        const p = idx * 4;
+                        if (pixels[p + 3] < 20 || minBgDist(pixels[p], pixels[p + 1], pixels[p + 2]) <= tolerance) {
+                            visited[idx] = 1;
+                            queue[tail++] = idx;
+                        }
+                    };
+                    for (let x = 0; x < w; x++) { trySeed(x); trySeed((h - 1) * w + x); }
+                    for (let y = 0; y < h; y++) { trySeed(y * w); trySeed(y * w + (w - 1)); }
+                    while (head < tail) {
+                        const curr = queue[head++];
+                        mask[curr] = 0;
+                        const cx = curr % w, cy = Math.floor(curr / w);
+                        if (cx > 0) trySeed(curr - 1);
+                        if (cx < w - 1) trySeed(curr + 1);
+                        if (cy > 0) trySeed(curr - w);
+                        if (cy < h - 1) trySeed(curr + w);
+                    }
+
+                    const featherRadius = 2;
+                    const softMask = new Uint8Array(mask);
+                    for (let y = featherRadius; y < h - featherRadius; y++) {
+                        for (let x = featherRadius; x < w - featherRadius; x++) {
+                            const idx = y * w + x;
+                            if (mask[idx] === 255) {
+                                let bgHits = 0, totalChecks = 0;
+                                for (let dy = -featherRadius; dy <= featherRadius; dy++) {
+                                    for (let dx = -featherRadius; dx <= featherRadius; dx++) {
+                                        if (dx === 0 && dy === 0) continue;
+                                        totalChecks++;
+                                        if (mask[(y + dy) * w + (x + dx)] === 0) bgHits++;
+                                    }
+                                }
+                                if (bgHits > 0) {
+                                    const p = idx * 4;
+                                    const dist = minBgDist(pixels[p], pixels[p + 1], pixels[p + 2]);
+                                    const colorWeight = Math.min(1, Math.max(0, (dist - tolerance * 0.6) / (tolerance * 0.9)));
+                                    const edgeWeight = 1 - (bgHits / totalChecks) * 0.55;
+                                    softMask[idx] = Math.round(Math.min(1, Math.max(0.15, colorWeight * 0.65 + edgeWeight * 0.35)) * 255);
+                                }
+                            }
+                        }
+                    }
+                    for (let i = 0; i < total; i++) {
+                        pixels[i * 4 + 3] = Math.min(pixels[i * 4 + 3], softMask[i]);
+                    }
+                    ctx.putImageData(imgData, 0, 0);
+                    resolve(canvas.toDataURL('image/png'));
+                } catch (err) {
+                    reject(err);
+                }
+            };
+            img.onerror = () => reject(new Error('Unable to read image.'));
+            img.src = preparedDataUrl;
+        });
+
+        return { dataUrl: await trimTransparentCutout(localCutout, 1080), engine: 'Offline Smart Cutout' };
+    }
+
+    window.removePhotoBackground = async function removePhotoBackground(mode = 'add') {
+        const isEdit = mode === 'edit';
+        const prefix = isEdit ? 'e' : 'f';
+        const btn = document.getElementById(`${prefix}-ai-bg-btn`);
+        const btnTxt = document.getElementById(`${prefix}-ai-bg-text`);
+        const metaEl = document.getElementById(`${prefix}-image-meta`);
+        const previewEl = document.getElementById(`${prefix}-image-preview`);
+
+        const sourceInput = isEdit
+            ? (state.editCompressedImageBlob || state.editOrigImageUrl || safeImageUrl(state.selectedProduct?.image_url))
+            : (state.compressedImageBlob || state.addOrigPreviewUrl);
+
+        if (!sourceInput) {
+            showToast('Please choose a product photo first.', 'warn');
+            return;
+        }
+
+        if (btn) btn.disabled = true;
+        if (btnTxt) btnTxt.innerHTML = '<span style="display:inline-block; animation:aiSpin 0.8s linear infinite;">&#10022;</span> Removing...';
+
+        try {
+            const result = await removeImageBackgroundAI(sourceInput);
+            const cfg = getConfig();
+            const compressed = await compressImageSource(result.dataUrl, cfg.IMAGE_MAX_WIDTH, cfg.IMAGE_MAX_HEIGHT, cfg.IMAGE_QUALITY, true);
+            const objUrl = URL.createObjectURL(compressed.blob);
+
+            if (isEdit) {
+                state.editCompressedImageBlob = compressed.blob;
+                state.editCompressedImageExt = compressed.ext;
+            } else {
+                state.compressedImageBlob = compressed.blob;
+                state.compressedImageExt = compressed.ext;
+            }
+
+            if (previewEl) {
+                previewEl.classList.add('transparent-bg');
+                previewEl.innerHTML = `<img src="${objUrl}" alt="Cutout Preview" />`;
+            }
+            const kb = (compressed.blob.size / 1024).toFixed(1);
+            if (metaEl) metaEl.textContent = `BG Removed (${result.engine}): ${compressed.width}×${compressed.height}px (${kb} KB ${compressed.ext.toUpperCase()})`;
+            updatePhotoButtons(mode, { hasImage: true, canUndo: true });
+            showToast(`Background removed cleanly using ${result.engine}!`);
+        } catch (err) {
+            showToast(`BG removal failed: ${err.message}`, 'error');
+        } finally {
+            if (btn) btn.disabled = false;
+            if (btnTxt) btnTxt.innerHTML = '&#10022; AI Remove BG';
+        }
+    };
+
+    window.restoreOriginalPhoto = function restoreOriginalPhoto(mode = 'add') {
+        const isEdit = mode === 'edit';
+        const prefix = isEdit ? 'e' : 'f';
+        const metaEl = document.getElementById(`${prefix}-image-meta`);
+        const previewEl = document.getElementById(`${prefix}-image-preview`);
+
+        if (isEdit) {
+            state.editCompressedImageBlob = state.editOrigBlob;
+            state.editCompressedImageExt = state.editOrigExt || 'webp';
+            const src = state.editOrigImageUrl;
+            if (previewEl) {
+                previewEl.classList.remove('transparent-bg');
+                if (src) previewEl.innerHTML = `<img src="${escapeHtml(src)}" alt="Original Preview" />`;
+            }
+            if (metaEl) {
+                metaEl.textContent = state.editOrigBlob
+                    ? `Restored original upload (${(state.editOrigBlob.size / 1024).toFixed(1)} KB)`
+                    : 'Restored original product photo';
+            }
+            updatePhotoButtons('edit', { hasImage: Boolean(src), canUndo: false });
+        } else {
+            state.compressedImageBlob = state.addOrigBlob;
+            state.compressedImageExt = state.addOrigExt || 'webp';
+            const src = state.addOrigPreviewUrl;
+            if (previewEl) {
+                previewEl.classList.remove('transparent-bg');
+                if (src) previewEl.innerHTML = `<img src="${src}" alt="Original Preview" />`;
+            }
+            if (metaEl && state.addOrigBlob) {
+                metaEl.textContent = `Restored original (${(state.addOrigBlob.size / 1024).toFixed(1)} KB)`;
+            }
+            updatePhotoButtons('add', { hasImage: Boolean(src), canUndo: false });
+        }
+        showToast('Restored original photo.');
+    };
 
     async function uploadProductImage(barcode, blob, ext) {
         const cfg = getConfig();

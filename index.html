@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="styles.css?v=3" />
     <!-- Optional Camera Barcode Scanner (loads asynchronously; manual search works even offline/blocked) -->
     <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
 </head>
@@ -210,13 +210,21 @@
 
                         <div class="form-group">
                             <label for="f-brand">Brand</label>
-                            <input type="text" id="f-brand" class="form-control" placeholder="e.g. Maliban, Munchee, Anchor" maxlength="100" />
+                            <div style="display: flex; gap: 6px;">
+                                <select id="f-brand" class="form-control" data-searchable="1" onchange="handleBrandSelectChange(this.value, 'f')"></select>
+                                <button type="button" class="btn btn-ghost" onclick="toggleNewBrandInput(true, 'f')" title="Add New Brand" style="padding: 8px 12px;">+ New</button>
+                            </div>
+                            <div id="f-new-brand-wrap" style="display: none; gap: 6px; margin-top: 6px;">
+                                <input type="text" id="f-new-brand-input" class="form-control" placeholder="Enter new brand..." maxlength="100" onkeydown="if(event.key==='Enter'){event.preventDefault();confirmNewBrand('f');}" />
+                                <button type="button" class="btn btn-primary" onclick="confirmNewBrand('f')" style="padding: 8px 12px;">Add</button>
+                                <button type="button" class="btn btn-ghost" onclick="toggleNewBrandInput(false, 'f')" style="padding: 8px 10px;">&times;</button>
+                            </div>
                         </div>
 
                         <div class="form-group">
                             <label for="f-category">Category *</label>
                             <div style="display: flex; gap: 6px;">
-                                <select id="f-category" class="form-control" onchange="handleCategorySelectChange(this.value)" required></select>
+                                <select id="f-category" class="form-control" data-searchable="1" onchange="handleCategorySelectChange(this.value)" required></select>
                                 <button type="button" class="btn btn-ghost" onclick="toggleNewCategoryInput(true)" title="Add New Category" style="padding: 8px 12px;">+ New</button>
                             </div>
                             <div id="f-new-category-wrap" style="display: none; gap: 6px; margin-top: 6px;">
@@ -291,16 +299,141 @@
                 <button type="button" class="btn btn-ghost btn-icon" onclick="closeModal('detail-modal')" aria-label="Close">&times;</button>
             </div>
             <div class="modal-body" id="detail-body"></div>
-            <div class="modal-footer" style="justify-content: space-between;">
-                <button type="button" class="btn btn-ghost" id="d-report-btn" onclick="openReportFromDetail()">
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2.2"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
-                    Report Wrong Info
-                </button>
+            <div class="modal-footer" style="justify-content: space-between; flex-wrap: wrap; gap: 10px;">
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button type="button" class="btn btn-ghost" id="d-report-btn" onclick="openReportFromDetail()">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2.2"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
+                        Report Wrong Info
+                    </button>
+                    <button type="button" class="btn btn-ghost" id="d-edit-btn" onclick="openEditFromDetail()">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2.2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                        Edit Details
+                    </button>
+                </div>
                 <div style="display:flex; gap:10px;">
                     <button type="button" class="btn btn-ghost" onclick="copyDetailBarcode()">Copy Barcode</button>
                     <button type="button" class="btn btn-primary" onclick="closeModal('detail-modal')">Done</button>
                 </div>
             </div>
+        </div>
+    </div>
+
+    <!-- ================= EDIT PRODUCT DETAILS MODAL (BARCODE LOCKED) ================= -->
+    <div id="edit-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="edit-modal-title">
+        <div class="modal-card">
+            <div class="modal-header">
+                <h2 id="edit-modal-title">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2.3"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                    Edit Product Details
+                </h2>
+                <button type="button" class="btn btn-ghost btn-icon" onclick="closeModal('edit-modal')" aria-label="Close">&times;</button>
+            </div>
+            <form id="edit-product-form" onsubmit="submitEditProduct(event)">
+                <div class="modal-body">
+                    <div style="background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 10px; padding: 10px 12px; margin-bottom: 14px; font-size: 0.8rem; color: var(--text-secondary); line-height: 1.45;">
+                        <strong style="color: #38bdf8;">POS Sync Policy:</strong> Editing updates SL Product Facts for <strong>new</strong> products added later. Existing products already saved in POS terminals will not be overwritten.
+                    </div>
+                    <div class="form-grid">
+                        <div class="form-group full">
+                            <label for="e-barcode">Barcode (Locked &mdash; Cannot be changed)</label>
+                            <div style="display: flex; align-items: center; gap: 8px;">
+                                <input
+                                    type="text"
+                                    id="e-barcode"
+                                    class="form-control"
+                                    readonly
+                                    disabled
+                                    style="font-family: var(--font-mono); opacity: 0.78; cursor: not-allowed;"
+                                />
+                                <span class="badge badge-source" style="white-space: nowrap;">🔒 Locked</span>
+                            </div>
+                        </div>
+
+                        <div class="form-group full">
+                            <label for="e-name">Product Name *</label>
+                            <input type="text" id="e-name" class="form-control" placeholder="e.g. Maliban Cream Cracker 490g" required minlength="2" maxlength="180" />
+                        </div>
+
+                        <div class="form-group">
+                            <label for="e-brand">Brand</label>
+                            <div style="display: flex; gap: 6px;">
+                                <select id="e-brand" class="form-control" data-searchable="1" onchange="handleBrandSelectChange(this.value, 'e')"></select>
+                                <button type="button" class="btn btn-ghost" onclick="toggleNewBrandInput(true, 'e')" title="Add New Brand" style="padding: 8px 12px;">+ New</button>
+                            </div>
+                            <div id="e-new-brand-wrap" style="display: none; gap: 6px; margin-top: 6px;">
+                                <input type="text" id="e-new-brand-input" class="form-control" placeholder="Enter new brand..." maxlength="100" onkeydown="if(event.key==='Enter'){event.preventDefault();confirmNewBrand('e');}" />
+                                <button type="button" class="btn btn-primary" onclick="confirmNewBrand('e')" style="padding: 8px 12px;">Add</button>
+                                <button type="button" class="btn btn-ghost" onclick="toggleNewBrandInput(false, 'e')" style="padding: 8px 10px;">&times;</button>
+                            </div>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="e-category">Category *</label>
+                            <div style="display: flex; gap: 6px;">
+                                <select id="e-category" class="form-control" data-searchable="1" onchange="handleCategorySelectChange(this.value, 'e')" required></select>
+                                <button type="button" class="btn btn-ghost" onclick="toggleNewCategoryInput(true, 'e')" title="Add New Category" style="padding: 8px 12px;">+ New</button>
+                            </div>
+                            <div id="e-new-category-wrap" style="display: none; gap: 6px; margin-top: 6px;">
+                                <input type="text" id="e-new-category-input" class="form-control" placeholder="Enter new category..." maxlength="60" onkeydown="if(event.key==='Enter'){event.preventDefault();confirmNewCategory('e');}" />
+                                <button type="button" class="btn btn-primary" onclick="confirmNewCategory('e')" style="padding: 8px 12px;">Add</button>
+                                <button type="button" class="btn btn-ghost" onclick="toggleNewCategoryInput(false, 'e')" style="padding: 8px 10px;">&times;</button>
+                            </div>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="e-size">Pack Size / Weight</label>
+                            <input type="text" id="e-size" class="form-control" placeholder="e.g. 490g, 1L, 500ml" maxlength="60" />
+                        </div>
+
+                        <div class="form-group">
+                            <label for="e-unit">Default POS Unit</label>
+                            <select id="e-unit" class="form-control">
+                                <option value="Pcs">Pcs</option>
+                                <option value="Pack">Pack</option>
+                                <option value="Bottle">Bottle</option>
+                                <option value="Box">Box</option>
+                                <option value="g">g</option>
+                                <option value="kg">kg</option>
+                                <option value="ml">ml</option>
+                                <option value="L">L</option>
+                            </select>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="e-mrp">Printed MRP (Rs. &mdash; Optional)</label>
+                            <input type="number" id="e-mrp" class="form-control" placeholder="Optional reference MRP" min="0" step="0.01" />
+                        </div>
+
+                        <div class="form-group">
+                            <label for="e-country">Market / Origin</label>
+                            <input type="text" id="e-country" class="form-control" value="Sri Lanka" maxlength="60" />
+                        </div>
+
+                        <div class="form-group full">
+                            <label>Product Photo (Optional &mdash; leave unchanged or upload a new photo)</label>
+                            <label class="dropzone" for="e-image-file">
+                                <div class="dropzone-preview" id="e-image-preview">
+                                    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color:var(--text-muted)"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                                </div>
+                                <div>
+                                    <div style="font-weight:700; font-size:0.9rem;">Click to replace product photo</div>
+                                    <div id="e-image-meta" style="font-size:0.78rem; color:var(--text-secondary); margin-top:3px;">Current photo will be kept unless you select a new image</div>
+                                </div>
+                            </label>
+                            <input type="file" id="e-image-file" accept="image/*" style="display:none;" onchange="handleImageSelected(this, 'edit')" />
+                        </div>
+
+                        <div class="form-group full">
+                            <label for="e-desc">Notes / Description (Optional)</label>
+                            <textarea id="e-desc" class="form-control" rows="2" placeholder="Flavor, variant, ingredients, or packaging note..." maxlength="500"></textarea>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-ghost" onclick="closeModal('edit-modal')">Cancel</button>
+                    <button type="submit" class="btn btn-primary" id="e-submit-btn">Save Changes</button>
+                </div>
+            </form>
         </div>
     </div>
 
@@ -391,7 +524,7 @@
 
     <div class="toast-container" id="toast-container"></div>
 
-    <script src="config.js"></script>
-    <script src="app.js"></script>
+    <script src="config.js?v=3"></script>
+    <script src="app.js?v=3"></script>
 </body>
 </html>

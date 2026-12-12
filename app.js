@@ -8,6 +8,7 @@
 
     const LS_THEME_KEY = 'SL_FACTS_THEME';
     const LS_CATS_KEY = 'SL_FACTS_CUSTOM_CATEGORIES';
+    const LS_BRANDS_KEY = 'SL_FACTS_CUSTOM_BRANDS';
 
     const DEFAULT_CATEGORIES = [
         'Grocery',
@@ -29,9 +30,40 @@
         'General'
     ];
 
+    const DEFAULT_BRANDS = [
+        'Maliban',
+        'Munchee',
+        'Anchor',
+        'Ratthi',
+        'Nestomalt',
+        'Milo',
+        'Nescafe',
+        'Maggi',
+        'Prima',
+        'Kist',
+        'MD',
+        'Elephant House',
+        'Kotmale',
+        'Highland',
+        'Ambewela',
+        'Astra',
+        'Sunlight',
+        'Lifebuoy',
+        'Signal',
+        'Clogard',
+        'Lux',
+        'Sunsilk',
+        'Dettol',
+        'Harpic',
+        'Coca-Cola',
+        'Pepsi',
+        'Sprite'
+    ];
+
     const state = {
         products: [],
         categories: [...DEFAULT_CATEGORIES],
+        brands: [...DEFAULT_BRANDS],
         offset: 0,
         hasMore: false,
         loading: false,
@@ -41,6 +73,8 @@
         selectedProduct: null,
         compressedImageBlob: null,
         compressedImageExt: 'webp',
+        editCompressedImageBlob: null,
+        editCompressedImageExt: 'webp',
         scannerInstance: null,
         scannerTarget: 'search',
         barcodeCheckTimer: null,
@@ -146,20 +180,14 @@
         syncModalBodyLock();
     };
 
-    // Close modal on backdrop click or Escape key
-    document.addEventListener('click', (e) => {
-        if (e.target && e.target.classList && e.target.classList.contains('modal-backdrop')) {
-            if (e.target.id === 'scanner-modal') {
-                window.closeScannerModal();
-            } else {
-                e.target.classList.remove('open');
-                syncModalBodyLock();
-            }
-        }
-    });
+    // Modals close strictly via explicit Close / Cancel / Done buttons (or Escape key), never on outside backdrop click
 
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
+            if (activePortalInfo) {
+                closeActivePremiumSelect();
+                return;
+            }
             const openModals = document.querySelectorAll('.modal-backdrop.open');
             if (openModals.length > 0) {
                 const top = openModals[openModals.length - 1];
@@ -308,20 +336,20 @@
         window.reloadProducts(false);
     };
 
-    function getSavedCustomCategories() {
+    function getSavedCustomList(lsKey) {
         try {
-            const list = JSON.parse(localStorage.getItem(LS_CATS_KEY) || '[]');
+            const list = JSON.parse(localStorage.getItem(lsKey) || '[]');
             return Array.isArray(list) ? list : [];
         } catch (e) {
             return [];
         }
     }
 
-    function mergeCategories(extraList = []) {
+    function buildMergedList(defaults, lsKey, extraList = [], sortAlpha = false) {
         const seen = new Set();
         const merged = [];
-        [...DEFAULT_CATEGORIES, ...getSavedCustomCategories(), ...extraList].forEach((c) => {
-            const clean = String(c || '').trim().replace(/\s+/g, ' ');
+        [...defaults, ...getSavedCustomList(lsKey), ...extraList].forEach((item) => {
+            const clean = String(item || '').trim().replace(/\s+/g, ' ');
             if (!clean) return;
             const key = clean.toLowerCase();
             if (!seen.has(key)) {
@@ -329,34 +357,73 @@
                 merged.push(clean);
             }
         });
-        state.categories = merged;
-        populateCategorySelect(document.getElementById('f-category')?.value || 'Grocery');
+        if (sortAlpha) merged.sort((a, b) => a.localeCompare(b));
+        return merged;
+    }
+
+    function mergeCategories(extraList = []) {
+        state.categories = buildMergedList(DEFAULT_CATEGORIES, LS_CATS_KEY, extraList, false);
+        populateCategorySelect(document.getElementById('f-category')?.value || 'Grocery', 'f-category');
+        populateCategorySelect(document.getElementById('e-category')?.value || 'Grocery', 'e-category');
         renderCategoryPills();
+    }
+
+    function mergeBrands(extraList = []) {
+        state.brands = buildMergedList(DEFAULT_BRANDS, LS_BRANDS_KEY, extraList, true);
+        populateBrandSelect(document.getElementById('f-brand')?.value || '', 'f-brand');
+        populateBrandSelect(document.getElementById('e-brand')?.value || '', 'e-brand');
     }
 
     async function loadCategoriesFromDB() {
         mergeCategories();
+        mergeBrands();
         const cfg = getConfig();
         if (!cfg.isConfigured) return;
         try {
-            const { data } = await supaFetch('/rest/v1/sl_products?select=category&limit=1000', { method: 'GET' });
+            const { data } = await supaFetch('/rest/v1/sl_products?select=category,brand&limit=1000', { method: 'GET' });
             if (Array.isArray(data)) {
                 mergeCategories(data.map((r) => r && r.category));
+                mergeBrands(data.map((r) => r && r.brand));
             }
         } catch (e) {}
     }
 
-    function populateCategorySelect(selectedVal = 'Grocery') {
-        const sel = document.getElementById('f-category');
+    function populateTaxonomySelect({ list, selectedVal, defaultVal, selectId, emptyLabel, addLabel }) {
+        const sel = document.getElementById(selectId);
         if (!sel) return;
-        const targetLower = String(selectedVal || 'Grocery').trim().toLowerCase();
-        let matchedValue = 'Grocery';
-        const optionsHtml = state.categories.map((cat) => {
-            if (cat.toLowerCase() === targetLower) matchedValue = cat;
-            return `<option value="${escapeHtml(cat)}">${escapeHtml(cat)}</option>`;
+        const rawTarget = String(selectedVal ?? defaultVal).trim();
+        const targetLower = rawTarget.toLowerCase();
+        let matchedValue = defaultVal;
+        const emptyOpt = emptyLabel ? `<option value="">${escapeHtml(emptyLabel)}</option>` : '';
+        const optionsHtml = list.map((item) => {
+            if (targetLower && item.toLowerCase() === targetLower) matchedValue = item;
+            return `<option value="${escapeHtml(item)}">${escapeHtml(item)}</option>`;
         }).join('');
-        sel.innerHTML = optionsHtml + '<option value="__ADD_NEW__">+ Add New Category...</option>';
+        sel.innerHTML = emptyOpt + optionsHtml + `<option value="__ADD_NEW__">${escapeHtml(addLabel)}</option>`;
         sel.value = matchedValue;
+        refreshPremiumSelect(sel);
+    }
+
+    function populateCategorySelect(selectedVal = 'Grocery', selectId = 'f-category') {
+        populateTaxonomySelect({
+            list: state.categories,
+            selectedVal,
+            defaultVal: 'Grocery',
+            selectId,
+            emptyLabel: '',
+            addLabel: '+ Add New Category...'
+        });
+    }
+
+    function populateBrandSelect(selectedVal = '', selectId = 'f-brand') {
+        populateTaxonomySelect({
+            list: state.brands,
+            selectedVal,
+            defaultVal: '',
+            selectId,
+            emptyLabel: '— No Brand / Unbranded —',
+            addLabel: '+ Add New Brand...'
+        });
     }
 
     function renderCategoryPills() {
@@ -377,47 +444,70 @@
         bar.innerHTML = fixedHtml + catHtml;
     }
 
-    window.toggleNewCategoryInput = function toggleNewCategoryInput(show) {
-        const wrap = document.getElementById('f-new-category-wrap');
-        const input = document.getElementById('f-new-category-input');
+    function toggleNewTaxonomyInput(kind, show, prefix = 'f') {
+        const isBrand = kind === 'brand';
+        const wrap = document.getElementById(`${prefix}-new-${kind}-wrap`);
+        const input = document.getElementById(`${prefix}-new-${kind}-input`);
         if (!wrap) return;
         wrap.style.display = show ? 'flex' : 'none';
         if (show && input) {
             input.value = '';
             setTimeout(() => input.focus(), 40);
         } else {
-            const sel = document.getElementById('f-category');
-            if (sel && sel.value === '__ADD_NEW__') sel.value = 'Grocery';
+            const sel = document.getElementById(`${prefix}-${kind}`);
+            if (sel && sel.value === '__ADD_NEW__') {
+                sel.value = isBrand ? '' : 'Grocery';
+                refreshPremiumSelect(sel);
+            }
         }
-    };
+    }
 
-    window.handleCategorySelectChange = function handleCategorySelectChange(val) {
-        if (val === '__ADD_NEW__') {
-            window.toggleNewCategoryInput(true);
-        }
-    };
-
-    window.confirmNewCategory = function confirmNewCategory() {
-        const input = document.getElementById('f-new-category-input');
+    function confirmNewTaxonomy(kind, prefix = 'f') {
+        const isBrand = kind === 'brand';
+        const input = document.getElementById(`${prefix}-new-${kind}-input`);
         const raw = (input ? input.value : '').trim().replace(/\s+/g, ' ');
         if (raw.length < 2) {
-            showToast('Category name must be at least 2 characters.', 'warn');
+            showToast(`${isBrand ? 'Brand' : 'Category'} name must be at least 2 characters.`, 'warn');
             if (input) input.focus();
             return null;
         }
-        const existing = state.categories.find((c) => c.toLowerCase() === raw.toLowerCase());
-        const finalCat = existing || raw;
+        const list = isBrand ? state.brands : state.categories;
+        const lsKey = isBrand ? LS_BRANDS_KEY : LS_CATS_KEY;
+        const existing = list.find((item) => item.toLowerCase() === raw.toLowerCase());
+        const finalVal = existing || raw;
         if (!existing) {
-            const custom = getSavedCustomCategories();
-            custom.push(finalCat);
-            localStorage.setItem(LS_CATS_KEY, JSON.stringify(custom));
-            mergeCategories([finalCat]);
+            const custom = getSavedCustomList(lsKey);
+            custom.push(finalVal);
+            localStorage.setItem(lsKey, JSON.stringify(custom));
+            if (isBrand) mergeBrands([finalVal]);
+            else mergeCategories([finalVal]);
         }
-        populateCategorySelect(finalCat);
-        window.toggleNewCategoryInput(false);
-        showToast(existing ? `Selected existing category "${finalCat}"` : `Added new category "${finalCat}"`);
-        return finalCat;
-    };
+        if (isBrand) populateBrandSelect(finalVal, `${prefix}-brand`);
+        else populateCategorySelect(finalVal, `${prefix}-category`);
+        toggleNewTaxonomyInput(kind, false, prefix);
+        showToast(existing ? `Selected existing ${kind} "${finalVal}"` : `Added new ${kind} "${finalVal}"`);
+        return finalVal;
+    }
+
+    function resolveTaxonomyValue(kind, prefix = 'f', fallback = '') {
+        const selEl = document.getElementById(`${prefix}-${kind}`);
+        const wrap = document.getElementById(`${prefix}-new-${kind}-wrap`);
+        const inp = document.getElementById(`${prefix}-new-${kind}-input`);
+        let chosen = (selEl ? selEl.value : '').trim();
+        if ((chosen === '__ADD_NEW__' || (wrap && wrap.style.display !== 'none')) && inp && inp.value.trim()) {
+            chosen = confirmNewTaxonomy(kind, prefix) || inp.value.trim();
+        }
+        if (!chosen || chosen === '__ADD_NEW__') return fallback;
+        return chosen;
+    }
+
+    window.toggleNewCategoryInput = (show, prefix = 'f') => toggleNewTaxonomyInput('category', show, prefix);
+    window.handleCategorySelectChange = (val, prefix = 'f') => { if (val === '__ADD_NEW__') toggleNewTaxonomyInput('category', true, prefix); };
+    window.confirmNewCategory = (prefix = 'f') => confirmNewTaxonomy('category', prefix);
+
+    window.toggleNewBrandInput = (show, prefix = 'f') => toggleNewTaxonomyInput('brand', show, prefix);
+    window.handleBrandSelectChange = (val, prefix = 'f') => { if (val === '__ADD_NEW__') toggleNewTaxonomyInput('brand', true, prefix); };
+    window.confirmNewBrand = (prefix = 'f') => confirmNewTaxonomy('brand', prefix);
 
     window.refreshAll = function refreshAll() {
         loadStats();
@@ -563,9 +653,8 @@
         return `<svg viewBox="0 0 ${x} 48" preserveAspectRatio="none" aria-hidden="true">${bars.join('')}</svg>`;
     }
 
-    // ================= PRODUCT DETAIL & REPORT =================
-    window.openProductDetail = function openProductDetail(idx) {
-        const p = state.products[idx];
+    // ================= PRODUCT DETAIL, EDIT & REPORT =================
+    function renderProductDetailModal(p) {
         if (!p) return;
         state.selectedProduct = p;
 
@@ -627,7 +716,183 @@
                 </div>
             </div>
         `;
+    }
+
+    window.openProductDetail = function openProductDetail(idx) {
+        const p = state.products[idx];
+        if (!p) return;
+        renderProductDetailModal(p);
         window.openModal('detail-modal');
+    };
+
+    window.openEditFromDetail = function openEditFromDetail() {
+        const p = state.selectedProduct;
+        if (!p) return;
+
+        state.editCompressedImageBlob = null;
+        state.editCompressedImageExt = 'webp';
+        const fileInp = document.getElementById('e-image-file');
+        if (fileInp) fileInp.value = '';
+
+        document.getElementById('e-barcode').value = p.barcode || '';
+        document.getElementById('e-name').value = p.name || '';
+        document.getElementById('e-size').value = p.size || '';
+        document.getElementById('e-mrp').value = (p.mrp !== null && p.mrp !== undefined && Number(p.mrp) > 0) ? String(p.mrp) : '';
+        document.getElementById('e-country').value = p.country || 'Sri Lanka';
+        document.getElementById('e-desc').value = p.description || '';
+
+        const brandVal = String(p.brand || '').trim();
+        if (brandVal && !state.brands.some(b => b.toLowerCase() === brandVal.toLowerCase())) {
+            mergeBrands([brandVal]);
+        }
+        populateBrandSelect(brandVal, 'e-brand');
+        window.toggleNewBrandInput(false, 'e');
+
+        const catVal = p.category || 'General';
+        if (catVal && !state.categories.some(c => c.toLowerCase() === catVal.toLowerCase())) {
+            mergeCategories([catVal]);
+        }
+        populateCategorySelect(catVal, 'e-category');
+        window.toggleNewCategoryInput(false, 'e');
+
+        const unitSel = document.getElementById('e-unit');
+        if (unitSel) {
+            const targetUnit = String(p.unit || 'Pcs').trim();
+            const hasOpt = Array.from(unitSel.options).some(o => o.value.toLowerCase() === targetUnit.toLowerCase());
+            if (hasOpt) {
+                unitSel.value = Array.from(unitSel.options).find(o => o.value.toLowerCase() === targetUnit.toLowerCase()).value;
+            } else {
+                unitSel.value = 'Pcs';
+            }
+            refreshPremiumSelect(unitSel);
+        }
+
+        const previewEl = document.getElementById('e-image-preview');
+        const metaEl = document.getElementById('e-image-meta');
+        const existingImg = safeImageUrl(p.image_url);
+        if (previewEl) {
+            previewEl.innerHTML = existingImg
+                ? `<img src="${escapeHtml(existingImg)}" alt="${escapeHtml(p.name)}" />`
+                : `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color:var(--text-muted)"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>`;
+        }
+        if (metaEl) {
+            metaEl.textContent = existingImg
+                ? 'Current photo will be kept unless you select a new image'
+                : 'No photo yet • Click to upload a product photo';
+        }
+
+        const btn = document.getElementById('e-submit-btn');
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = 'Save Changes';
+        }
+
+        window.openModal('edit-modal');
+        setTimeout(() => document.getElementById('e-name')?.focus(), 90);
+    };
+
+    window.submitEditProduct = async function submitEditProduct(e) {
+        e.preventDefault();
+        const p = state.selectedProduct;
+        if (!p || !p.barcode) return;
+
+        // Always enforce locked barcode from selectedProduct (never trust mutable input)
+        const lockedBarcode = String(p.barcode).trim();
+        const btn = document.getElementById('e-submit-btn');
+        btn.disabled = true;
+        btn.textContent = 'Saving...';
+
+        try {
+            let newImageUrl = null;
+            if (state.editCompressedImageBlob) {
+                btn.textContent = 'Uploading photo...';
+                newImageUrl = await uploadProductImage(lockedBarcode, state.editCompressedImageBlob, state.editCompressedImageExt);
+            }
+
+            const chosenCategory = resolveTaxonomyValue('category', 'e', 'General');
+            const cleanBrand = resolveTaxonomyValue('brand', 'e', '');
+
+            const mrpVal = parseFloat(document.getElementById('e-mrp').value);
+            const cleanName = document.getElementById('e-name').value.trim();
+            const cleanSize = document.getElementById('e-size').value.trim();
+            const cleanUnit = document.getElementById('e-unit').value || 'Pcs';
+            const cleanDesc = document.getElementById('e-desc').value.trim();
+            const cleanCountry = document.getElementById('e-country').value.trim() || 'Sri Lanka';
+            const cleanMrp = Number.isFinite(mrpVal) && mrpVal > 0 ? mrpVal : null;
+
+            btn.textContent = 'Updating...';
+            let updatedProduct = null;
+
+            try {
+                const { data: rpcRes } = await supaFetch('/rest/v1/rpc/update_sl_product', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        p_barcode: lockedBarcode,
+                        p_name: cleanName,
+                        p_brand: cleanBrand,
+                        p_category: chosenCategory,
+                        p_size: cleanSize,
+                        p_unit: cleanUnit,
+                        p_description: cleanDesc,
+                        p_image_url: newImageUrl,
+                        p_mrp: cleanMrp,
+                        p_country: cleanCountry
+                    })
+                });
+                if (rpcRes && rpcRes.ok && rpcRes.product) {
+                    updatedProduct = rpcRes.product;
+                } else {
+                    throw new Error((rpcRes && rpcRes.message) || 'Update rejected');
+                }
+            } catch (rpcErr) {
+                // Fallback to direct PATCH if RLS permits, otherwise inform admin to run supabase-enable-edit.sql
+                if (rpcErr.status === 404 || String(rpcErr.message || '').includes('PGRST202') || String(rpcErr.message || '').includes('update_sl_product')) {
+                    const patchBody = {
+                        name: cleanName,
+                        brand: cleanBrand,
+                        category: chosenCategory,
+                        size: cleanSize,
+                        unit: cleanUnit,
+                        description: cleanDesc,
+                        mrp: cleanMrp,
+                        country: cleanCountry
+                    };
+                    if (newImageUrl) patchBody.image_url = newImageUrl;
+                    const { data: patchRows } = await supaFetch(`/rest/v1/sl_products?barcode=eq.${encodeURIComponent(lockedBarcode)}`, {
+                        method: 'PATCH',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Prefer': 'return=representation'
+                        },
+                        body: JSON.stringify(patchBody)
+                    });
+                    if (Array.isArray(patchRows) && patchRows.length > 0) {
+                        updatedProduct = patchRows[0];
+                    } else {
+                        throw new Error('Edit permission not enabled in Supabase yet. Run sl-product-facts/supabase-enable-edit.sql in Supabase SQL Editor once.');
+                    }
+                } else {
+                    throw rpcErr;
+                }
+            }
+
+            const idx = state.products.findIndex(item => String(item.barcode) === lockedBarcode);
+            if (idx !== -1) {
+                state.products[idx] = updatedProduct;
+            }
+            renderProductDetailModal(updatedProduct);
+            renderProducts();
+            loadStats();
+            loadCategoriesFromDB();
+            window.closeModal('edit-modal');
+            showToast(`Updated "${updatedProduct.name}"! New POS additions will receive these details.`);
+        } catch (err) {
+            showToast(`Update failed: ${err.message}`, 'error');
+        } finally {
+            btn.disabled = false;
+            btn.textContent = 'Save Changes';
+        }
     };
 
     window.copyDetailBarcode = async function copyDetailBarcode() {
@@ -684,8 +949,11 @@
         const form = document.getElementById('add-product-form');
         if (form) form.reset();
         document.getElementById('f-country').value = 'Sri Lanka';
-        populateCategorySelect('Grocery');
-        window.toggleNewCategoryInput(false);
+        populateBrandSelect('', 'f-brand');
+        populateCategorySelect('Grocery', 'f-category');
+        refreshPremiumSelect(document.getElementById('f-unit'));
+        window.toggleNewBrandInput(false, 'f');
+        window.toggleNewCategoryInput(false, 'f');
         state.compressedImageBlob = null;
         state.barcodeExists = false;
         document.getElementById('f-submit-btn').disabled = false;
@@ -760,26 +1028,33 @@
         }
     };
 
-    window.handleImageSelected = async function handleImageSelected(inputEl) {
+    window.handleImageSelected = async function handleImageSelected(inputEl, mode = 'add') {
         const file = inputEl && inputEl.files && inputEl.files[0];
         if (!file) return;
 
+        const isEdit = mode === 'edit';
         const cfg = getConfig();
-        const metaEl = document.getElementById('f-image-meta');
-        const previewEl = document.getElementById('f-image-preview');
+        const metaEl = document.getElementById(isEdit ? 'e-image-meta' : 'f-image-meta');
+        const previewEl = document.getElementById(isEdit ? 'e-image-preview' : 'f-image-preview');
         metaEl.textContent = 'Compressing image...';
 
         try {
             const compressed = await compressImageFile(file, cfg.IMAGE_MAX_WIDTH, cfg.IMAGE_MAX_HEIGHT, cfg.IMAGE_QUALITY);
-            state.compressedImageBlob = compressed.blob;
-            state.compressedImageExt = compressed.ext;
+            if (isEdit) {
+                state.editCompressedImageBlob = compressed.blob;
+                state.editCompressedImageExt = compressed.ext;
+            } else {
+                state.compressedImageBlob = compressed.blob;
+                state.compressedImageExt = compressed.ext;
+            }
             const kb = (compressed.blob.size / 1024).toFixed(1);
             metaEl.textContent = `Ready: ${compressed.width}×${compressed.height}px (${kb} KB ${compressed.ext.toUpperCase()})`;
             const objUrl = URL.createObjectURL(compressed.blob);
             previewEl.innerHTML = `<img src="${objUrl}" alt="Preview" />`;
         } catch (err) {
             metaEl.textContent = `Image error: ${err.message}`;
-            state.compressedImageBlob = null;
+            if (isEdit) state.editCompressedImageBlob = null;
+            else state.compressedImageBlob = null;
         }
     };
 
@@ -883,21 +1158,14 @@
             }
 
             btn.textContent = 'Registering...';
-            let chosenCategory = document.getElementById('f-category').value.trim();
-            const newCatWrap = document.getElementById('f-new-category-wrap');
-            const newCatInp = document.getElementById('f-new-category-input');
-            if ((chosenCategory === '__ADD_NEW__' || (newCatWrap && newCatWrap.style.display !== 'none')) && newCatInp && newCatInp.value.trim()) {
-                chosenCategory = window.confirmNewCategory() || newCatInp.value.trim();
-            }
-            if (!chosenCategory || chosenCategory === '__ADD_NEW__') {
-                chosenCategory = 'General';
-            }
+            const chosenCategory = resolveTaxonomyValue('category', 'f', 'General');
+            const chosenBrand = resolveTaxonomyValue('brand', 'f', '');
 
             const mrpVal = parseFloat(document.getElementById('f-mrp').value);
             const payload = {
                 p_barcode: check.barcode,
                 p_name: document.getElementById('f-name').value.trim(),
-                p_brand: document.getElementById('f-brand').value.trim(),
+                p_brand: chosenBrand,
                 p_category: chosenCategory,
                 p_size: document.getElementById('f-size').value.trim(),
                 p_unit: document.getElementById('f-unit').value || 'Pcs',
@@ -1015,11 +1283,219 @@ Body:
         window.openModal('api-modal');
     };
 
+    // ================= PREMIUM CUSTOM DROPDOWNS =================
+    let activePortalInfo = null;
+
+    function closeActivePremiumSelect() {
+        if (!activePortalInfo) return;
+        const { wrap, portal } = activePortalInfo;
+        wrap.classList.remove('open');
+        portal.classList.remove('open');
+        activePortalInfo = null;
+    }
+
+    function refreshPremiumSelect(sel) {
+        if (!sel || !sel._slCustom) return;
+        const { labelEl, renderList } = sel._slCustom;
+        const selectedOpt = sel.options[sel.selectedIndex] || sel.options[0];
+        if (labelEl) {
+            labelEl.textContent = selectedOpt ? selectedOpt.textContent : 'Select...';
+        }
+        if (activePortalInfo && activePortalInfo.select === sel && typeof renderList === 'function') {
+            renderList();
+        }
+    }
+
+    function initPremiumSelect(sel) {
+        if (!sel || sel._slCustom) {
+            refreshPremiumSelect(sel);
+            return;
+        }
+
+        const wrap = document.createElement('div');
+        wrap.className = 'sl-select-wrap' + (sel.classList.contains('select-control') ? ' compact' : '');
+        sel.parentNode.insertBefore(wrap, sel);
+        wrap.appendChild(sel);
+        sel.classList.add('sl-select-native-hidden');
+        sel.style.display = 'none';
+        sel.removeAttribute('required');
+        sel.tabIndex = -1;
+
+        const trigger = document.createElement('button');
+        trigger.type = 'button';
+        trigger.className = 'sl-select-trigger';
+        trigger.setAttribute('aria-haspopup', 'listbox');
+
+        if (sel.id) {
+            const lbl = document.querySelector(`label[for="${CSS.escape(sel.id)}"]`);
+            if (lbl) {
+                lbl.addEventListener('click', (ev) => {
+                    ev.preventDefault();
+                    trigger.focus();
+                    trigger.click();
+                });
+            }
+        }
+
+        const labelEl = document.createElement('span');
+        labelEl.className = 'sl-select-label';
+        trigger.appendChild(labelEl);
+
+        trigger.insertAdjacentHTML(
+            'beforeend',
+            '<svg class="sl-select-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>'
+        );
+        wrap.appendChild(trigger);
+
+        const portal = document.createElement('div');
+        portal.className = 'sl-select-portal';
+        portal.setAttribute('role', 'listbox');
+
+        const searchWrap = document.createElement('div');
+        searchWrap.className = 'sl-select-search-wrap';
+        searchWrap.innerHTML = '<svg class="sl-select-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>';
+        const searchInput = document.createElement('input');
+        searchInput.type = 'text';
+        searchInput.className = 'sl-select-search';
+        searchInput.placeholder = 'Search option...';
+        searchWrap.appendChild(searchInput);
+
+        const listEl = document.createElement('div');
+        listEl.className = 'sl-select-list';
+        portal.appendChild(searchWrap);
+        portal.appendChild(listEl);
+        document.body.appendChild(portal);
+
+        let focusIdx = -1;
+
+        const renderList = () => {
+            const q = searchInput.value.trim().toLowerCase();
+            const opts = Array.from(sel.options);
+            const alwaysSearchable = sel.dataset && sel.dataset.searchable === '1';
+            searchWrap.style.display = (alwaysSearchable || opts.length >= 7) ? 'block' : 'none';
+
+            const filtered = opts.filter(o => !q || o.textContent.toLowerCase().includes(q));
+            if (filtered.length === 0) {
+                listEl.innerHTML = '<div class="sl-select-empty">No matching option</div>';
+                return;
+            }
+
+            listEl.innerHTML = '';
+            filtered.forEach((opt) => {
+                const isSelected = opt.value === sel.value;
+                const isAction = opt.value === '__ADD_NEW__';
+                const itemBtn = document.createElement('button');
+                itemBtn.type = 'button';
+                itemBtn.className = 'sl-select-option' + (isSelected ? ' selected' : '') + (isAction ? ' is-action' : '');
+                itemBtn.innerHTML = `<span>${escapeHtml(opt.textContent)}</span>` +
+                    (isSelected ? '<svg class="sl-select-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><polyline points="20 6 9 17 4 12"/></svg>' : '');
+
+                itemBtn.addEventListener('click', (ev) => {
+                    ev.stopPropagation();
+                    sel.value = opt.value;
+                    refreshPremiumSelect(sel);
+                    closeActivePremiumSelect();
+                    sel.dispatchEvent(new Event('change', { bubbles: true }));
+                });
+                listEl.appendChild(itemBtn);
+            });
+        };
+
+        const positionPortal = () => {
+            const rect = trigger.getBoundingClientRect();
+            const menuWidth = Math.max(rect.width, 200);
+            const left = Math.min(rect.left, window.innerWidth - menuWidth - 12);
+            portal.style.width = `${menuWidth}px`;
+            portal.style.left = `${Math.max(10, left)}px`;
+
+            const spaceBelow = window.innerHeight - rect.bottom - 12;
+            const spaceAbove = rect.top - 12;
+            const estHeight = Math.min(310, (sel.options.length * 36) + 56);
+            if (spaceBelow < estHeight && spaceAbove > spaceBelow) {
+                portal.style.top = 'auto';
+                portal.style.bottom = `${window.innerHeight - rect.top + 6}px`;
+            } else {
+                portal.style.bottom = 'auto';
+                portal.style.top = `${rect.bottom + 6}px`;
+            }
+        };
+
+        const openMenu = () => {
+            if (activePortalInfo && activePortalInfo.select === sel) {
+                closeActivePremiumSelect();
+                return;
+            }
+            closeActivePremiumSelect();
+            searchInput.value = '';
+            focusIdx = -1;
+            renderList();
+            wrap.classList.add('open');
+            portal.classList.add('open');
+            positionPortal();
+            activePortalInfo = { select: sel, wrap, portal };
+            const selEl = listEl.querySelector('.sl-select-option.selected');
+            if (selEl) selEl.scrollIntoView({ block: 'nearest' });
+            if (sel.dataset?.searchable === '1' || sel.options.length >= 7) {
+                setTimeout(() => searchInput.focus(), 20);
+            }
+        };
+
+        trigger.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            openMenu();
+        });
+
+        searchInput.addEventListener('input', renderList);
+        searchInput.addEventListener('keydown', (ev) => {
+            const items = Array.from(listEl.querySelectorAll('.sl-select-option'));
+            if (ev.key === 'Escape') {
+                ev.stopPropagation();
+                closeActivePremiumSelect();
+                trigger.focus();
+            } else if (ev.key === 'ArrowDown' && items.length) {
+                ev.preventDefault();
+                focusIdx = (focusIdx + 1) % items.length;
+                items.forEach((el, i) => el.classList.toggle('focused', i === focusIdx));
+                items[focusIdx].scrollIntoView({ block: 'nearest' });
+            } else if (ev.key === 'ArrowUp' && items.length) {
+                ev.preventDefault();
+                focusIdx = (focusIdx - 1 + items.length) % items.length;
+                items.forEach((el, i) => el.classList.toggle('focused', i === focusIdx));
+                items[focusIdx].scrollIntoView({ block: 'nearest' });
+            } else if (ev.key === 'Enter' && items.length) {
+                ev.preventDefault();
+                (items[focusIdx >= 0 ? focusIdx : 0] || items[0]).click();
+            }
+        });
+
+        sel.addEventListener('change', () => refreshPremiumSelect(sel));
+
+        const obs = new MutationObserver(() => refreshPremiumSelect(sel));
+        obs.observe(sel, { childList: true });
+
+        sel._slCustom = { wrap, trigger, labelEl, portal, renderList };
+        refreshPremiumSelect(sel);
+    }
+
+    document.addEventListener('click', (e) => {
+        if (!activePortalInfo) return;
+        if (!activePortalInfo.wrap.contains(e.target) && !activePortalInfo.portal.contains(e.target)) {
+            closeActivePremiumSelect();
+        }
+    });
+    window.addEventListener('resize', closeActivePremiumSelect);
+    window.addEventListener('scroll', (e) => {
+        if (activePortalInfo && !activePortalInfo.portal.contains(e.target)) {
+            closeActivePremiumSelect();
+        }
+    }, true);
+
     // ================= BOOTSTRAP =================
     document.addEventListener('DOMContentLoaded', () => {
         try { localStorage.removeItem('SL_FACTS_RUNTIME_CONFIG'); } catch (e) {}
         const savedTheme = localStorage.getItem(LS_THEME_KEY) || 'dark';
         applyTheme(savedTheme);
+        document.querySelectorAll('select.form-control, select.select-control').forEach(initPremiumSelect);
         window.refreshAll();
     });
 })();

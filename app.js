@@ -147,7 +147,7 @@
             return {
                 valid: false,
                 barcode: clean,
-                message: 'Barcode must be 8 to 14 numeric digits (EAN-8, UPC-A, EAN-13, GTIN-14).'
+                message: 'Barcode must be 8–14 numeric digits.'
             };
         }
         return { valid: true, barcode: clean, isSL: clean.startsWith('479') };
@@ -417,7 +417,7 @@
             defaultVal: 'Grocery',
             selectId,
             emptyLabel: '',
-            addLabel: '+ Add New Category...'
+            addLabel: '+ New Category...'
         });
     }
 
@@ -427,17 +427,30 @@
             selectedVal,
             defaultVal: '',
             selectId,
-            emptyLabel: '— No Brand / Unbranded —',
-            addLabel: '+ Add New Brand...'
+            emptyLabel: '— No Brand —',
+            addLabel: '+ New Brand...'
         });
+    }
+
+    const SHORT_CATEGORY_LABELS = {
+        'Biscuits & Bakery': 'Biscuits',
+        'Noodles & Pasta': 'Noodles',
+        'Sauces & Spreads': 'Sauces',
+        'Frozen Foods': 'Frozen',
+        'Cooking Oils': 'Oils'
+    };
+
+    function getShortCategoryLabel(cat) {
+        const clean = String(cat || 'General').trim();
+        return SHORT_CATEGORY_LABELS[clean] || clean;
     }
 
     function renderCategoryPills() {
         const bar = document.getElementById('category-pills');
         if (!bar) return;
         const fixed = [
-            { val: 'ALL', label: 'All Products' },
-            { val: 'SL479', label: '🇱🇰 Sri Lanka (479)' }
+            { val: 'ALL', label: 'All' },
+            { val: 'SL479', label: '🇱🇰 SL (479)' }
         ];
         const fixedHtml = fixed.map((item) => {
             const active = state.category === item.val ? 'active' : '';
@@ -445,7 +458,8 @@
         }).join('');
         const catHtml = state.categories.map((cat) => {
             const active = state.category === cat ? 'active' : '';
-            return `<button type="button" class="pill ${active}" data-cat="${escapeHtml(cat)}" onclick="selectCategory(this.dataset.cat, this)">${escapeHtml(cat)}</button>`;
+            const label = getShortCategoryLabel(cat);
+            return `<button type="button" class="pill ${active}" data-cat="${escapeHtml(cat)}" onclick="selectCategory(this.dataset.cat, this)">${escapeHtml(label)}</button>`;
         }).join('');
         bar.innerHTML = fixedHtml + catHtml;
     }
@@ -559,7 +573,7 @@
                         ? 'This barcode is not in SL Product Facts yet. Add it once and every Rupix PRO POS store will auto-fill it automatically!'
                         : 'Be the first to contribute retail products with barcodes and photos.'}</p>
                     <button type="button" class="btn btn-primary" onclick="openAddModal('${isBarcodeQuery ? escapeHtml(q) : ''}')">
-                        ${isBarcodeQuery ? `+ Add Barcode ${escapeHtml(q)}` : '+ Add First Product'}
+                        ${isBarcodeQuery ? `+ Add ${escapeHtml(q)}` : '+ Add Product'}
                     </button>
                 </div>
             `;
@@ -571,7 +585,7 @@
             const isSL = String(p.barcode || '').startsWith('479');
             const verifiedBadge = p.verified
                 ? `<span class="badge badge-verified">✓ Verified</span>`
-                : (p.source === 'rupix_pos' ? `<span class="badge badge-source">POS Synced</span>` : '');
+                : (p.source === 'rupix_pos' ? `<span class="badge badge-source">POS Sync</span>` : '');
             return `
                 <article class="product-card" onclick="openProductDetail(${idx})" tabindex="0" onkeydown="if(event.key==='Enter')openProductDetail(${idx})">
                     <div class="product-thumb">
@@ -584,14 +598,14 @@
                                <div class="product-placeholder" style="display:none;"><span>No Photo</span></div>`
                             : `<div class="product-placeholder">
                                    <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
-                                   <span>No Photo Yet</span>
+                                   <span>No Photo</span>
                                </div>`
                         }
                     </div>
                     <div class="product-body">
                         <div class="product-meta-top">
-                            <span class="product-brand">${escapeHtml(p.brand || 'Unbranded')}</span>
-                            <span class="product-cat">${escapeHtml(p.category || 'General')}</span>
+                            <span class="product-brand">${escapeHtml(p.brand || 'No Brand')}</span>
+                            <span class="product-cat" title="${escapeHtml(p.category || 'General')}">${escapeHtml(getShortCategoryLabel(p.category || 'General'))}</span>
                         </div>
                         <h3 class="product-title">${escapeHtml(p.name)}</h3>
                         <div class="product-footer">
@@ -666,7 +680,7 @@
 
         document.getElementById('d-title').textContent = p.name;
         const img = safeImageUrl(p.image_url);
-        const mrpDisplay = p.mrp ? `Rs. ${Number(p.mrp).toFixed(2)}` : 'Not specified';
+        const mrpDisplay = p.mrp ? `Rs. ${Number(p.mrp).toFixed(2)}` : '—';
 
         document.getElementById('detail-body').innerHTML = `
             <div class="detail-layout">
@@ -675,7 +689,7 @@
                         ? `<img src="${escapeHtml(img)}" alt="${escapeHtml(p.name)}" />`
                         : `<div class="product-placeholder">
                                <svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
-                               <span>No Photo Available</span>
+                               <span>No Photo</span>
                            </div>`
                     }
                     <div class="barcode-visual">
@@ -685,13 +699,13 @@
                 </div>
                 <div>
                     <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
-                        ${String(p.barcode).startsWith('479') ? '<span class="badge badge-sl">🇱🇰 Sri Lanka GS1 (479)</span>' : ''}
-                        ${p.verified ? '<span class="badge badge-verified">✓ Verified Product</span>' : '<span class="badge badge-source">Community Entry</span>'}
-                        <span class="badge badge-source">Source: ${escapeHtml(p.source || 'web')}</span>
+                        ${String(p.barcode).startsWith('479') ? '<span class="badge badge-sl">🇱🇰 SL GS1 (479)</span>' : ''}
+                        ${p.verified ? '<span class="badge badge-verified">✓ Verified</span>' : '<span class="badge badge-source">Community</span>'}
+                        <span class="badge badge-source">${escapeHtml(p.source || 'web')}</span>
                     </div>
-                    <h3 style="margin:0 0 6px; font-size:1.35rem;">${escapeHtml(p.name)}</h3>
-                    <p style="margin:0; color:var(--text-secondary); font-size:0.9rem;">
-                        ${escapeHtml(p.description || 'Registered in SL Product Facts for instant POS barcode auto-fill.')}
+                    <h3 style="margin:0 0 6px; font-size:1.25rem;">${escapeHtml(p.name)}</h3>
+                    <p style="margin:0; color:var(--text-secondary); font-size:0.88rem;">
+                        ${escapeHtml(p.description || 'Registered in SL Product Facts for POS auto-fill.')}
                     </p>
                     <div class="spec-list">
                         <div class="spec-item">
@@ -703,19 +717,19 @@
                             <strong>${escapeHtml(p.category || 'General')}</strong>
                         </div>
                         <div class="spec-item">
-                            <small>Pack Size / Weight</small>
+                            <small>Size / Weight</small>
                             <strong>${escapeHtml(p.size || '—')}</strong>
                         </div>
                         <div class="spec-item">
-                            <small>Default POS Unit</small>
+                            <small>POS Unit</small>
                             <strong>${escapeHtml(p.unit || 'Pcs')}</strong>
                         </div>
                         <div class="spec-item">
-                            <small>Printed MRP</small>
+                            <small>MRP</small>
                             <strong>${escapeHtml(mrpDisplay)}</strong>
                         </div>
                         <div class="spec-item">
-                            <small>Market / Origin</small>
+                            <small>Origin</small>
                             <strong>${escapeHtml(p.country || 'Sri Lanka')}</strong>
                         </div>
                     </div>
@@ -787,8 +801,8 @@
         }
         if (metaEl) {
             metaEl.textContent = existingImg
-                ? 'Current photo will be kept unless you select a new image'
-                : 'No photo yet • Click to upload a product photo';
+                ? 'Keeps current photo if unchanged'
+                : 'No photo • Tap to upload';
         }
         updatePhotoButtons('edit', { hasImage: Boolean(existingImg), canUndo: false });
 
@@ -977,7 +991,7 @@
                 <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color:var(--text-muted)"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
             `;
         }
-        document.getElementById('f-image-meta').textContent = 'JPG, PNG, WebP • Resized automatically before upload';
+        document.getElementById('f-image-meta').textContent = 'JPG, PNG, WebP • Auto-resized';
         updatePhotoButtons('add', { hasImage: false, canUndo: false });
 
         const statusBox = document.getElementById('f-barcode-status');
@@ -1031,13 +1045,13 @@
                 state.barcodeExists = true;
                 submitBtn.disabled = true;
                 box.className = 'barcode-status-box warn';
-                box.textContent = `Already in database: "${existing.name}" (${existing.brand || 'No brand'}). Duplicate entries are blocked to keep the registry clean.`;
+                box.textContent = `Already exists: "${existing.name}" (${existing.brand || 'No brand'}). Duplicates blocked.`;
                 return false;
             }
             state.barcodeExists = false;
             submitBtn.disabled = false;
             box.className = 'barcode-status-box ok';
-            box.textContent = `Barcode ${check.barcode} is available!${check.isSL ? ' (Sri Lanka GS1 479 prefix detected)' : ''} Ready to add.`;
+            box.textContent = `Available! ${check.barcode}${check.isSL ? ' (SL 479)' : ''} — Ready to add.`;
             return true;
         } catch (err) {
             box.className = 'barcode-status-box err';
@@ -1530,7 +1544,7 @@
             showToast(`BG removal failed: ${err.message}`, 'error');
         } finally {
             if (btn) btn.disabled = false;
-            if (btnTxt) btnTxt.innerHTML = '&#10022; AI Remove BG';
+            if (btnTxt) btnTxt.innerHTML = '&#10022; Remove BG';
         }
     };
 
@@ -1666,7 +1680,7 @@
             showToast(`Save failed: ${err.message}`, 'error');
         } finally {
             btn.disabled = false;
-            btn.textContent = 'Save to Global Database';
+            btn.textContent = 'Save Product';
         }
     };
 
@@ -1688,7 +1702,13 @@
             }
             await state.scannerInstance.start(
                 { facingMode: 'environment' },
-                { fps: 12, qrbox: { width: 260, height: 130 } },
+                {
+                    fps: 12,
+                    qrbox: (viewfinderWidth, viewfinderHeight) => ({
+                        width: Math.min(260, Math.max(160, Math.floor(viewfinderWidth * 0.82))),
+                        height: Math.min(130, Math.max(90, Math.floor(viewfinderHeight * 0.5)))
+                    })
+                },
                 (decodedText) => {
                     const clean = String(decodedText || '').trim();
                     if (!clean) return;
@@ -1874,8 +1894,9 @@ Body:
 
         const positionPortal = () => {
             const rect = trigger.getBoundingClientRect();
-            const menuWidth = Math.max(rect.width, 200);
-            const left = Math.min(rect.left, window.innerWidth - menuWidth - 12);
+            const maxW = Math.max(160, window.innerWidth - 20);
+            const menuWidth = Math.min(Math.max(rect.width, 200), maxW);
+            const left = Math.min(rect.left, window.innerWidth - menuWidth - 10);
             portal.style.width = `${menuWidth}px`;
             portal.style.left = `${Math.max(10, left)}px`;
 
@@ -1903,7 +1924,7 @@ Body:
             wrap.classList.add('open');
             portal.classList.add('open');
             positionPortal();
-            activePortalInfo = { select: sel, wrap, portal };
+            activePortalInfo = { select: sel, wrap, portal, positionPortal };
             const selEl = listEl.querySelector('.sl-select-option.selected');
             if (selEl) selEl.scrollIntoView({ block: 'nearest' });
             if (sel.dataset?.searchable === '1' || sel.options.length >= 7) {
@@ -1954,7 +1975,16 @@ Body:
             closeActivePremiumSelect();
         }
     });
-    window.addEventListener('resize', closeActivePremiumSelect);
+    let lastViewportWidth = window.innerWidth;
+    window.addEventListener('resize', () => {
+        const w = window.innerWidth;
+        if (w !== lastViewportWidth) {
+            lastViewportWidth = w;
+            closeActivePremiumSelect();
+        } else if (activePortalInfo && typeof activePortalInfo.positionPortal === 'function') {
+            activePortalInfo.positionPortal();
+        }
+    });
     window.addEventListener('scroll', (e) => {
         if (activePortalInfo && !activePortalInfo.portal.contains(e.target)) {
             closeActivePremiumSelect();
@@ -1967,6 +1997,17 @@ Body:
         const savedTheme = localStorage.getItem(LS_THEME_KEY) || 'dark';
         applyTheme(savedTheme);
         document.querySelectorAll('select.form-control, select.select-control').forEach(initPremiumSelect);
+
+        const pillsBar = document.getElementById('category-pills');
+        if (pillsBar) {
+            pillsBar.addEventListener('wheel', (ev) => {
+                if (pillsBar.scrollWidth > pillsBar.clientWidth && Math.abs(ev.deltaY) > Math.abs(ev.deltaX)) {
+                    ev.preventDefault();
+                    pillsBar.scrollLeft += ev.deltaY;
+                }
+            }, { passive: false });
+        }
+
         window.refreshAll();
     });
 })();

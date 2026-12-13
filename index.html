@@ -2,13 +2,13 @@
 <html lang="en" data-theme="dark">
 <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>SL Product Facts &mdash; Sri Lanka's Open 2-Way Retail Barcode Registry</title>
     <meta name="description" content="Sri Lanka's crowdsourced Super Products Database & 2-Way POS Barcode API. Instant product auto-fill, duplicate-proof barcode registry." />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="styles.css?v=4" />
+    <link rel="stylesheet" href="styles.css?v=7" />
     <!-- Optional Camera Barcode Scanner (loads asynchronously; manual search works even offline/blocked) -->
     <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
 </head>
@@ -33,24 +33,26 @@
                 </div>
                 <div class="brand-text">
                     <div class="brand-title">
-                        <span>SL Product Facts</span>
+                        <span class="brand-name-text label-desktop">SL Product Facts</span>
+                        <span class="brand-name-text label-mobile">SL Facts</span>
                         <span class="brand-badge">2-Way API</span>
                     </div>
-                    <span class="brand-sub">Sri Lanka Super Products &amp; Barcode Registry</span>
+                    <span class="brand-sub">SL Retail Barcode Registry</span>
                 </div>
             </a>
 
             <div class="nav-actions">
-                <button type="button" class="btn btn-ghost" onclick="openApiModal()" title="POS & Developer API Docs">
+                <button type="button" class="btn btn-ghost nav-api-btn" onclick="openApiModal()" title="POS & Developer API Docs">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
-                    <span>2-Way API</span>
+                    <span>API</span>
                 </button>
                 <button type="button" class="btn btn-ghost btn-icon" id="theme-toggle-btn" onclick="toggleTheme()" title="Switch Light / Dark Theme" aria-label="Toggle Theme">
                     <svg id="theme-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
                 </button>
-                <button type="button" class="btn btn-primary" onclick="openAddModal()">
+                <button type="button" class="btn btn-primary nav-add-btn" onclick="openAddModal()">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-                    <span>Add Product</span>
+                    <span class="label-desktop">Add Product</span>
+                    <span class="label-mobile">Add</span>
                 </button>
             </div>
         </div>
@@ -61,13 +63,13 @@
         <section class="hero">
             <div class="hero-pill">
                 <span class="dot"></span>
-                <span>Sri Lanka Open Retail Registry &bull; Duplicate-Proof 2-Way Sync</span>
+                <span>SL Open Registry &bull; 2-Way Sync</span>
             </div>
             <h1>
-                One Barcode Registry for <span class="gradient-text">Every Product in Sri Lanka</span>
+                One Barcode Registry for <span class="gradient-text">Every SL Product</span>
             </h1>
             <p>
-                Scan any retail barcode to auto-fill product names, brands, pack sizes, and photos in Rupix PRO POS. Missing items are added once &mdash; shared everywhere with zero duplicates.
+                Scan any barcode to auto-fill product info in Rupix PRO POS. Add missing items once &mdash; shared with zero duplicates.
             </p>
 
             <!-- Search + Barcode Scanner Dock -->
@@ -78,7 +80,7 @@
                 <input
                     type="text"
                     id="search-input"
-                    placeholder="Scan or type barcode (e.g. 479...), product name, or brand..."
+                    placeholder="Search barcode, name, or brand..."
                     autocomplete="off"
                 />
                 <div class="search-actions">
@@ -95,21 +97,21 @@
             <div class="stats-grid">
                 <div class="stat-card">
                     <div class="stat-label">
-                        <span>Total Products</span>
+                        <span>Products</span>
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#10b981" stroke-width="2.2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
                     </div>
                     <div class="stat-value" id="stat-total">&mdash;</div>
                 </div>
                 <div class="stat-card">
                     <div class="stat-label">
-                        <span>SL Prefix (479)</span>
+                        <span>SL (479)</span>
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
                     </div>
                     <div class="stat-value" id="stat-sl">&mdash;</div>
                 </div>
                 <div class="stat-card">
                     <div class="stat-label">
-                        <span>With Photos</span>
+                        <span>Photos</span>
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#06b6d4" stroke-width="2.2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
                     </div>
                     <div class="stat-value" id="stat-images">&mdash;</div>
@@ -127,10 +129,10 @@
         <!-- Filter Toolbar -->
         <section class="toolbar" aria-label="Catalog filters">
             <div class="category-pills" id="category-pills">
-                <button type="button" class="pill active" data-cat="ALL" onclick="selectCategory('ALL', this)">All Products</button>
-                <button type="button" class="pill" data-cat="SL479" onclick="selectCategory('SL479', this)">🇱🇰 Sri Lanka (479)</button>
+                <button type="button" class="pill active" data-cat="ALL" onclick="selectCategory('ALL', this)">All</button>
+                <button type="button" class="pill" data-cat="SL479" onclick="selectCategory('SL479', this)">🇱🇰 SL (479)</button>
                 <button type="button" class="pill" data-cat="Beverages" onclick="selectCategory('Beverages', this)">Beverages</button>
-                <button type="button" class="pill" data-cat="Biscuits & Bakery" onclick="selectCategory('Biscuits & Bakery', this)">Biscuits &amp; Bakery</button>
+                <button type="button" class="pill" data-cat="Biscuits & Bakery" onclick="selectCategory('Biscuits & Bakery', this)">Biscuits</button>
                 <button type="button" class="pill" data-cat="Dairy" onclick="selectCategory('Dairy', this)">Dairy</button>
                 <button type="button" class="pill" data-cat="Grocery" onclick="selectCategory('Grocery', this)">Grocery</button>
                 <button type="button" class="pill" data-cat="Snacks" onclick="selectCategory('Snacks', this)">Snacks</button>
@@ -139,9 +141,9 @@
             </div>
             <div class="toolbar-right">
                 <select id="sort-select" class="select-control" onchange="reloadProducts(true)" aria-label="Sort products">
-                    <option value="created_at.desc">Newest Added</option>
-                    <option value="name.asc">Name (A&ndash;Z)</option>
-                    <option value="verified.desc">Verified First</option>
+                    <option value="created_at.desc">Newest</option>
+                    <option value="name.asc">Name A&ndash;Z</option>
+                    <option value="verified.desc">Verified</option>
                 </select>
                 <button type="button" class="btn btn-ghost btn-icon" onclick="refreshAll()" title="Refresh Catalog" aria-label="Refresh Catalog">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
@@ -158,15 +160,15 @@
         </section>
 
         <div class="load-more-wrap" id="load-more-wrap" style="display: none;">
-            <button type="button" class="btn btn-ghost" id="load-more-btn" onclick="loadMoreProducts()">Load More Products</button>
+            <button type="button" class="btn btn-ghost" id="load-more-btn" onclick="loadMoreProducts()">Load More</button>
         </div>
 
         <footer>
             <div>
-                <strong style="color: var(--text-primary);">SL Product Facts</strong> &mdash; Community-Powered Sri Lankan Product Registry for POS Systems.
+                <strong style="color: var(--text-primary);">SL Product Facts</strong> &mdash; Open SL Retail Barcode Registry.
             </div>
             <div>
-                Duplicate-Proof <code>UNIQUE(barcode)</code> &bull; 2-Way Rupix PRO Compatible
+                Duplicate-Proof <code>UNIQUE(barcode)</code> &bull; Rupix PRO 2-Way Sync
             </div>
         </footer>
     </main>
@@ -177,7 +179,7 @@
             <div class="modal-header">
                 <h2 id="add-modal-title">
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#10b981" stroke-width="2.4"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
-                    Contribute Product to SL Product Facts
+                    Add New Product
                 </h2>
                 <button type="button" class="btn btn-ghost btn-icon" onclick="closeModal('add-modal')" aria-label="Close">&times;</button>
             </div>
@@ -185,8 +187,8 @@
                 <div class="modal-body">
                     <div class="form-grid">
                         <div class="form-group full">
-                            <label for="f-barcode">Barcode (EAN-8 / UPC-A / EAN-13 / GTIN-14) *</label>
-                            <div style="display: flex; gap: 8px;">
+                            <label for="f-barcode">Barcode (8&ndash;14 digits) *</label>
+                            <div class="barcode-input-row">
                                 <input
                                     type="text"
                                     id="f-barcode"
@@ -210,37 +212,37 @@
 
                         <div class="form-group">
                             <label for="f-brand">Brand</label>
-                            <div style="display: flex; gap: 6px;">
+                            <div class="taxonomy-row">
                                 <select id="f-brand" class="form-control" data-searchable="1" onchange="handleBrandSelectChange(this.value, 'f')"></select>
-                                <button type="button" class="btn btn-ghost" onclick="toggleNewBrandInput(true, 'f')" title="Add New Brand" style="padding: 8px 12px;">+ New</button>
+                                <button type="button" class="btn btn-ghost btn-compact" onclick="toggleNewBrandInput(true, 'f')" title="Add New Brand">+ New</button>
                             </div>
-                            <div id="f-new-brand-wrap" style="display: none; gap: 6px; margin-top: 6px;">
-                                <input type="text" id="f-new-brand-input" class="form-control" placeholder="Enter new brand..." maxlength="100" onkeydown="if(event.key==='Enter'){event.preventDefault();confirmNewBrand('f');}" />
-                                <button type="button" class="btn btn-primary" onclick="confirmNewBrand('f')" style="padding: 8px 12px;">Add</button>
-                                <button type="button" class="btn btn-ghost" onclick="toggleNewBrandInput(false, 'f')" style="padding: 8px 10px;">&times;</button>
+                            <div id="f-new-brand-wrap" class="taxonomy-new-row" style="display: none;">
+                                <input type="text" id="f-new-brand-input" class="form-control" placeholder="New brand..." maxlength="100" onkeydown="if(event.key==='Enter'){event.preventDefault();confirmNewBrand('f');}" />
+                                <button type="button" class="btn btn-primary btn-compact" onclick="confirmNewBrand('f')">Add</button>
+                                <button type="button" class="btn btn-ghost btn-compact" onclick="toggleNewBrandInput(false, 'f')">&times;</button>
                             </div>
                         </div>
 
                         <div class="form-group">
                             <label for="f-category">Category *</label>
-                            <div style="display: flex; gap: 6px;">
+                            <div class="taxonomy-row">
                                 <select id="f-category" class="form-control" data-searchable="1" onchange="handleCategorySelectChange(this.value)" required></select>
-                                <button type="button" class="btn btn-ghost" onclick="toggleNewCategoryInput(true)" title="Add New Category" style="padding: 8px 12px;">+ New</button>
+                                <button type="button" class="btn btn-ghost btn-compact" onclick="toggleNewCategoryInput(true)" title="Add New Category">+ New</button>
                             </div>
-                            <div id="f-new-category-wrap" style="display: none; gap: 6px; margin-top: 6px;">
-                                <input type="text" id="f-new-category-input" class="form-control" placeholder="Enter new category..." maxlength="60" onkeydown="if(event.key==='Enter'){event.preventDefault();confirmNewCategory();}" />
-                                <button type="button" class="btn btn-primary" onclick="confirmNewCategory()" style="padding: 8px 12px;">Add</button>
-                                <button type="button" class="btn btn-ghost" onclick="toggleNewCategoryInput(false)" style="padding: 8px 10px;">&times;</button>
+                            <div id="f-new-category-wrap" class="taxonomy-new-row" style="display: none;">
+                                <input type="text" id="f-new-category-input" class="form-control" placeholder="New category..." maxlength="60" onkeydown="if(event.key==='Enter'){event.preventDefault();confirmNewCategory();}" />
+                                <button type="button" class="btn btn-primary btn-compact" onclick="confirmNewCategory()">Add</button>
+                                <button type="button" class="btn btn-ghost btn-compact" onclick="toggleNewCategoryInput(false)">&times;</button>
                             </div>
                         </div>
 
                         <div class="form-group">
-                            <label for="f-size">Net Weight / Volume / Size</label>
-                            <input type="text" id="f-size" class="form-control" placeholder="e.g. 400g, 1L, 500ml, 12 Pack" maxlength="60" />
+                            <label for="f-size">Pack Size / Weight</label>
+                            <input type="text" id="f-size" class="form-control" placeholder="e.g. 400g, 1L, 500ml" maxlength="60" />
                         </div>
 
                         <div class="form-group">
-                            <label for="f-unit">Default POS Unit</label>
+                            <label for="f-unit">POS Unit</label>
                             <select id="f-unit" class="form-control">
                                 <option value="Pcs">Pcs</option>
                                 <option value="Pack">Pack</option>
@@ -254,32 +256,32 @@
                         </div>
 
                         <div class="form-group">
-                            <label for="f-mrp">Printed MRP (Rs. &mdash; Optional)</label>
-                            <input type="number" id="f-mrp" class="form-control" placeholder="Optional reference MRP" min="0" step="0.01" />
+                            <label for="f-mrp">MRP (Rs. Optional)</label>
+                            <input type="number" id="f-mrp" class="form-control" placeholder="Optional MRP" min="0" step="0.01" />
                         </div>
 
                         <div class="form-group">
-                            <label for="f-country">Origin / Market</label>
+                            <label for="f-country">Origin</label>
                             <input type="text" id="f-country" class="form-control" value="Sri Lanka" maxlength="60" />
                         </div>
 
                         <div class="form-group full">
-                            <label>Product Photo (Auto-compressed to WebP/JPEG &le; 80 KB)</label>
+                            <label>Product Photo (Auto-compressed)</label>
                             <div class="dropzone">
                                 <label class="dropzone-pick" for="f-image-file">
                                     <div class="dropzone-preview" id="f-image-preview">
                                         <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color:var(--text-muted)"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
                                     </div>
-                                    <div>
-                                        <div style="font-weight:700; font-size:0.9rem;">Click to choose or capture product photo</div>
-                                        <div id="f-image-meta" style="font-size:0.78rem; color:var(--text-secondary); margin-top:3px;">JPG, PNG, WebP &bull; Resized automatically before upload</div>
+                                    <div style="min-width:0;">
+                                        <div style="font-weight:700; font-size:0.88rem;">Tap to upload or take photo</div>
+                                        <div id="f-image-meta" style="font-size:0.76rem; color:var(--text-secondary); margin-top:3px;">JPG, PNG, WebP &bull; Auto-resized</div>
                                     </div>
                                 </label>
                                 <div class="dropzone-actions">
-                                    <button type="button" id="f-ai-bg-btn" class="btn-ai-bg" style="display:none;" onclick="removePhotoBackground('add')" title="AI Remove Background (Make Transparent)">
-                                        <span id="f-ai-bg-text">&#10022; AI Remove BG</span>
+                                    <button type="button" id="f-ai-bg-btn" class="btn-ai-bg" style="display:none;" onclick="removePhotoBackground('add')" title="AI Remove Background">
+                                        <span id="f-ai-bg-text">&#10022; Remove BG</span>
                                     </button>
-                                    <button type="button" id="f-undo-bg-btn" class="btn btn-ghost" style="display:none; padding: 7px 11px; font-size: 0.78rem;" onclick="restoreOriginalPhoto('add')" title="Restore Original Photo">
+                                    <button type="button" id="f-undo-bg-btn" class="btn btn-ghost" style="display:none; padding: 7px 11px; font-size: 0.78rem;" onclick="restoreOriginalPhoto('add')" title="Restore Original">
                                         Undo
                                     </button>
                                 </div>
@@ -288,14 +290,14 @@
                         </div>
 
                         <div class="form-group full">
-                            <label for="f-desc">Notes / Description (Optional)</label>
-                            <textarea id="f-desc" class="form-control" rows="2" placeholder="Flavor, variant, ingredients, or packaging note..." maxlength="500"></textarea>
+                            <label for="f-desc">Notes (Optional)</label>
+                            <textarea id="f-desc" class="form-control" rows="2" placeholder="Flavor, variant, or pack note..." maxlength="500"></textarea>
                         </div>
                     </div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-ghost" onclick="closeModal('add-modal')">Cancel</button>
-                    <button type="submit" class="btn btn-primary" id="f-submit-btn">Save to Global Database</button>
+                    <button type="submit" class="btn btn-primary" id="f-submit-btn">Save Product</button>
                 </div>
             </form>
         </div>
@@ -309,19 +311,19 @@
                 <button type="button" class="btn btn-ghost btn-icon" onclick="closeModal('detail-modal')" aria-label="Close">&times;</button>
             </div>
             <div class="modal-body" id="detail-body"></div>
-            <div class="modal-footer" style="justify-content: space-between; flex-wrap: wrap; gap: 10px;">
-                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <div class="modal-footer detail-footer">
+                <div class="detail-footer-group">
                     <button type="button" class="btn btn-ghost" id="d-report-btn" onclick="openReportFromDetail()">
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2.2"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
-                        Report Wrong Info
+                        <span>Report</span>
                     </button>
                     <button type="button" class="btn btn-ghost" id="d-edit-btn" onclick="openEditFromDetail()">
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2.2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
-                        Edit Details
+                        <span>Edit</span>
                     </button>
                 </div>
-                <div style="display:flex; gap:10px;">
-                    <button type="button" class="btn btn-ghost" onclick="copyDetailBarcode()">Copy Barcode</button>
+                <div class="detail-footer-group">
+                    <button type="button" class="btn btn-ghost" onclick="copyDetailBarcode()">Copy Code</button>
                     <button type="button" class="btn btn-primary" onclick="closeModal('detail-modal')">Done</button>
                 </div>
             </div>
@@ -334,19 +336,19 @@
             <div class="modal-header">
                 <h2 id="edit-modal-title">
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2.3"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
-                    Edit Product Details
+                    Edit Product
                 </h2>
                 <button type="button" class="btn btn-ghost btn-icon" onclick="closeModal('edit-modal')" aria-label="Close">&times;</button>
             </div>
             <form id="edit-product-form" onsubmit="submitEditProduct(event)">
                 <div class="modal-body">
-                    <div style="background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 10px; padding: 10px 12px; margin-bottom: 14px; font-size: 0.8rem; color: var(--text-secondary); line-height: 1.45;">
-                        <strong style="color: #38bdf8;">POS Sync Policy:</strong> Editing updates SL Product Facts for <strong>new</strong> products added later. Existing products already saved in POS terminals will not be overwritten.
+                    <div class="sync-notice-box">
+                        <strong style="color: #38bdf8;">POS Sync:</strong> Updates apply to <strong>new</strong> POS lookups only. Saved POS items stay unchanged.
                     </div>
                     <div class="form-grid">
                         <div class="form-group full">
-                            <label for="e-barcode">Barcode (Locked &mdash; Cannot be changed)</label>
-                            <div style="display: flex; align-items: center; gap: 8px;">
+                            <label for="e-barcode">Barcode (Locked)</label>
+                            <div class="barcode-locked-row">
                                 <input
                                     type="text"
                                     id="e-barcode"
@@ -366,27 +368,27 @@
 
                         <div class="form-group">
                             <label for="e-brand">Brand</label>
-                            <div style="display: flex; gap: 6px;">
+                            <div class="taxonomy-row">
                                 <select id="e-brand" class="form-control" data-searchable="1" onchange="handleBrandSelectChange(this.value, 'e')"></select>
-                                <button type="button" class="btn btn-ghost" onclick="toggleNewBrandInput(true, 'e')" title="Add New Brand" style="padding: 8px 12px;">+ New</button>
+                                <button type="button" class="btn btn-ghost btn-compact" onclick="toggleNewBrandInput(true, 'e')" title="Add New Brand">+ New</button>
                             </div>
-                            <div id="e-new-brand-wrap" style="display: none; gap: 6px; margin-top: 6px;">
-                                <input type="text" id="e-new-brand-input" class="form-control" placeholder="Enter new brand..." maxlength="100" onkeydown="if(event.key==='Enter'){event.preventDefault();confirmNewBrand('e');}" />
-                                <button type="button" class="btn btn-primary" onclick="confirmNewBrand('e')" style="padding: 8px 12px;">Add</button>
-                                <button type="button" class="btn btn-ghost" onclick="toggleNewBrandInput(false, 'e')" style="padding: 8px 10px;">&times;</button>
+                            <div id="e-new-brand-wrap" class="taxonomy-new-row" style="display: none;">
+                                <input type="text" id="e-new-brand-input" class="form-control" placeholder="New brand..." maxlength="100" onkeydown="if(event.key==='Enter'){event.preventDefault();confirmNewBrand('e');}" />
+                                <button type="button" class="btn btn-primary btn-compact" onclick="confirmNewBrand('e')">Add</button>
+                                <button type="button" class="btn btn-ghost btn-compact" onclick="toggleNewBrandInput(false, 'e')">&times;</button>
                             </div>
                         </div>
 
                         <div class="form-group">
                             <label for="e-category">Category *</label>
-                            <div style="display: flex; gap: 6px;">
+                            <div class="taxonomy-row">
                                 <select id="e-category" class="form-control" data-searchable="1" onchange="handleCategorySelectChange(this.value, 'e')" required></select>
-                                <button type="button" class="btn btn-ghost" onclick="toggleNewCategoryInput(true, 'e')" title="Add New Category" style="padding: 8px 12px;">+ New</button>
+                                <button type="button" class="btn btn-ghost btn-compact" onclick="toggleNewCategoryInput(true, 'e')" title="Add New Category">+ New</button>
                             </div>
-                            <div id="e-new-category-wrap" style="display: none; gap: 6px; margin-top: 6px;">
-                                <input type="text" id="e-new-category-input" class="form-control" placeholder="Enter new category..." maxlength="60" onkeydown="if(event.key==='Enter'){event.preventDefault();confirmNewCategory('e');}" />
-                                <button type="button" class="btn btn-primary" onclick="confirmNewCategory('e')" style="padding: 8px 12px;">Add</button>
-                                <button type="button" class="btn btn-ghost" onclick="toggleNewCategoryInput(false, 'e')" style="padding: 8px 10px;">&times;</button>
+                            <div id="e-new-category-wrap" class="taxonomy-new-row" style="display: none;">
+                                <input type="text" id="e-new-category-input" class="form-control" placeholder="New category..." maxlength="60" onkeydown="if(event.key==='Enter'){event.preventDefault();confirmNewCategory('e');}" />
+                                <button type="button" class="btn btn-primary btn-compact" onclick="confirmNewCategory('e')">Add</button>
+                                <button type="button" class="btn btn-ghost btn-compact" onclick="toggleNewCategoryInput(false, 'e')">&times;</button>
                             </div>
                         </div>
 
@@ -396,7 +398,7 @@
                         </div>
 
                         <div class="form-group">
-                            <label for="e-unit">Default POS Unit</label>
+                            <label for="e-unit">POS Unit</label>
                             <select id="e-unit" class="form-control">
                                 <option value="Pcs">Pcs</option>
                                 <option value="Pack">Pack</option>
@@ -410,32 +412,32 @@
                         </div>
 
                         <div class="form-group">
-                            <label for="e-mrp">Printed MRP (Rs. &mdash; Optional)</label>
-                            <input type="number" id="e-mrp" class="form-control" placeholder="Optional reference MRP" min="0" step="0.01" />
+                            <label for="e-mrp">MRP (Rs. Optional)</label>
+                            <input type="number" id="e-mrp" class="form-control" placeholder="Optional MRP" min="0" step="0.01" />
                         </div>
 
                         <div class="form-group">
-                            <label for="e-country">Market / Origin</label>
+                            <label for="e-country">Origin</label>
                             <input type="text" id="e-country" class="form-control" value="Sri Lanka" maxlength="60" />
                         </div>
 
                         <div class="form-group full">
-                            <label>Product Photo (Optional &mdash; leave unchanged or upload a new photo)</label>
+                            <label>Product Photo (Optional)</label>
                             <div class="dropzone">
                                 <label class="dropzone-pick" for="e-image-file">
                                     <div class="dropzone-preview" id="e-image-preview">
                                         <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color:var(--text-muted)"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
                                     </div>
-                                    <div>
-                                        <div style="font-weight:700; font-size:0.9rem;">Click to replace product photo</div>
-                                        <div id="e-image-meta" style="font-size:0.78rem; color:var(--text-secondary); margin-top:3px;">Current photo will be kept unless you select a new image</div>
+                                    <div style="min-width:0;">
+                                        <div style="font-weight:700; font-size:0.88rem;">Tap to replace photo</div>
+                                        <div id="e-image-meta" style="font-size:0.76rem; color:var(--text-secondary); margin-top:3px;">Keeps current photo if unchanged</div>
                                     </div>
                                 </label>
                                 <div class="dropzone-actions">
-                                    <button type="button" id="e-ai-bg-btn" class="btn-ai-bg" style="display:none;" onclick="removePhotoBackground('edit')" title="AI Remove Background (Make Transparent)">
-                                        <span id="e-ai-bg-text">&#10022; AI Remove BG</span>
+                                    <button type="button" id="e-ai-bg-btn" class="btn-ai-bg" style="display:none;" onclick="removePhotoBackground('edit')" title="AI Remove Background">
+                                        <span id="e-ai-bg-text">&#10022; Remove BG</span>
                                     </button>
-                                    <button type="button" id="e-undo-bg-btn" class="btn btn-ghost" style="display:none; padding: 7px 11px; font-size: 0.78rem;" onclick="restoreOriginalPhoto('edit')" title="Restore Original Photo">
+                                    <button type="button" id="e-undo-bg-btn" class="btn btn-ghost" style="display:none; padding: 7px 11px; font-size: 0.78rem;" onclick="restoreOriginalPhoto('edit')" title="Restore Original">
                                         Undo
                                     </button>
                                 </div>
@@ -444,8 +446,8 @@
                         </div>
 
                         <div class="form-group full">
-                            <label for="e-desc">Notes / Description (Optional)</label>
-                            <textarea id="e-desc" class="form-control" rows="2" placeholder="Flavor, variant, ingredients, or packaging note..." maxlength="500"></textarea>
+                            <label for="e-desc">Notes (Optional)</label>
+                            <textarea id="e-desc" class="form-control" rows="2" placeholder="Flavor, variant, or pack note..." maxlength="500"></textarea>
                         </div>
                     </div>
                 </div>
@@ -461,7 +463,7 @@
     <div id="report-modal" class="modal-backdrop" role="dialog" aria-modal="true">
         <div class="modal-card" style="max-width: 480px;">
             <div class="modal-header">
-                <h2>Report Incorrect Product Data</h2>
+                <h2>Report Product Issue</h2>
                 <button type="button" class="btn btn-ghost btn-icon" onclick="closeModal('report-modal')" aria-label="Close">&times;</button>
             </div>
             <form onsubmit="submitProductReport(event)">
@@ -469,10 +471,10 @@
                     <input type="hidden" id="r-barcode" />
                     <div class="form-grid" style="grid-template-columns: 1fr;">
                         <div class="form-group">
-                            <label for="r-reason">What is wrong?</label>
+                            <label for="r-reason">Issue</label>
                             <select id="r-reason" class="form-control" required>
-                                <option value="wrong_name">Wrong Product Name</option>
-                                <option value="wrong_image">Wrong or Blurry Image</option>
+                                <option value="wrong_name">Wrong Name</option>
+                                <option value="wrong_image">Wrong / Blurry Photo</option>
                                 <option value="wrong_brand">Wrong Brand</option>
                                 <option value="wrong_category">Wrong Category</option>
                                 <option value="spam">Spam / Fake Entry</option>
@@ -480,18 +482,18 @@
                             </select>
                         </div>
                         <div class="form-group">
-                            <label for="r-suggested">Suggested Correction (Optional)</label>
-                            <input type="text" id="r-suggested" class="form-control" placeholder="Correct product name..." />
+                            <label for="r-suggested">Suggested Fix (Optional)</label>
+                            <input type="text" id="r-suggested" class="form-control" placeholder="Correct name..." />
                         </div>
                         <div class="form-group">
-                            <label for="r-notes">Additional Notes</label>
-                            <textarea id="r-notes" class="form-control" rows="2" placeholder="Explain what should be fixed..."></textarea>
+                            <label for="r-notes">Notes</label>
+                            <textarea id="r-notes" class="form-control" rows="2" placeholder="What should be fixed..."></textarea>
                         </div>
                     </div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-ghost" onclick="closeModal('report-modal')">Cancel</button>
-                    <button type="submit" class="btn btn-amber" id="r-submit-btn">Submit Report</button>
+                    <button type="submit" class="btn btn-amber" id="r-submit-btn">Send Report</button>
                 </div>
             </form>
         </div>
@@ -501,13 +503,13 @@
     <div id="scanner-modal" class="modal-backdrop" role="dialog" aria-modal="true">
         <div class="modal-card" style="max-width: 500px;">
             <div class="modal-header">
-                <h2>Scan Retail Barcode</h2>
+                <h2>Scan Barcode</h2>
                 <button type="button" class="btn btn-ghost btn-icon" onclick="closeScannerModal()" aria-label="Close">&times;</button>
             </div>
             <div class="modal-body">
                 <div id="camera-reader"></div>
                 <p id="scanner-hint" style="font-size:0.84rem; color:var(--text-secondary); margin:12px 0 0; text-align:center;">
-                    Point your camera at an EAN-13, EAN-8, or UPC barcode.
+                    Point camera at an EAN-13, EAN-8, or UPC barcode.
                 </p>
             </div>
         </div>
@@ -517,23 +519,23 @@
     <div id="api-modal" class="modal-backdrop" role="dialog" aria-modal="true">
         <div class="modal-card wide">
             <div class="modal-header">
-                <h2>2-Way POS API Documentation</h2>
+                <h2>2-Way POS API</h2>
                 <button type="button" class="btn btn-ghost btn-icon" onclick="closeModal('api-modal')" aria-label="Close">&times;</button>
             </div>
             <div class="modal-body">
-                <p style="margin-top:0; color:var(--text-secondary); font-size:0.92rem;">
-                    <strong>SL Product Facts</strong> provides an instant 2-way REST &amp; RPC API backed by PostgreSQL <code>PRIMARY KEY (barcode)</code>. Duplicate barcodes are ignored atomically on the server.
+                <p style="margin-top:0; color:var(--text-secondary); font-size:0.9rem;">
+                    <strong>SL Product Facts</strong> provides a 2-way REST &amp; RPC API backed by PostgreSQL <code>PRIMARY KEY (barcode)</code>. Duplicate barcodes are blocked atomically.
                 </p>
 
-                <h4 style="margin:14px 0 6px;">1. Lookup Product by Barcode (GET)</h4>
+                <h4 style="margin:14px 0 6px;">1. Lookup Barcode (GET)</h4>
                 <pre class="code-box" id="api-doc-get"></pre>
 
-                <h4 style="margin:14px 0 6px;">2. Auto-Contribute New Product &mdash; Duplicate-Safe (POST)</h4>
+                <h4 style="margin:14px 0 6px;">2. Add Product &mdash; Duplicate-Safe (POST)</h4>
                 <pre class="code-box" id="api-doc-post"></pre>
 
-                <h4 style="margin:14px 0 6px;">3. Rupix PRO POS Integration</h4>
+                <h4 style="margin:14px 0 6px;">3. Rupix PRO Sync</h4>
                 <p style="color:var(--text-secondary); font-size:0.86rem; margin-bottom:0;">
-                    Compatible with <strong>Rupix PRO POS</strong> and retail billing terminals for real-time 2-way barcode lookup and duplicate-safe catalog enrichment.
+                    Compatible with <strong>Rupix PRO POS</strong> terminals for instant barcode lookup and duplicate-safe catalog sync.
                 </p>
             </div>
             <div class="modal-footer">
@@ -544,7 +546,7 @@
 
     <div class="toast-container" id="toast-container"></div>
 
-    <script src="config.js?v=4"></script>
-    <script src="app.js?v=4"></script>
+    <script src="config.js?v=7"></script>
+    <script src="app.js?v=7"></script>
 </body>
 </html>

@@ -1273,6 +1273,36 @@ main.container {
     align-items: center;
     gap: 8px;
     flex-shrink: 0;
+    flex-wrap: wrap;
+}
+
+.form-group label.btn-capture,
+.btn-capture {
+    background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+    color: #ffffff;
+    border: none;
+    border-radius: 10px;
+    padding: 8px 13px;
+    font-family: var(--font-sans);
+    font-size: 0.8rem;
+    font-weight: 800;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    box-shadow: 0 4px 14px rgba(16, 185, 129, 0.32);
+    transition: transform 0.14s ease, opacity 0.14s ease, box-shadow 0.14s ease;
+    white-space: nowrap;
+}
+
+.btn-capture svg,
+.btn-capture span {
+    color: #ffffff;
+}
+
+.btn-capture:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 6px 18px rgba(16, 185, 129, 0.45);
 }
 
 .btn-ai-bg {

@@ -83,6 +83,7 @@
         editOrigImageUrl: '',
         scannerInstance: null,
         scannerTarget: 'search',
+        scannerTorchOn: false,
         barcodeCheckTimer: null,
         barcodeExists: false
     };
@@ -1068,9 +1069,8 @@
         if (undoBtn) undoBtn.style.display = canUndo ? 'inline-flex' : 'none';
     }
 
-    window.handleImageSelected = async function handleImageSelected(inputEl, mode = 'add') {
-        const file = inputEl && inputEl.files && inputEl.files[0];
-        if (!file) return;
+    async function processSelectedImage(fileOrBlob, mode = 'add') {
+        if (!fileOrBlob) return;
 
         const isEdit = mode === 'edit';
         const cfg = getConfig();
@@ -1079,7 +1079,7 @@
         metaEl.textContent = 'Compressing image...';
 
         try {
-            const compressed = await compressImageFile(file, cfg.IMAGE_MAX_WIDTH, cfg.IMAGE_MAX_HEIGHT, cfg.IMAGE_QUALITY);
+            const compressed = await compressImageFile(fileOrBlob, cfg.IMAGE_MAX_WIDTH, cfg.IMAGE_MAX_HEIGHT, cfg.IMAGE_QUALITY);
             const objUrl = URL.createObjectURL(compressed.blob);
             if (isEdit) {
                 state.editCompressedImageBlob = compressed.blob;
@@ -1104,6 +1104,21 @@
             if (isEdit) state.editCompressedImageBlob = null;
             else state.compressedImageBlob = null;
             updatePhotoButtons(mode, { hasImage: false, canUndo: false });
+        }
+    }
+
+    window.prepareNativeCamera = function prepareNativeCamera(mode = 'add') {
+        const inputEl = document.getElementById(mode === 'edit' ? 'e-camera-capture' : 'f-camera-capture');
+        if (inputEl) inputEl.value = '';
+    };
+
+    window.handleImageSelected = async function handleImageSelected(inputEl, mode = 'add') {
+        const file = inputEl && inputEl.files && inputEl.files[0];
+        if (!file) return;
+        try {
+            await processSelectedImage(file, mode);
+        } finally {
+            if (inputEl) inputEl.value = '';
         }
     };
 
@@ -1685,8 +1700,48 @@
     };
 
     // ================= CAMERA BARCODE SCANNER =================
+    function getActiveScannerTrack() {
+        const video = document.querySelector('#camera-reader video');
+        const stream = video && video.srcObject;
+        if (!stream || typeof stream.getVideoTracks !== 'function') return null;
+        return stream.getVideoTracks()[0] || null;
+    }
+
+    function updateScannerTorchButton(supported, isOn) {
+        const btn = document.getElementById('scanner-torch-btn');
+        if (!btn) return;
+        btn.style.display = supported ? 'inline-flex' : 'none';
+        btn.innerHTML = isOn ? '&#9889; Flash: On' : '&#9889; Flash: Off';
+        btn.style.color = isOn ? '#facc15' : '';
+        btn.style.borderColor = isOn ? 'rgba(250, 204, 21, 0.5)' : '';
+    }
+
+    window.toggleScannerTorch = async function toggleScannerTorch() {
+        const next = !state.scannerTorchOn;
+        try {
+            const track = getActiveScannerTrack();
+            if (track && typeof track.applyConstraints === 'function') {
+                await track.applyConstraints({ advanced: [{ torch: next }] });
+                state.scannerTorchOn = next;
+                updateScannerTorchButton(true, next);
+                return;
+            }
+            if (state.scannerInstance && typeof state.scannerInstance.applyVideoConstraints === 'function') {
+                await state.scannerInstance.applyVideoConstraints({ advanced: [{ torch: next }] });
+                state.scannerTorchOn = next;
+                updateScannerTorchButton(true, next);
+                return;
+            }
+            showToast('Flashlight control is not supported by this camera.', 'warn');
+        } catch (err) {
+            showToast('Unable to toggle flashlight on this device.', 'warn');
+        }
+    };
+
     window.openScannerModal = async function openScannerModal(target = 'search') {
         state.scannerTarget = target;
+        state.scannerTorchOn = false;
+        updateScannerTorchButton(false, false);
         window.openModal('scanner-modal');
 
         const hint = document.getElementById('scanner-hint');
@@ -1730,12 +1785,28 @@
                 },
                 () => {}
             );
+            setTimeout(() => {
+                const track = getActiveScannerTrack();
+                const caps = track && typeof track.getCapabilities === 'function' ? track.getCapabilities() : null;
+                const hasTorch = Boolean(caps && caps.torch);
+                updateScannerTorchButton(hasTorch, false);
+            }, 350);
         } catch (err) {
             hint.textContent = `Camera unavailable (${err.message || 'permission denied'}). Enter barcode manually.`;
         }
     };
 
     window.closeScannerModal = async function closeScannerModal() {
+        if (state.scannerTorchOn) {
+            try {
+                const track = getActiveScannerTrack();
+                if (track && typeof track.applyConstraints === 'function') {
+                    await track.applyConstraints({ advanced: [{ torch: false }] });
+                }
+            } catch (e) {}
+        }
+        state.scannerTorchOn = false;
+        updateScannerTorchButton(false, false);
         window.closeModal('scanner-modal');
         if (state.scannerInstance) {
             try {

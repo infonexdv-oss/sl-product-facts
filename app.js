@@ -170,9 +170,37 @@
         }, 3600);
     }
 
+    let savedModalScrollY = 0;
+
     function syncModalBodyLock() {
         const hasOpenModal = document.querySelector('.modal-backdrop.open') !== null;
-        document.body.classList.toggle('modal-open', hasOpenModal);
+        const wasOpen = document.body.classList.contains('modal-open');
+
+        if (hasOpenModal && !wasOpen) {
+            savedModalScrollY = window.scrollY || window.pageYOffset || document.documentElement.scrollTop || 0;
+            const scrollbarW = Math.max(0, (window.innerWidth || 0) - (document.documentElement.clientWidth || 0));
+            document.body.classList.add('modal-open');
+            document.body.style.position = 'fixed';
+            document.body.style.top = `-${savedModalScrollY}px`;
+            document.body.style.left = '0';
+            document.body.style.right = '0';
+            document.body.style.width = '100%';
+            if (scrollbarW > 0) document.body.style.paddingRight = `${scrollbarW}px`;
+        } else if (!hasOpenModal && wasOpen) {
+            const restoreY = savedModalScrollY || 0;
+            document.body.classList.remove('modal-open');
+            document.body.style.position = '';
+            document.body.style.top = '';
+            document.body.style.left = '';
+            document.body.style.right = '';
+            document.body.style.width = '';
+            document.body.style.paddingRight = '';
+
+            const prevBehavior = document.documentElement.style.scrollBehavior;
+            document.documentElement.style.scrollBehavior = 'auto';
+            window.scrollTo(0, restoreY);
+            document.documentElement.style.scrollBehavior = prevBehavior;
+        }
     }
 
     window.openModal = function openModal(id) {

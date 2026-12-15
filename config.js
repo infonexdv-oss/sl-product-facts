@@ -10,7 +10,7 @@
  */
 window.SL_FACTS_CONFIG = {
     SITE_NAME: 'SL Product Facts',
-    TAGLINE: "Sri Lanka's Open 2-Way Retail Product & Barcode Registry",
+    TAGLINE: "Sri Lanka's Open Retail Product Database & 1-Way POS Sync API",
     SUPABASE_URL: 'https://lijrqsrlymljjtrnwpom.supabase.co',
     SUPABASE_ANON_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxpanJxc3JseW1samp0cm53cG9tIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTcwOTU4NjUsImV4cCI6MjExMjY3MTg2NX0.yGADbJzgia7O3_Kv1WGYNGEFkubD6OIxLeo37aF8qls',
     STORAGE_BUCKET: 'product-images',

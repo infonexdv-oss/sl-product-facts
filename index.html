@@ -3,8 +3,8 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>SL Product Facts &mdash; Sri Lanka's Open 2-Way Retail Barcode Registry</title>
-    <meta name="description" content="Sri Lanka's crowdsourced Super Products Database & 2-Way POS Barcode API. Instant product auto-fill, duplicate-proof barcode registry." />
+    <title>SL Product Facts &mdash; Sri Lanka's Open Retail Product Database &amp; 1-Way POS API</title>
+    <meta name="description" content="Sri Lanka's open retail product database &amp; 1-Way POS Product Sync API. Connect any POS system for instant barcode auto-fill and catalog synchronization." />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -35,16 +35,16 @@
                     <div class="brand-title">
                         <span class="brand-name-text label-desktop">SL Product Facts</span>
                         <span class="brand-name-text label-mobile">SL Facts</span>
-                        <span class="brand-badge">2-Way API</span>
+                        <span class="brand-badge">1-Way API</span>
                     </div>
                     <span class="brand-sub">SL Retail Barcode Registry</span>
                 </div>
             </a>
 
             <div class="nav-actions">
-                <button type="button" class="btn btn-ghost nav-api-btn" onclick="openApiModal()" title="POS & Developer API Docs">
+                <button type="button" class="btn btn-ghost nav-api-btn" onclick="openApiModal()" title="1-Way POS Product Sync API Docs">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
-                    <span>API</span>
+                    <span>1-Way API</span>
                 </button>
                 <button type="button" class="btn btn-ghost btn-icon" id="theme-toggle-btn" onclick="toggleTheme()" title="Switch Light / Dark Theme" aria-label="Toggle Theme">
                     <svg id="theme-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
@@ -63,13 +63,13 @@
         <section class="hero">
             <div class="hero-pill">
                 <span class="dot"></span>
-                <span>SL Open Registry &bull; 2-Way Sync</span>
+                <span>SL Product Database &bull; 1-Way POS Sync API</span>
             </div>
             <h1>
                 One Barcode Registry for <span class="gradient-text">Every SL Product</span>
             </h1>
             <p>
-                Scan any barcode to auto-fill product info in Rupix PRO POS. Add missing items once &mdash; shared with zero duplicates.
+                Browse Sri Lankan retail products or connect our 1-Way Read-Only API to sync verified barcodes, names, brands, categories, and photos into any POS system.
             </p>
 
             <!-- Search + Barcode Scanner Dock -->
@@ -168,7 +168,7 @@
                 <strong style="color: var(--text-primary);">SL Product Facts</strong> &mdash; Open SL Retail Barcode Registry.
             </div>
             <div>
-                Duplicate-Proof <code>UNIQUE(barcode)</code> &bull; Rupix PRO 2-Way Sync
+                Duplicate-Proof <code>UNIQUE(barcode)</code> &bull; Universal 1-Way POS Sync &bull; Complete POS Software: <a href="https://www.nexdv.gleeze.com" target="_blank" rel="noopener noreferrer" style="color:var(--accent, #10b981); font-weight:700; text-decoration:none;">www.nexdv.gleeze.com</a>
             </div>
         </footer>
     </main>
@@ -536,28 +536,71 @@
         </div>
     </div>
 
-    <!-- ================= 2-WAY API & RUPIX POS DOCS MODAL ================= -->
-    <div id="api-modal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <!-- ================= 1-WAY PUBLIC POS PRODUCT SYNC API DOCS MODAL ================= -->
+    <div id="api-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="api-modal-title">
         <div class="modal-card wide">
             <div class="modal-header">
-                <h2>2-Way POS API</h2>
+                <h2 id="api-modal-title">1-Way POS Product Sync API</h2>
                 <button type="button" class="btn btn-ghost btn-icon" onclick="closeModal('api-modal')" aria-label="Close">&times;</button>
             </div>
             <div class="modal-body">
-                <p style="margin-top:0; color:var(--text-secondary); font-size:0.9rem;">
-                    <strong>SL Product Facts</strong> provides a 2-way REST &amp; RPC API backed by PostgreSQL <code>PRIMARY KEY (barcode)</code>. Duplicate barcodes are blocked atomically.
+                <div class="api-badge-row">
+                    <span class="api-pill-tag">&#10003; Read-Only (1-Way Sync)</span>
+                    <span class="api-pill-tag">REST JSON &bull; CORS Enabled</span>
+                    <span class="api-pill-tag">Compatible with Any POS System</span>
+                </div>
+                <p style="margin-top:0; color:var(--text-secondary); font-size:0.9rem; line-height:1.55;">
+                    Connect <strong>any POS, ERP, or billing software</strong> to pull verified Sri Lankan product names, barcodes, brands, categories, pack sizes, units, MRP, and product images directly from the <strong>SL Product Facts</strong> database. Only read access (<code>GET</code>) is exposed &mdash; your POS pulls catalog updates without modifying the central database.
                 </p>
 
-                <h4 style="margin:14px 0 6px;">1. Lookup Barcode (GET)</h4>
+                <div class="api-steps-box">
+                    <strong>How to Add This API to Your POS System (3 Steps):</strong>
+                    <ol>
+                        <li>Add the <strong>Base URL</strong> and <strong>Public Read-Only API Headers</strong> (<code>apikey</code> + <code>Authorization</code>) below to your POS API settings or sync script.</li>
+                        <li>Use <strong>Endpoint 1</strong> when scanning a barcode during product entry to auto-fill item details, or <strong>Endpoint 2</strong> to bulk-import the full product catalog into your local POS database.</li>
+                        <li>Schedule <strong>Endpoint 3 (Incremental Sync)</strong> using the last synced <code>updated_at</code> timestamp so your POS stays updated automatically.</li>
+                    </ol>
+                </div>
+
+                <div class="api-section-head">
+                    <h4>0. API Base URL &amp; Required Headers</h4>
+                    <button type="button" class="btn-copy-mini" onclick="copyApiSnippet('api-doc-auth', 'API Headers')">Copy</button>
+                </div>
+                <pre class="code-box" id="api-doc-auth"></pre>
+
+                <div class="api-section-head">
+                    <h4>1. Lookup Single Barcode (Instant Scan Auto-Fill)</h4>
+                    <button type="button" class="btn-copy-mini" onclick="copyApiSnippet('api-doc-get', 'Barcode Lookup URL')">Copy</button>
+                </div>
                 <pre class="code-box" id="api-doc-get"></pre>
 
-                <h4 style="margin:14px 0 6px;">2. Add Product &mdash; Duplicate-Safe (POST)</h4>
-                <pre class="code-box" id="api-doc-post"></pre>
+                <div class="api-section-head">
+                    <h4>2. Sync Full Product Catalog (Paginated Bulk Import)</h4>
+                    <button type="button" class="btn-copy-mini" onclick="copyApiSnippet('api-doc-sync', 'Catalog Sync Endpoint')">Copy</button>
+                </div>
+                <pre class="code-box" id="api-doc-sync"></pre>
 
-                <h4 style="margin:14px 0 6px;">3. Rupix PRO Sync</h4>
-                <p style="color:var(--text-secondary); font-size:0.86rem; margin-bottom:0;">
-                    Compatible with <strong>Rupix PRO POS</strong> terminals for instant barcode lookup and duplicate-safe catalog sync.
-                </p>
+                <div class="api-section-head">
+                    <h4>3. Incremental Delta Sync (New &amp; Updated Products Only)</h4>
+                    <button type="button" class="btn-copy-mini" onclick="copyApiSnippet('api-doc-delta', 'Delta Sync Endpoint')">Copy</button>
+                </div>
+                <pre class="code-box" id="api-doc-delta"></pre>
+
+                <div class="api-section-head">
+                    <h4>4. Sample POS Sync Code (JavaScript / cURL) &amp; Response Fields</h4>
+                    <button type="button" class="btn-copy-mini" onclick="copyApiSnippet('api-doc-example', 'Integration Example')">Copy</button>
+                </div>
+                <pre class="code-box" id="api-doc-example"></pre>
+
+                <div class="api-promo-banner">
+                    <div>
+                        <strong>Need a Complete, Ready-to-Use POS System?</strong>
+                        <p>Looking for full billing, inventory, batch management, and built-in product database sync out of the box? Download our complete POS platform.</p>
+                    </div>
+                    <a href="https://www.nexdv.gleeze.com" target="_blank" rel="noopener noreferrer" class="btn btn-primary" style="text-decoration:none; white-space:nowrap;">
+                        Visit www.nexdv.gleeze.com &rarr;
+                    </a>
+                </div>
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-primary" onclick="closeModal('api-modal')">Close</button>

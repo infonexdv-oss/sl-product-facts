@@ -599,7 +599,7 @@
                     <svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" stroke-width="1.8"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
                     <h3>${q ? `No product found for "${escapeHtml(q)}"` : 'No products in this catalog yet'}</h3>
                     <p>${isBarcodeQuery
-                        ? 'This barcode is not in SL Product Facts yet. Add it once and every Rupix PRO POS store will auto-fill it automatically!'
+                        ? 'This barcode is not in SL Product Facts yet. Add it once so it is available across the public product database and 1-Way POS Sync API!'
                         : 'Be the first to contribute retail products with barcodes and photos.'}</p>
                     <button type="button" class="btn btn-primary" onclick="openAddModal('${isBarcodeQuery ? escapeHtml(q) : ''}')">
                         ${isBarcodeQuery ? `+ Add ${escapeHtml(q)}` : '+ Add Product'}
@@ -614,7 +614,7 @@
             const isSL = String(p.barcode || '').startsWith('479');
             const verifiedBadge = p.verified
                 ? `<span class="badge badge-verified">✓ Verified</span>`
-                : (p.source === 'rupix_pos' ? `<span class="badge badge-source">POS Sync</span>` : '');
+                : (String(p.source || '').toLowerCase().includes('pos') ? `<span class="badge badge-source">POS Sync</span>` : '');
             return `
                 <article class="product-card" onclick="openProductDetail(${idx})" tabindex="0" onkeydown="if(event.key==='Enter')openProductDetail(${idx})">
                     <div class="product-thumb">
@@ -1321,7 +1321,7 @@
         const preparedDataUrl = await prepareImageForAI(dataUrl, 1080).catch(() => dataUrl);
         const timeoutMs = 25000;
 
-        // 1. Try local Rupix PRO proxy if served alongside POS server (/api/remove-bg-ai)
+        // 1. Try local background-removal proxy if served alongside a backend (/api/remove-bg-ai)
         if (window.location && /^https?:$/i.test(window.location.protocol)) {
             try {
                 const ac = new AbortController();
@@ -1843,33 +1843,100 @@
         }
     };
 
-    // ================= API DOCS =================
+    // ================= 1-WAY POS SYNC API DOCS =================
+    const ONEWAY_SELECT_COLS = 'barcode,name,brand,category,size,unit,description,image_url,mrp,country,verified,updated_at';
+
+    window.copyApiSnippet = async function copyApiSnippet(elementId, label) {
+        const el = document.getElementById(elementId);
+        if (!el) return;
+        const text = el.textContent || '';
+        try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                await navigator.clipboard.writeText(text);
+            } else {
+                const ta = document.createElement('textarea');
+                ta.value = text;
+                ta.style.position = 'fixed';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.select();
+                document.execCommand('copy');
+                document.body.removeChild(ta);
+            }
+            showToast(`${label || 'Snippet'} copied to clipboard!`, 'success');
+        } catch (err) {
+            showToast('Unable to copy automatically. Please select and copy manually.', 'error');
+        }
+    };
+
     window.openApiModal = function openApiModal() {
         const cfg = getConfig();
         const url = cfg.isConfigured ? cfg.SUPABASE_URL : 'https://YOUR_PROJECT_ID.supabase.co';
-        document.getElementById('api-doc-get').textContent =
-`GET ${url}/rest/v1/sl_products?barcode=eq.4791234567890&select=*
-Headers:
-  apikey: <YOUR_SUPABASE_ANON_KEY>
-  Authorization: Bearer <YOUR_SUPABASE_ANON_KEY>`;
+        const key = cfg.isConfigured ? cfg.SUPABASE_ANON_KEY : '<YOUR_PUBLIC_READONLY_API_KEY>';
 
-        document.getElementById('api-doc-post').textContent =
-`POST ${url}/rest/v1/rpc/contribute_sl_product
+        const authEl = document.getElementById('api-doc-auth');
+        if (authEl) {
+            authEl.textContent =
+`Base URL: ${url}/rest/v1/sl_products
+Method:   GET (1-Way Read-Only)
 Headers:
-  apikey: <YOUR_SUPABASE_ANON_KEY>
-  Authorization: Bearer <YOUR_SUPABASE_ANON_KEY>
-  Content-Type: application/json
-Body:
-  {
-    "p_barcode": "4791234567890",
-    "p_name": "Maliban Cream Cracker 190g",
-    "p_brand": "Maliban",
-    "p_category": "Biscuits & Bakery",
-    "p_size": "190g",
-    "p_unit": "Pack",
-    "p_image_url": "https://...",
-    "p_source": "rupix_pos"
-  }`;
+  apikey: ${key}
+  Authorization: Bearer ${key}`;
+        }
+
+        const getEl = document.getElementById('api-doc-get');
+        if (getEl) {
+            getEl.textContent =
+`GET ${url}/rest/v1/sl_products?barcode=eq.4791034042215&select=${ONEWAY_SELECT_COLS}
+
+Headers:
+  apikey: ${key}
+  Authorization: Bearer ${key}`;
+        }
+
+        const syncEl = document.getElementById('api-doc-sync');
+        if (syncEl) {
+            syncEl.textContent =
+`# Fetch 200 products per page (increase offset by 200 each request; check Content-Range for total)
+GET ${url}/rest/v1/sl_products?select=${ONEWAY_SELECT_COLS}&order=updated_at.asc&limit=200&offset=0
+
+Headers:
+  apikey: ${key}
+  Authorization: Bearer ${key}
+  Prefer: count=exact`;
+        }
+
+        const deltaEl = document.getElementById('api-doc-delta');
+        if (deltaEl) {
+            deltaEl.textContent =
+`# Fetch ONLY products added/updated after your POS system's last sync time (ISO-8601 UTC)
+GET ${url}/rest/v1/sl_products?select=${ONEWAY_SELECT_COLS}&updated_at=gt.2026-12-01T00:00:00Z&order=updated_at.asc&limit=500
+
+# Optional: Filter by category (URL-encoded)
+GET ${url}/rest/v1/sl_products?select=${ONEWAY_SELECT_COLS}&category=eq.Biscuits%20%26%20Bakery&limit=200`;
+        }
+
+        const exEl = document.getElementById('api-doc-example');
+        if (exEl) {
+            exEl.textContent =
+`// JavaScript / Node.js POS Sync Example (1-Way Read-Only)
+const API_URL = '${url}/rest/v1/sl_products';
+const API_KEY = '${key}';
+
+async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
+  const qs = new URLSearchParams({
+    select: '${ONEWAY_SELECT_COLS}',
+    updated_at: \`gt.\${lastSyncedIso}\`,
+    order: 'updated_at.asc',
+    limit: '500'
+  });
+  const res = await fetch(\`\${API_URL}?\${qs}\`, {
+    headers: { apikey: API_KEY, Authorization: \`Bearer \${API_KEY}\` }
+  });
+  return res.json(); // Array of { barcode, name, brand, category, size, unit, description, image_url, mrp, country, verified, updated_at }
+}`;
+        }
+
         window.openModal('api-modal');
     };
 

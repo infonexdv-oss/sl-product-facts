@@ -76,11 +76,15 @@
         addOrigBlob: null,
         addOrigExt: 'webp',
         addOrigPreviewUrl: '',
+        addImageJobId: 0,
+        addImagePromise: null,
         editCompressedImageBlob: null,
         editCompressedImageExt: 'webp',
         editOrigBlob: null,
         editOrigExt: 'webp',
         editOrigImageUrl: '',
+        editImageJobId: 0,
+        editImagePromise: null,
         scannerInstance: null,
         scannerTarget: 'search',
         scannerTorchOn: false,
@@ -782,7 +786,12 @@
         state.editCompressedImageExt = 'webp';
         state.editOrigBlob = null;
         state.editOrigExt = 'webp';
+        if (state.editOrigImageUrl && state.editOrigImageUrl.startsWith('blob:')) {
+            try { URL.revokeObjectURL(state.editOrigImageUrl); } catch (e) {}
+        }
         state.editOrigImageUrl = safeImageUrl(p.image_url);
+        state.editImageJobId += 1;
+        state.editImagePromise = null;
         const fileInp = document.getElementById('e-image-file');
         if (fileInp) fileInp.value = '';
 
@@ -857,6 +866,10 @@
         btn.textContent = 'Saving...';
 
         try {
+            if (state.editImagePromise) {
+                btn.textContent = 'Processing photo...';
+                await state.editImagePromise.catch(() => null);
+            }
             let newImageUrl = null;
             if (state.editCompressedImageBlob) {
                 btn.textContent = 'Uploading photo...';
@@ -1010,7 +1023,12 @@
         window.toggleNewCategoryInput(false, 'f');
         state.compressedImageBlob = null;
         state.addOrigBlob = null;
+        if (state.addOrigPreviewUrl && state.addOrigPreviewUrl.startsWith('blob:')) {
+            try { URL.revokeObjectURL(state.addOrigPreviewUrl); } catch (e) {}
+        }
         state.addOrigPreviewUrl = '';
+        state.addImageJobId += 1;
+        state.addImagePromise = null;
         state.barcodeExists = false;
         document.getElementById('f-submit-btn').disabled = false;
         const fPreview = document.getElementById('f-image-preview');
@@ -1020,7 +1038,7 @@
                 <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color:var(--text-muted)"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
             `;
         }
-        document.getElementById('f-image-meta').textContent = 'JPG, PNG, WebP • Auto-resized';
+        document.getElementById('f-image-meta').textContent = 'All photo formats (JPG, PNG, HEIC, WebP...) • Auto-compressed';
         updatePhotoButtons('add', { hasImage: false, canUndo: false });
 
         const statusBox = document.getElementById('f-barcode-status');
@@ -1097,42 +1115,619 @@
         if (undoBtn) undoBtn.style.display = canUndo ? 'inline-flex' : 'none';
     }
 
+    const MAX_UPLOAD_IMAGE_BYTES = 900 * 1024; // Keep safely below Supabase 1 MB bucket limit
+    const HEIC_TO_URLS = [
+        'https://cdn.jsdelivr.net/npm/heic-to@1.6.7/dist/iife/heic-to.js',
+        'https://unpkg.com/heic-to@1.6.7/dist/iife/heic-to.js'
+    ];
+    const UTIF_URLS = [
+        'https://cdn.jsdelivr.net/npm/utif@3.1.0/UTIF.js',
+        'https://unpkg.com/utif@3.1.0/UTIF.js'
+    ];
+    const HEIC_FTYP_BRANDS = new Set([
+        'heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1', 'heim', 'heis', 'hevm', 'hevs', 'mif2'
+    ]);
+    const externalScriptCache = new Map();
+
+    function loadExternalScript(cacheKey, urls, getExport) {
+        const existing = getExport();
+        if (existing) return Promise.resolve(existing);
+        if (externalScriptCache.has(cacheKey)) return externalScriptCache.get(cacheKey);
+
+        const promise = (async () => {
+            let lastErr = null;
+            for (const url of urls) {
+                try {
+                    await new Promise((resolve, reject) => {
+                        const script = document.createElement('script');
+                        script.src = url;
+                        script.async = true;
+                        script.crossOrigin = 'anonymous';
+                        script.onload = () => resolve();
+                        script.onerror = () => {
+                            script.remove();
+                            reject(new Error(`Failed to load ${url}`));
+                        };
+                        document.head.appendChild(script);
+                    });
+                    const exported = getExport();
+                    if (exported) return exported;
+                } catch (err) {
+                    lastErr = err;
+                }
+            }
+            externalScriptCache.delete(cacheKey);
+            throw lastErr || new Error(`Unable to load ${cacheKey} decoder`);
+        })();
+
+        externalScriptCache.set(cacheKey, promise);
+        return promise;
+    }
+
+    function getHeicToGlobal() {
+        if (typeof window.HeicTo === 'function') return window.HeicTo;
+        if (window.HeicTo && typeof window.HeicTo.default === 'function') return window.HeicTo.default;
+        return null;
+    }
+
+    function ensureHeicDecoder() {
+        return loadExternalScript('heic-to', HEIC_TO_URLS, getHeicToGlobal);
+    }
+
+    function ensureUtifDecoder() {
+        return loadExternalScript('utif', UTIF_URLS, () => window.UTIF || null);
+    }
+
+    async function inspectImageBlob(blob) {
+        const mime = String(blob.type || '').toLowerCase();
+        const name = String(blob.name || '').toLowerCase();
+        const headerBuf = await blob.slice(0, 64).arrayBuffer();
+        const bytes = new Uint8Array(headerBuf);
+
+        let isFtyp = false;
+        let isHeicByBytes = false;
+        if (bytes.length >= 12 && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) {
+            isFtyp = true;
+            const readBrand = (offset) => {
+                if (offset + 4 > bytes.length) return '';
+                return String.fromCharCode(bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]).toLowerCase();
+            };
+            const major = readBrand(8);
+            if (HEIC_FTYP_BRANDS.has(major)) isHeicByBytes = true;
+            for (let off = 16; off + 4 <= bytes.length; off += 4) {
+                if (HEIC_FTYP_BRANDS.has(readBrand(off))) {
+                    isHeicByBytes = true;
+                    break;
+                }
+            }
+        }
+
+        const isTiffByBytes = bytes.length >= 4 && (
+            (bytes[0] === 0x49 && bytes[1] === 0x49 && bytes[2] === 0x2A && bytes[3] === 0x00) ||
+            (bytes[0] === 0x4D && bytes[1] === 0x4D && bytes[2] === 0x00 && bytes[3] === 0x2A)
+        );
+
+        let isSvgByText = false;
+        if (bytes.length >= 4) {
+            const headText = new TextDecoder('utf-8', { fatal: false }).decode(bytes).trimStart().toLowerCase();
+            if (headText.startsWith('<svg') || (headText.startsWith('<?xml') && (mime.includes('svg') || name.endsWith('.svg')))) {
+                isSvgByText = true;
+            }
+        }
+
+        const isHeic = isHeicByBytes ||
+            /image\/hei[cf]/i.test(mime) ||
+            /\.(heic|heif|hif)$/i.test(name);
+        const isTiff = isTiffByBytes ||
+            /image\/tif{1,2}/i.test(mime) ||
+            /\.(tiff?|dng)$/i.test(name);
+        const isSvg = isSvgByText || mime.includes('svg') || /\.svg$/i.test(name);
+
+        return { mime, name, isFtyp, isHeic, isTiff, isSvg };
+    }
+
+    function loadImageElement(src, { isSvg = false, maxW = 720, maxH = 720 } = {}) {
+        return new Promise((resolve, reject) => {
+            const img = new Image();
+            if (typeof src === 'string' && /^https?:\/\//i.test(src)) {
+                img.crossOrigin = 'anonymous';
+            }
+            img.onerror = () => reject(new Error('Unsupported image format'));
+            img.onload = () => {
+                let w = img.naturalWidth || img.width || 0;
+                let h = img.naturalHeight || img.height || 0;
+                if ((!w || !h) && isSvg) {
+                    w = maxW || 720;
+                    h = maxH || 720;
+                }
+                if (!w || !h) {
+                    reject(new Error('Image has empty dimensions'));
+                    return;
+                }
+                resolve({
+                    source: img,
+                    width: w,
+                    height: h,
+                    cleanup: () => {}
+                });
+            };
+            img.src = src;
+        });
+    }
+
+    async function decodeBlobNatively(blob, maxW, maxH, isSvg = false) {
+        if (!isSvg && typeof createImageBitmap === 'function') {
+            let bitmap = null;
+            try {
+                try {
+                    bitmap = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+                } catch (optErr) {
+                    bitmap = await createImageBitmap(blob);
+                }
+
+                const origW = bitmap.width;
+                const origH = bitmap.height;
+                if (!origW || !origH) {
+                    bitmap.close();
+                    throw new Error('Empty image dimensions');
+                }
+
+                // Downsample huge camera photos (e.g., 48MP/108MP) in native memory before canvas draw
+                if (origW > maxW * 2 || origH > maxH * 2) {
+                    const ratio = Math.min(maxW / origW, maxH / origH, 1);
+                    const targetW = Math.max(1, Math.round(origW * ratio));
+                    const targetH = Math.max(1, Math.round(origH * ratio));
+                    try {
+                        const resized = await createImageBitmap(bitmap, {
+                            resizeWidth: targetW,
+                            resizeHeight: targetH,
+                            resizeQuality: 'high'
+                        });
+                        bitmap.close();
+                        return {
+                            source: resized,
+                            width: resized.width || targetW,
+                            height: resized.height || targetH,
+                            cleanup: () => { try { resized.close(); } catch (e) {} }
+                        };
+                    } catch (resizeErr) {
+                        // Fall through with original bitmap for canvas downscaling
+                    }
+                }
+
+                return {
+                    source: bitmap,
+                    width: origW,
+                    height: origH,
+                    cleanup: () => { try { bitmap.close(); } catch (e) {} }
+                };
+            } catch (bitmapErr) {
+                if (bitmap) {
+                    try { bitmap.close(); } catch (e) {}
+                }
+            }
+        }
+
+        const objUrl = URL.createObjectURL(blob);
+        try {
+            const loaded = await loadImageElement(objUrl, { isSvg, maxW, maxH });
+            const origCleanup = loaded.cleanup;
+            loaded.cleanup = () => {
+                origCleanup();
+                try { URL.revokeObjectURL(objUrl); } catch (e) {}
+            };
+            return loaded;
+        } catch (err) {
+            try { URL.revokeObjectURL(objUrl); } catch (e) {}
+            throw err;
+        }
+    }
+
+    async function decodeHeicBlob(blob, maxW, maxH, onStatus) {
+        if (onStatus) onStatus('Converting HEIC / iPhone photo...');
+        const heicTo = await ensureHeicDecoder();
+
+        if (typeof createImageBitmap === 'function') {
+            try {
+                const bitmap = await heicTo({ blob, type: 'bitmap' });
+                if (bitmap && bitmap.width && bitmap.height) {
+                    if (bitmap.width > maxW * 2 || bitmap.height > maxH * 2) {
+                        const ratio = Math.min(maxW / bitmap.width, maxH / bitmap.height, 1);
+                        const targetW = Math.max(1, Math.round(bitmap.width * ratio));
+                        const targetH = Math.max(1, Math.round(bitmap.height * ratio));
+                        try {
+                            const resized = await createImageBitmap(bitmap, {
+                                resizeWidth: targetW,
+                                resizeHeight: targetH,
+                                resizeQuality: 'high'
+                            });
+                            bitmap.close();
+                            return {
+                                source: resized,
+                                width: resized.width || targetW,
+                                height: resized.height || targetH,
+                                cleanup: () => { try { resized.close(); } catch (e) {} }
+                            };
+                        } catch (resizeErr) {
+                            // Keep full bitmap and downscale via canvas
+                        }
+                    }
+                    return {
+                        source: bitmap,
+                        width: bitmap.width,
+                        height: bitmap.height,
+                        cleanup: () => { try { bitmap.close(); } catch (e) {} }
+                    };
+                }
+            } catch (bitmapModeErr) {
+                // Fall through to Blob-based conversion below
+            }
+        }
+
+        const convertedBlob = await heicTo({ blob, type: 'image/png' }).catch(() => heicTo({ blob, type: 'image/jpeg', quality: 0.92 }));
+        return decodeBlobNatively(convertedBlob, maxW, maxH, false);
+    }
+
+    async function decodeTiffBlob(blob, onStatus) {
+        if (onStatus) onStatus('Decoding TIFF photo...');
+        const UTIF = await ensureUtifDecoder();
+        const buf = await blob.arrayBuffer();
+        const ifds = UTIF.decode(buf);
+        if (!Array.isArray(ifds) || ifds.length === 0) {
+            throw new Error('Unable to read TIFF image');
+        }
+
+        const candidates = [...ifds].sort((a, b) => (Number(b.width || 0) * Number(b.height || 0)) - (Number(a.width || 0) * Number(a.height || 0)));
+        let decodedIfd = null;
+        let rgba = null;
+        for (const ifd of candidates) {
+            try {
+                UTIF.decodeImage(buf, ifd);
+                if (ifd.width > 0 && ifd.height > 0) {
+                    const pixels = UTIF.toRGBA8(ifd);
+                    if (pixels && pixels.length === ifd.width * ifd.height * 4) {
+                        decodedIfd = ifd;
+                        rgba = pixels;
+                        break;
+                    }
+                }
+            } catch (e) {}
+        }
+
+        if (!decodedIfd || !rgba) {
+            throw new Error('Unsupported TIFF / RAW compression');
+        }
+
+        const rawW = decodedIfd.width;
+        const rawH = decodedIfd.height;
+        const rawCanvas = document.createElement('canvas');
+        rawCanvas.width = rawW;
+        rawCanvas.height = rawH;
+        const rawCtx = rawCanvas.getContext('2d');
+        const imgData = rawCtx.createImageData(rawW, rawH);
+        imgData.data.set(new Uint8ClampedArray(rgba));
+        rawCtx.putImageData(imgData, 0, 0);
+
+        const orientation = Number(decodedIfd.t274 && decodedIfd.t274[0]) || 1;
+        if (orientation <= 1 || orientation > 8) {
+            return {
+                source: rawCanvas,
+                width: rawW,
+                height: rawH,
+                cleanup: () => { rawCanvas.width = 1; rawCanvas.height = 1; }
+            };
+        }
+
+        const swapAxes = orientation >= 5 && orientation <= 8;
+        const outCanvas = document.createElement('canvas');
+        outCanvas.width = swapAxes ? rawH : rawW;
+        outCanvas.height = swapAxes ? rawW : rawH;
+        const outCtx = outCanvas.getContext('2d');
+        switch (orientation) {
+            case 2: outCtx.transform(-1, 0, 0, 1, rawW, 0); break;
+            case 3: outCtx.transform(-1, 0, 0, -1, rawW, rawH); break;
+            case 4: outCtx.transform(1, 0, 0, -1, 0, rawH); break;
+            case 5: outCtx.transform(0, 1, 1, 0, 0, 0); break;
+            case 6: outCtx.transform(0, 1, -1, 0, rawH, 0); break;
+            case 7: outCtx.transform(0, -1, -1, 0, rawH, rawW); break;
+            case 8: outCtx.transform(0, -1, 1, 0, 0, rawW); break;
+        }
+        outCtx.drawImage(rawCanvas, 0, 0);
+        rawCanvas.width = 1;
+        rawCanvas.height = 1;
+
+        return {
+            source: outCanvas,
+            width: outCanvas.width,
+            height: outCanvas.height,
+            cleanup: () => { outCanvas.width = 1; outCanvas.height = 1; }
+        };
+    }
+
+    async function decodeImageInput(srcOrFile, maxW, maxH, onStatus) {
+        if (typeof srcOrFile === 'string') {
+            return loadImageElement(srcOrFile, { maxW, maxH });
+        }
+
+        if (!(srcOrFile instanceof Blob)) {
+            throw new Error('Invalid image input');
+        }
+
+        const info = await inspectImageBlob(srcOrFile);
+        if (/^(video|audio)\//i.test(info.mime) || info.mime === 'application/pdf') {
+            throw new Error('Please choose a photo/image file (videos and PDFs are not supported)');
+        }
+
+        if (info.isTiff) {
+            return decodeTiffBlob(srcOrFile, onStatus);
+        }
+
+        try {
+            return await decodeBlobNatively(srcOrFile, maxW, maxH, info.isSvg);
+        } catch (nativeErr) {
+            if (info.isHeic || info.isFtyp) {
+                try {
+                    return await decodeHeicBlob(srcOrFile, maxW, maxH, onStatus);
+                } catch (heicErr) {
+                    throw new Error(`Could not decode HEIC/HEIF photo (${heicErr?.message || heicErr || 'check internet connection'})`);
+                }
+            }
+
+            // Final fallback for mislabeled HEIC/HEIF files
+            if (info.mime === '' || info.mime === 'application/octet-stream') {
+                try {
+                    const heicTo = await ensureHeicDecoder();
+                    if (typeof heicTo.isHeic === 'function' && await heicTo.isHeic(srcOrFile)) {
+                        return await decodeHeicBlob(srcOrFile, maxW, maxH, onStatus);
+                    }
+                } catch (e) {}
+            }
+
+            throw nativeErr;
+        }
+    }
+
+    function drawResizedToCanvas(source, srcW, srcH, maxW, maxH, preserveAlpha) {
+        const ratio = Math.min(maxW / srcW, maxH / srcH, 1);
+        const targetW = Math.max(1, Math.round(srcW * ratio));
+        const targetH = Math.max(1, Math.round(srcH * ratio));
+
+        let currentSource = source;
+        let curW = srcW;
+        let curH = srcH;
+        const tempCanvases = [];
+
+        // Progressive downscaling avoids jagged text on high-MP phone photos without giant intermediate canvases
+        if (curW > targetW * 2.5 || curH > targetH * 2.5) {
+            const firstCap = Math.max(targetW * 2, 1440);
+            const firstScale = Math.min(0.5, firstCap / Math.max(curW, curH));
+            let nextW = Math.max(targetW, Math.round(curW * firstScale));
+            let nextH = Math.max(targetH, Math.round(curH * firstScale));
+
+            while (nextW > targetW * 1.4 || nextH > targetH * 1.4) {
+                const stepCanvas = document.createElement('canvas');
+                stepCanvas.width = nextW;
+                stepCanvas.height = nextH;
+                const stepCtx = stepCanvas.getContext('2d');
+                stepCtx.imageSmoothingEnabled = true;
+                stepCtx.imageSmoothingQuality = 'high';
+                stepCtx.drawImage(currentSource, 0, 0, nextW, nextH);
+                tempCanvases.push(stepCanvas);
+                currentSource = stepCanvas;
+                curW = nextW;
+                curH = nextH;
+                if (curW <= targetW * 2 && curH <= targetH * 2) break;
+                nextW = Math.max(targetW, Math.round(curW * 0.5));
+                nextH = Math.max(targetH, Math.round(curH * 0.5));
+            }
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        if (!preserveAlpha) {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, targetW, targetH);
+        } else {
+            ctx.clearRect(0, 0, targetW, targetH);
+        }
+        ctx.drawImage(currentSource, 0, 0, targetW, targetH);
+
+        for (const tc of tempCanvases) {
+            tc.width = 1;
+            tc.height = 1;
+        }
+
+        return { canvas, width: targetW, height: targetH };
+    }
+
+    function canvasHasTransparency(canvas) {
+        try {
+            const ctx = canvas.getContext('2d', { willReadFrequently: true });
+            const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+            for (let i = 3; i < data.length; i += 16) {
+                if (data[i] < 250) return true;
+            }
+        } catch (e) {}
+        return false;
+    }
+
+    function canvasToTypedBlob(canvas, mime, quality) {
+        return new Promise((resolve) => {
+            try {
+                canvas.toBlob((blob) => {
+                    if (blob && blob.type === mime) {
+                        resolve(blob);
+                    } else {
+                        resolve(null);
+                    }
+                }, mime, quality);
+            } catch (e) {
+                resolve(null);
+            }
+        });
+    }
+
+    function flattenCanvasToWhite(sourceCanvas) {
+        const flat = document.createElement('canvas');
+        flat.width = sourceCanvas.width;
+        flat.height = sourceCanvas.height;
+        const ctx = flat.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, flat.width, flat.height);
+        ctx.drawImage(sourceCanvas, 0, 0);
+        return flat;
+    }
+
+    function scaleCanvas(sourceCanvas, scale, opaqueWhite = false) {
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(sourceCanvas.width * scale));
+        c.height = Math.max(1, Math.round(sourceCanvas.height * scale));
+        const ctx = c.getContext('2d');
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        if (opaqueWhite) {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, c.width, c.height);
+        }
+        ctx.drawImage(sourceCanvas, 0, 0, c.width, c.height);
+        return c;
+    }
+
+    async function encodeCanvasWithinLimit(canvas, initialQuality, preserveAlpha, maxBytes = MAX_UPLOAD_IMAGE_BYTES) {
+        const hasAlpha = preserveAlpha && canvasHasTransparency(canvas);
+        const qualitySteps = [initialQuality, 0.72, 0.60, 0.48, 0.36].filter((q, idx, arr) => q > 0 && arr.indexOf(q) === idx);
+
+        // 1. Try WebP across quality steps
+        for (const q of qualitySteps) {
+            const webpBlob = await canvasToTypedBlob(canvas, 'image/webp', q);
+            if (!webpBlob) break; // Browser cannot encode WebP natively
+            if (webpBlob.size <= maxBytes) {
+                return { blob: webpBlob, ext: 'webp', width: canvas.width, height: canvas.height };
+            }
+        }
+
+        // 2. If transparent & WebP unavailable or still too large, try PNG (or scaled WebP/PNG)
+        if (hasAlpha) {
+            const pngBlob = await canvasToTypedBlob(canvas, 'image/png');
+            if (pngBlob && pngBlob.size <= maxBytes) {
+                return { blob: pngBlob, ext: 'png', width: canvas.width, height: canvas.height };
+            }
+        }
+
+        // 3. Fallback to JPEG across quality steps (for browsers without WebP encode, e.g. older Safari)
+        let jpegSource = hasAlpha ? flattenCanvasToWhite(canvas) : canvas;
+        try {
+            for (const q of qualitySteps) {
+                const jpgBlob = await canvasToTypedBlob(jpegSource, 'image/jpeg', q);
+                if (jpgBlob && jpgBlob.size <= maxBytes) {
+                    return { blob: jpgBlob, ext: 'jpg', width: jpegSource.width, height: jpegSource.height };
+                }
+            }
+        } finally {
+            if (jpegSource !== canvas) {
+                jpegSource.width = 1;
+                jpegSource.height = 1;
+            }
+        }
+
+        // 4. Dimension step-down safety loop to guarantee output fits under Supabase's 1 MB limit
+        for (const scale of [0.75, 0.55, 0.40]) {
+            const scaled = scaleCanvas(canvas, scale, !hasAlpha);
+            try {
+                const webpScaled = await canvasToTypedBlob(scaled, 'image/webp', 0.68);
+                if (webpScaled && webpScaled.size <= maxBytes) {
+                    return { blob: webpScaled, ext: 'webp', width: scaled.width, height: scaled.height };
+                }
+                const jpgScaled = await canvasToTypedBlob(hasAlpha ? flattenCanvasToWhite(scaled) : scaled, 'image/jpeg', 0.68);
+                if (jpgScaled && jpgScaled.size <= maxBytes) {
+                    return { blob: jpgScaled, ext: 'jpg', width: scaled.width, height: scaled.height };
+                }
+            } finally {
+                scaled.width = 1;
+                scaled.height = 1;
+            }
+        }
+
+        throw new Error('Image could not be compressed below 1 MB');
+    }
+
     async function processSelectedImage(fileOrBlob, mode = 'add') {
         if (!fileOrBlob) return;
 
         const isEdit = mode === 'edit';
+        const jobKey = isEdit ? 'editImageJobId' : 'addImageJobId';
+        const promiseKey = isEdit ? 'editImagePromise' : 'addImagePromise';
+        const jobId = ++state[jobKey];
+
         const cfg = getConfig();
         const metaEl = document.getElementById(isEdit ? 'e-image-meta' : 'f-image-meta');
         const previewEl = document.getElementById(isEdit ? 'e-image-preview' : 'f-image-preview');
-        metaEl.textContent = 'Compressing image...';
+        const setStatus = (msg) => {
+            if (state[jobKey] === jobId && metaEl) metaEl.textContent = msg;
+        };
 
-        try {
-            const compressed = await compressImageFile(fileOrBlob, cfg.IMAGE_MAX_WIDTH, cfg.IMAGE_MAX_HEIGHT, cfg.IMAGE_QUALITY);
-            const objUrl = URL.createObjectURL(compressed.blob);
-            if (isEdit) {
-                state.editCompressedImageBlob = compressed.blob;
-                state.editCompressedImageExt = compressed.ext;
-                state.editOrigBlob = compressed.blob;
-                state.editOrigExt = compressed.ext;
-                state.editOrigImageUrl = objUrl;
-            } else {
-                state.compressedImageBlob = compressed.blob;
-                state.compressedImageExt = compressed.ext;
-                state.addOrigBlob = compressed.blob;
-                state.addOrigExt = compressed.ext;
-                state.addOrigPreviewUrl = objUrl;
+        setStatus('Reading photo...');
+
+        const task = (async () => {
+            try {
+                const compressed = await compressImageSource(
+                    fileOrBlob,
+                    cfg.IMAGE_MAX_WIDTH,
+                    cfg.IMAGE_MAX_HEIGHT,
+                    cfg.IMAGE_QUALITY,
+                    true,
+                    { onStatus: setStatus, maxBytes: MAX_UPLOAD_IMAGE_BYTES }
+                );
+                if (state[jobKey] !== jobId) return;
+
+                const objUrl = URL.createObjectURL(compressed.blob);
+                if (isEdit) {
+                    if (state.editOrigImageUrl && state.editOrigImageUrl.startsWith('blob:')) {
+                        try { URL.revokeObjectURL(state.editOrigImageUrl); } catch (e) {}
+                    }
+                    state.editCompressedImageBlob = compressed.blob;
+                    state.editCompressedImageExt = compressed.ext;
+                    state.editOrigBlob = compressed.blob;
+                    state.editOrigExt = compressed.ext;
+                    state.editOrigImageUrl = objUrl;
+                } else {
+                    if (state.addOrigPreviewUrl && state.addOrigPreviewUrl.startsWith('blob:')) {
+                        try { URL.revokeObjectURL(state.addOrigPreviewUrl); } catch (e) {}
+                    }
+                    state.compressedImageBlob = compressed.blob;
+                    state.compressedImageExt = compressed.ext;
+                    state.addOrigBlob = compressed.blob;
+                    state.addOrigExt = compressed.ext;
+                    state.addOrigPreviewUrl = objUrl;
+                }
+                const kb = (compressed.blob.size / 1024).toFixed(1);
+                if (metaEl) metaEl.textContent = `Ready: ${compressed.width}×${compressed.height}px (${kb} KB ${compressed.ext.toUpperCase()})`;
+                if (previewEl) {
+                    previewEl.classList.remove('transparent-bg');
+                    previewEl.innerHTML = `<img src="${objUrl}" alt="Preview" />`;
+                }
+                updatePhotoButtons(mode, { hasImage: true, canUndo: false });
+            } catch (err) {
+                if (state[jobKey] !== jobId) return;
+                const msg = err?.message || 'Unsupported image format';
+                if (metaEl) metaEl.textContent = `Image error: ${msg}`;
+                if (isEdit) state.editCompressedImageBlob = null;
+                else state.compressedImageBlob = null;
+                updatePhotoButtons(mode, { hasImage: false, canUndo: false });
+                showToast(`Photo error: ${msg}`, 'error');
+            } finally {
+                if (state[promiseKey] === task) {
+                    state[promiseKey] = null;
+                }
             }
-            const kb = (compressed.blob.size / 1024).toFixed(1);
-            metaEl.textContent = `Ready: ${compressed.width}×${compressed.height}px (${kb} KB ${compressed.ext.toUpperCase()})`;
-            previewEl.classList.remove('transparent-bg');
-            previewEl.innerHTML = `<img src="${objUrl}" alt="Preview" />`;
-            updatePhotoButtons(mode, { hasImage: true, canUndo: false });
-        } catch (err) {
-            metaEl.textContent = `Image error: ${err.message}`;
-            if (isEdit) state.editCompressedImageBlob = null;
-            else state.compressedImageBlob = null;
-            updatePhotoButtons(mode, { hasImage: false, canUndo: false });
-        }
+        })();
+
+        state[promiseKey] = task;
+        return task;
     }
 
     window.prepareNativeCamera = function prepareNativeCamera(mode = 'add') {
@@ -1150,58 +1745,54 @@
         }
     };
 
-    function compressImageSource(srcOrFile, maxW, maxH, quality, preserveAlpha = true) {
-        return new Promise((resolve, reject) => {
-            const loadImg = (src) => {
-                const img = new Image();
-                if (typeof src === 'string' && /^https?:\/\//i.test(src)) {
-                    img.crossOrigin = 'anonymous';
-                }
-                img.onerror = () => reject(new Error('Unsupported image format'));
-                img.onload = () => {
-                    let w = img.naturalWidth || img.width;
-                    let h = img.naturalHeight || img.height;
-                    const ratio = Math.min(maxW / w, maxH / h, 1);
-                    w = Math.max(1, Math.round(w * ratio));
-                    h = Math.max(1, Math.round(h * ratio));
+    function bindImageDropzone(dropzoneId, mode) {
+        const dz = document.getElementById(dropzoneId);
+        if (!dz || dz.dataset.dropBound === '1') return;
+        dz.dataset.dropBound = '1';
 
-                    const canvas = document.createElement('canvas');
-                    canvas.width = w;
-                    canvas.height = h;
-                    const ctx = canvas.getContext('2d');
-                    if (!preserveAlpha) {
-                        ctx.fillStyle = '#ffffff';
-                        ctx.fillRect(0, 0, w, h);
-                    } else {
-                        ctx.clearRect(0, 0, w, h);
-                    }
-                    ctx.drawImage(img, 0, 0, w, h);
-
-                    const tryMime = (mime, ext) => {
-                        canvas.toBlob((blob) => {
-                            if (blob) {
-                                resolve({ blob, ext, width: w, height: h });
-                            } else if (mime === 'image/webp') {
-                                tryMime(preserveAlpha ? 'image/png' : 'image/jpeg', preserveAlpha ? 'png' : 'jpg');
-                            } else {
-                                reject(new Error('Compression failed'));
-                            }
-                        }, mime, quality);
-                    };
-                    tryMime('image/webp', 'webp');
-                };
-                img.src = src;
-            };
-
-            if (typeof srcOrFile === 'string') {
-                loadImg(srcOrFile);
-                return;
-            }
-            const reader = new FileReader();
-            reader.onerror = () => reject(new Error('Failed to read file'));
-            reader.onload = () => loadImg(reader.result);
-            reader.readAsDataURL(srcOrFile);
+        const prevent = (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+        };
+        dz.addEventListener('dragenter', (ev) => {
+            prevent(ev);
+            dz.classList.add('drag-over');
         });
+        dz.addEventListener('dragover', (ev) => {
+            prevent(ev);
+            dz.classList.add('drag-over');
+        });
+        dz.addEventListener('dragleave', (ev) => {
+            prevent(ev);
+            if (!dz.contains(ev.relatedTarget)) dz.classList.remove('drag-over');
+        });
+        dz.addEventListener('drop', (ev) => {
+            prevent(ev);
+            dz.classList.remove('drag-over');
+            const file = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
+            if (file) processSelectedImage(file, mode);
+        });
+    }
+
+    async function compressImageSource(srcOrFile, maxW, maxH, quality, preserveAlpha = true, options = {}) {
+        const onStatus = options.onStatus;
+        const maxBytes = options.maxBytes || MAX_UPLOAD_IMAGE_BYTES;
+        if (onStatus) onStatus('Decoding photo...');
+
+        const decoded = await decodeImageInput(srcOrFile, maxW, maxH, onStatus);
+        let canvas = null;
+        try {
+            if (onStatus) onStatus('Compressing image...');
+            const resized = drawResizedToCanvas(decoded.source, decoded.width, decoded.height, maxW, maxH, preserveAlpha);
+            canvas = resized.canvas;
+            return await encodeCanvasWithinLimit(canvas, quality, preserveAlpha, maxBytes);
+        } finally {
+            try { decoded.cleanup(); } catch (e) {}
+            if (canvas) {
+                canvas.width = 1;
+                canvas.height = 1;
+            }
+        }
     }
 
     function compressImageFile(file, maxW, maxH, quality) {
@@ -1677,6 +2268,11 @@
                 showToast(`Duplicate blocked: "${preCheck[0].name}" already exists.`, 'warn');
                 window.checkBarcodeAvailability(check.barcode);
                 return;
+            }
+
+            if (state.addImagePromise) {
+                btn.textContent = 'Processing photo...';
+                await state.addImagePromise.catch(() => null);
             }
 
             let imageUrl = '';
@@ -2163,6 +2759,8 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         const savedTheme = localStorage.getItem(LS_THEME_KEY) || 'dark';
         applyTheme(savedTheme);
         document.querySelectorAll('select.form-control, select.select-control').forEach(initPremiumSelect);
+        bindImageDropzone('f-image-dropzone', 'add');
+        bindImageDropzone('e-image-dropzone', 'edit');
 
         const pillsBar = document.getElementById('category-pills');
         if (pillsBar) {

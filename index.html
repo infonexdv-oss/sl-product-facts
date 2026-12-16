@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="styles.css?v=10" />
+    <link rel="stylesheet" href="styles.css?v=11" />
     <!-- Optional Camera Barcode Scanner (loads asynchronously; manual search works even offline/blocked) -->
     <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
 </head>
@@ -267,14 +267,14 @@
 
                         <div class="form-group full">
                             <label>Product Photo (Auto-compressed)</label>
-                            <div class="dropzone">
+                            <div class="dropzone" id="f-image-dropzone">
                                 <label class="dropzone-pick" for="f-image-file">
                                     <div class="dropzone-preview" id="f-image-preview">
                                         <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color:var(--text-muted)"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
                                     </div>
                                     <div style="min-width:0;">
                                         <div style="font-weight:700; font-size:0.88rem;">Upload or capture photo</div>
-                                        <div id="f-image-meta" style="font-size:0.76rem; color:var(--text-secondary); margin-top:3px;">JPG, PNG, WebP &bull; Auto-resized</div>
+                                        <div id="f-image-meta" style="font-size:0.76rem; color:var(--text-secondary); margin-top:3px;">All photo formats (JPG, PNG, HEIC, WebP...) &bull; Auto-compressed</div>
                                     </div>
                                 </label>
                                 <div class="dropzone-actions">
@@ -293,8 +293,8 @@
                                     </button>
                                 </div>
                             </div>
-                            <input type="file" id="f-image-file" accept="image/*" style="display:none;" onchange="handleImageSelected(this)" />
-                            <input type="file" id="f-camera-capture" accept="image/*" capture="environment" style="display:none;" onchange="handleImageSelected(this, 'add')" />
+                            <input type="file" id="f-image-file" accept="image/*,.heic,.heif,.hif,.avif,.tif,.tiff,.bmp,.webp,.jpg,.jpeg,.jfif,.png,.gif,.svg,.ico" style="display:none;" onchange="handleImageSelected(this, 'add')" />
+                            <input type="file" id="f-camera-capture" accept="image/*,.heic,.heif,.hif" capture="environment" style="display:none;" onchange="handleImageSelected(this, 'add')" />
                         </div>
 
                         <div class="form-group full">
@@ -431,7 +431,7 @@
 
                         <div class="form-group full">
                             <label>Product Photo (Optional)</label>
-                            <div class="dropzone">
+                            <div class="dropzone" id="e-image-dropzone">
                                 <label class="dropzone-pick" for="e-image-file">
                                     <div class="dropzone-preview" id="e-image-preview">
                                         <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color:var(--text-muted)"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
@@ -457,8 +457,8 @@
                                     </button>
                                 </div>
                             </div>
-                            <input type="file" id="e-image-file" accept="image/*" style="display:none;" onchange="handleImageSelected(this, 'edit')" />
-                            <input type="file" id="e-camera-capture" accept="image/*" capture="environment" style="display:none;" onchange="handleImageSelected(this, 'edit')" />
+                            <input type="file" id="e-image-file" accept="image/*,.heic,.heif,.hif,.avif,.tif,.tiff,.bmp,.webp,.jpg,.jpeg,.jfif,.png,.gif,.svg,.ico" style="display:none;" onchange="handleImageSelected(this, 'edit')" />
+                            <input type="file" id="e-camera-capture" accept="image/*,.heic,.heif,.hif" capture="environment" style="display:none;" onchange="handleImageSelected(this, 'edit')" />
                         </div>
 
                         <div class="form-group full">
@@ -611,6 +611,6 @@
     <div class="toast-container" id="toast-container"></div>
 
     <script src="config.js?v=9"></script>
-    <script src="app.js?v=9"></script>
+    <script src="app.js?v=10"></script>
 </body>
 </html>

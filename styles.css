@@ -1357,8 +1357,10 @@ main.container {
     to { transform: rotate(360deg); }
 }
 
-.dropzone:hover {
+.dropzone:hover,
+.dropzone.drag-over {
     border-color: var(--accent-emerald);
+    background: rgba(16, 185, 129, 0.08);
 }
 
 .dropzone-preview {

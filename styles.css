@@ -1640,8 +1640,15 @@ main.container {
 }
 
 /* Scanner area & Camera Zoom Slider */
+#scanner-modal .modal-card {
+    max-width: 500px;
+    max-height: 92vh;
+    max-height: 92dvh;
+}
+
 .scanner-stage-wrap {
     width: 100%;
+    height: clamp(220px, 42dvh, 340px);
     border-radius: 14px;
     overflow: hidden;
     background: #000;
@@ -1650,12 +1657,16 @@ main.container {
 
 #camera-reader {
     width: 100%;
+    height: 100%;
     border-radius: 14px;
     overflow: hidden;
     background: #000;
 }
 
 #camera-reader video {
+    width: 100% !important;
+    height: 100% !important;
+    object-fit: cover !important;
     transform-origin: center center;
     transition: transform 0.14s ease-out;
 }

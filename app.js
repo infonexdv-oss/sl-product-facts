@@ -3141,9 +3141,10 @@
 
             const scanConfig = {
                 fps: 15,
+                aspectRatio: 1.333334,
                 qrbox: (viewfinderWidth, viewfinderHeight) => ({
-                    width: Math.min(340, Math.max(180, Math.floor(viewfinderWidth * 0.88))),
-                    height: Math.min(165, Math.max(96, Math.floor(viewfinderHeight * 0.48)))
+                    width: Math.min(320, Math.max(180, Math.floor(viewfinderWidth * 0.84))),
+                    height: Math.min(130, Math.max(84, Math.floor(viewfinderHeight * 0.56)))
                 })
             };
             const onScanSuccess = (decodedText) => {

@@ -9,6 +9,69 @@
     const LS_THEME_KEY = 'SL_FACTS_THEME';
     const LS_CATS_KEY = 'SL_FACTS_CUSTOM_CATEGORIES';
     const LS_BRANDS_KEY = 'SL_FACTS_CUSTOM_BRANDS';
+    const LS_USER_SESSION_KEY = 'SL_FACTS_USER_SESSION';
+    const LS_ADMIN_SESSION_KEY = 'SL_FACTS_ADMIN_SESSION';
+    const LS_SITE_CONFIG_KEY = 'SL_FACTS_SITE_CONFIG_CACHE';
+
+    const DEFAULT_SITE_CONFIG = {
+        allow_product_add: true,
+        product_add_audience: 'all', // 'all' | 'logged_in' | 'guest_only'
+        allow_product_edit: true,
+        product_edit_audience: 'all', // 'all' | 'logged_in' | 'guest_only'
+        allow_inline_category_add: true,
+        allow_inline_brand_add: true,
+        require_login_for_report: false,
+        site_name: 'SL Product Facts',
+        brand_badge: '1-Way API',
+        brand_sub: 'SL Retail Barcode Registry',
+        hero_pill: 'SL Product Database • 1-Way POS Sync API',
+        hero_title: 'One Barcode Registry for Every SL Product',
+        hero_subtitle: 'Browse Sri Lankan retail products or connect our 1-Way Read-Only API to sync verified barcodes, names, brands, categories, and photos into any POS system.',
+        search_placeholder: 'Search barcode, name, or brand...',
+        footer_text: 'SL Product Facts — Open SL Retail Barcode Registry.',
+        accent_preset: 'emerald',
+        custom_accent_hex: '#10b981',
+        default_theme: 'dark',
+        show_stats: true,
+        show_api_btn: true,
+        show_theme_toggle: true,
+        show_scanner: true,
+        show_ai_bg: true,
+        show_report_btn: true,
+        announcement: {
+            enabled: false,
+            text: '',
+            style: 'info',
+            cta_label: '',
+            cta_url: ''
+        },
+        custom_sections: [],
+        custom_nav_links: [],
+        custom_units: ['Pcs', 'Pack', 'Bottle', 'Box', 'g', 'kg', 'ml', 'L']
+    };
+
+    const ADMIN_SERVICES_META = [
+        { key: 'product_add', label: 'Add Products', desc: 'Add products bypassing public locks' },
+        { key: 'product_edit', label: 'Edit Products', desc: 'Modify product metadata & images' },
+        { key: 'product_edit_barcode', label: 'Edit Barcode', desc: 'Unlock & rename product barcodes' },
+        { key: 'product_delete', label: 'Delete Products', desc: 'Permanently remove catalog items' },
+        { key: 'product_verify', label: 'Verify Products', desc: 'Toggle official ✓ Verified status' },
+        { key: 'category_manage', label: 'Manage Categories', desc: 'Create, rename & delete categories' },
+        { key: 'brand_manage', label: 'Manage Brands', desc: 'Create, rename & delete brands' },
+        { key: 'reports_manage', label: 'Manage Reports', desc: 'Review & resolve issue reports' },
+        { key: 'access_controls', label: 'Access Rules', desc: 'Control Add/Edit ON/OFF & audience' },
+        { key: 'site_customize', label: 'Website Customizer', desc: 'Branding, colors & custom blocks' },
+        { key: 'manage_admins', label: 'Manage Admins', desc: 'Add/delete admins & credentials' },
+        { key: 'admin_panel_access', label: 'Secret Admin Panel', desc: 'Allow unlocking the Admin Panel' }
+    ];
+
+    const ACCENT_PRESETS = {
+        emerald: { name: 'Emerald', primary: '#10b981', bright: '#34d399', secondary: '#06b6d4', tertiary: '#3b82f6' },
+        ocean: { name: 'Ocean Blue', primary: '#0ea5e9', bright: '#38bdf8', secondary: '#2563eb', tertiary: '#06b6d4' },
+        indigo: { name: 'Royal Indigo', primary: '#6366f1', bright: '#818cf8', secondary: '#8b5cf6', tertiary: '#ec4899' },
+        amber: { name: 'Amber Gold', primary: '#f59e0b', bright: '#fbbf24', secondary: '#ea580c', tertiary: '#eab308' },
+        rose: { name: 'Rose Crimson', primary: '#f43f5e', bright: '#fb7185', secondary: '#ec4899', tertiary: '#8b5cf6' }
+    };
 
     const DEFAULT_CATEGORIES = [
         'Grocery',
@@ -88,8 +151,25 @@
         scannerInstance: null,
         scannerTarget: 'search',
         scannerTorchOn: false,
+        scannerZoom: 1,
+        scannerHwZoomCaps: null,
         barcodeCheckTimer: null,
-        barcodeExists: false
+        barcodeExists: false,
+        editBarcodeCheckTimer: null,
+        editBarcodeConflict: false,
+        userSession: null,
+        adminSession: null,
+        siteConfig: { ...DEFAULT_SITE_CONFIG },
+        categoryShortLabels: {},
+        taxonomyCounts: { categories: {}, brands: {} },
+        adminPanelTab: 'overview',
+        adminTaxSubTab: 'categories',
+        adminProdSubTab: 'products',
+        adminUsersCache: [],
+        websiteUsersCache: [],
+        websiteUserSearch: '',
+        adminReportsCache: [],
+        adminProductsCache: []
     };
 
     // ================= CONFIG & THEME HELPERS =================
@@ -147,12 +227,12 @@
     }
 
     function validateBarcode(raw) {
-        const clean = String(raw || '').trim();
-        if (!/^[0-9]{8,14}$/.test(clean)) {
+        const clean = String(raw || '').trim().replace(/\s+/g, ' ');
+        if (!/^[A-Za-z0-9 ._/+*$%-]{3,64}$/.test(clean)) {
             return {
                 valid: false,
                 barcode: clean,
-                message: 'Barcode must be 8–14 numeric digits.'
+                message: 'Barcode must be 3–64 characters (digits, letters, spaces, or - _ . /).'
             };
         }
         return { valid: true, barcode: clean, isSL: clean.startsWith('479') };
@@ -162,16 +242,30 @@
     function showToast(msg, type = 'success') {
         const container = document.getElementById('toast-container');
         if (!container) return;
+        while (container.children.length >= 3) {
+            container.firstElementChild.remove();
+        }
+        const kind = type === 'error' ? 'error' : type === 'warn' ? 'warn' : 'success';
+        const iconChar = kind === 'error' ? '✕' : kind === 'warn' ? '!' : '✓';
         const el = document.createElement('div');
-        el.className = `toast ${type === 'error' ? 'error' : type === 'warn' ? 'warn' : ''}`;
-        el.textContent = msg;
-        container.appendChild(el);
-        setTimeout(() => {
+        el.className = `toast ${kind === 'success' ? '' : kind}`;
+        el.innerHTML = `
+            <span class="toast-icon" aria-hidden="true">${iconChar}</span>
+            <span class="toast-msg">${escapeHtml(msg)}</span>
+            <button type="button" class="toast-close" aria-label="Dismiss">&times;</button>
+        `;
+        let dismissed = false;
+        const dismiss = () => {
+            if (dismissed) return;
+            dismissed = true;
             el.style.opacity = '0';
-            el.style.transform = 'translateY(8px)';
-            el.style.transition = 'all 0.2s ease';
-            setTimeout(() => el.remove(), 220);
-        }, 3600);
+            el.style.transform = 'translateY(-10px) scale(0.97)';
+            el.style.transition = 'all 0.18s ease';
+            setTimeout(() => el.remove(), 200);
+        };
+        el.addEventListener('click', dismiss);
+        container.appendChild(el);
+        setTimeout(dismiss, 3400);
     }
 
     let savedModalScrollY = 0;
@@ -241,15 +335,111 @@
     });
 
     // ================= SUPABASE REST HELPERS =================
+    function loadStoredSessions() {
+        try {
+            const rawU = localStorage.getItem(LS_USER_SESSION_KEY);
+            if (rawU) state.userSession = JSON.parse(rawU);
+        } catch (e) { state.userSession = null; }
+        try {
+            const rawA = localStorage.getItem(LS_ADMIN_SESSION_KEY);
+            if (rawA) state.adminSession = JSON.parse(rawA);
+        } catch (e) { state.adminSession = null; }
+        try {
+            const rawCfg = localStorage.getItem(LS_SITE_CONFIG_KEY);
+            if (rawCfg) {
+                const parsed = JSON.parse(rawCfg);
+                if (parsed && typeof parsed === 'object') {
+                    state.siteConfig = mergeSiteConfig(parsed);
+                }
+            }
+        } catch (e) {}
+    }
+
+    function mergeSiteConfig(raw = {}) {
+        const merged = {
+            ...DEFAULT_SITE_CONFIG,
+            ...(raw || {}),
+            announcement: {
+                ...DEFAULT_SITE_CONFIG.announcement,
+                ...((raw && raw.announcement) || {})
+            }
+        };
+        if (!Array.isArray(merged.custom_sections)) merged.custom_sections = [];
+        if (!Array.isArray(merged.custom_nav_links)) merged.custom_nav_links = [];
+        if (!Array.isArray(merged.custom_units) || !merged.custom_units.length) {
+            merged.custom_units = [...DEFAULT_SITE_CONFIG.custom_units];
+        }
+        return merged;
+    }
+
+    function saveUserSession(sess) {
+        state.userSession = sess || null;
+        try {
+            if (sess) localStorage.setItem(LS_USER_SESSION_KEY, JSON.stringify(sess));
+            else localStorage.removeItem(LS_USER_SESSION_KEY);
+        } catch (e) {}
+    }
+
+    function saveAdminSession(sess) {
+        state.adminSession = sess || null;
+        try {
+            if (sess) localStorage.setItem(LS_ADMIN_SESSION_KEY, JSON.stringify(sess));
+            else localStorage.removeItem(LS_ADMIN_SESSION_KEY);
+        } catch (e) {}
+    }
+
+    async function refreshUserTokenIfNeeded() {
+        const sess = state.userSession;
+        if (!sess || !sess.refresh_token) return false;
+        const nowSec = Math.floor(Date.now() / 1000);
+        if (sess.expires_at && sess.expires_at - 60 > nowSec) return true;
+
+        const cfg = getConfig();
+        if (!cfg.isConfigured) return false;
+        try {
+            const resp = await fetch(`${cfg.SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {
+                method: 'POST',
+                headers: {
+                    apikey: cfg.SUPABASE_ANON_KEY,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ refresh_token: sess.refresh_token })
+            });
+            if (!resp.ok) {
+                saveUserSession(null);
+                return false;
+            }
+            const json = await resp.json();
+            if (json && json.access_token) {
+                saveUserSession({
+                    access_token: json.access_token,
+                    refresh_token: json.refresh_token || sess.refresh_token,
+                    expires_at: Math.floor(Date.now() / 1000) + (Number(json.expires_in) || 3600),
+                    user: json.user || sess.user
+                });
+                return true;
+            }
+        } catch (e) {}
+        return false;
+    }
+
     async function supaFetch(path, options = {}) {
         const cfg = getConfig();
         if (!cfg.isConfigured) {
             throw new Error('Supabase is not configured yet.');
         }
 
+        let authBearer = cfg.SUPABASE_ANON_KEY;
+        if (!options.useAnon && state.userSession && state.userSession.access_token) {
+            const valid = await refreshUserTokenIfNeeded();
+            if (valid && state.userSession?.access_token) {
+                authBearer = state.userSession.access_token;
+            }
+        }
+
         const headers = {
             apikey: cfg.SUPABASE_ANON_KEY,
-            Authorization: `Bearer ${cfg.SUPABASE_ANON_KEY}`,
+            Authorization: `Bearer ${authBearer}`,
             ...(options.headers || {})
         };
 
@@ -418,16 +608,92 @@
         mergeBrands();
         const cfg = getConfig();
         if (!cfg.isConfigured) return;
+
+        const managedCats = [];
+        const managedBrands = [];
+        const shortMap = {};
+        const catCounts = {};
+        const brandCounts = {};
+
         try {
-            const { data } = await supaFetch('/rest/v1/sl_products?select=category,brand&limit=1000', { method: 'GET' });
-            if (Array.isArray(data)) {
-                mergeCategories(data.map((r) => r && r.category));
-                mergeBrands(data.map((r) => r && r.brand));
+            const [catRes, brandRes, prodRes] = await Promise.allSettled([
+                supaFetch('/rest/v1/sl_categories?select=name,short_label,sort_order&order=sort_order.asc,name.asc&limit=500', { method: 'GET', useAnon: true }),
+                supaFetch('/rest/v1/sl_brands?select=name&order=name.asc&limit=500', { method: 'GET', useAnon: true }),
+                supaFetch('/rest/v1/sl_products?select=category,brand&limit=5000', { method: 'GET', useAnon: true })
+            ]);
+
+            if (catRes.status === 'fulfilled' && Array.isArray(catRes.value?.data)) {
+                catRes.value.data.forEach((c) => {
+                    if (c && c.name) {
+                        managedCats.push(c.name);
+                        if (c.short_label) shortMap[c.name] = c.short_label;
+                    }
+                });
+            }
+            if (brandRes.status === 'fulfilled' && Array.isArray(brandRes.value?.data)) {
+                brandRes.value.data.forEach((b) => {
+                    if (b && b.name) managedBrands.push(b.name);
+                });
+            }
+            if (prodRes.status === 'fulfilled' && Array.isArray(prodRes.value?.data)) {
+                prodRes.value.data.forEach((r) => {
+                    if (!r) return;
+                    const c = String(r.category || '').trim();
+                    const b = String(r.brand || '').trim();
+                    if (c) {
+                        managedCats.push(c);
+                        const ck = c.toLowerCase();
+                        catCounts[ck] = (catCounts[ck] || 0) + 1;
+                    }
+                    if (b) {
+                        managedBrands.push(b);
+                        const bk = b.toLowerCase();
+                        brandCounts[bk] = (brandCounts[bk] || 0) + 1;
+                    }
+                });
+            }
+
+            state.categoryShortLabels = shortMap;
+            state.taxonomyCounts = { categories: catCounts, brands: brandCounts };
+
+            if (catRes.status === 'fulfilled' && Array.isArray(catRes.value?.data) && catRes.value.data.length > 0) {
+                // Use managed categories table + any product categories (excludes deleted categories)
+                const seen = new Set();
+                const merged = [];
+                managedCats.forEach((item) => {
+                    const clean = String(item || '').trim().replace(/\s+/g, ' ');
+                    if (!clean) return;
+                    const key = clean.toLowerCase();
+                    if (!seen.has(key)) { seen.add(key); merged.push(clean); }
+                });
+                state.categories = merged;
+                populateCategorySelect(document.getElementById('f-category')?.value || state.categories[0] || 'General', 'f-category');
+                populateCategorySelect(document.getElementById('e-category')?.value || state.categories[0] || 'General', 'e-category');
+                renderCategoryPills();
+            } else {
+                mergeCategories(managedCats);
+            }
+
+            if (brandRes.status === 'fulfilled' && Array.isArray(brandRes.value?.data) && brandRes.value.data.length > 0) {
+                const seenB = new Set();
+                const mergedB = [];
+                managedBrands.forEach((item) => {
+                    const clean = String(item || '').trim().replace(/\s+/g, ' ');
+                    if (!clean) return;
+                    const key = clean.toLowerCase();
+                    if (!seenB.has(key)) { seenB.add(key); mergedB.push(clean); }
+                });
+                mergedB.sort((a, b) => a.localeCompare(b));
+                state.brands = mergedB;
+                populateBrandSelect(document.getElementById('f-brand')?.value || '', 'f-brand');
+                populateBrandSelect(document.getElementById('e-brand')?.value || '', 'e-brand');
+            } else {
+                mergeBrands(managedBrands);
             }
         } catch (e) {}
     }
 
-    function populateTaxonomySelect({ list, selectedVal, defaultVal, selectId, emptyLabel, addLabel }) {
+    function populateTaxonomySelect({ list, selectedVal, defaultVal, selectId, emptyLabel, addLabel, allowAddNew = true }) {
         const sel = document.getElementById(selectId);
         if (!sel) return;
         const rawTarget = String(selectedVal ?? defaultVal).trim();
@@ -438,30 +704,35 @@
             if (targetLower && item.toLowerCase() === targetLower) matchedValue = item;
             return `<option value="${escapeHtml(item)}">${escapeHtml(item)}</option>`;
         }).join('');
-        sel.innerHTML = emptyOpt + optionsHtml + `<option value="__ADD_NEW__">${escapeHtml(addLabel)}</option>`;
+        const addNewOpt = allowAddNew ? `<option value="__ADD_NEW__">${escapeHtml(addLabel)}</option>` : '';
+        sel.innerHTML = emptyOpt + optionsHtml + addNewOpt;
         sel.value = matchedValue;
         refreshPremiumSelect(sel);
     }
 
     function populateCategorySelect(selectedVal = 'Grocery', selectId = 'f-category') {
+        const canAdd = hasAdminService('category_manage') || state.siteConfig.allow_inline_category_add !== false;
         populateTaxonomySelect({
             list: state.categories,
             selectedVal,
-            defaultVal: 'Grocery',
+            defaultVal: state.categories[0] || 'General',
             selectId,
             emptyLabel: '',
-            addLabel: '+ New Category...'
+            addLabel: '+ New Category...',
+            allowAddNew: canAdd
         });
     }
 
     function populateBrandSelect(selectedVal = '', selectId = 'f-brand') {
+        const canAdd = hasAdminService('brand_manage') || state.siteConfig.allow_inline_brand_add !== false;
         populateTaxonomySelect({
             list: state.brands,
             selectedVal,
             defaultVal: '',
             selectId,
             emptyLabel: '— No Brand —',
-            addLabel: '+ New Brand...'
+            addLabel: '+ New Brand...',
+            allowAddNew: canAdd
         });
     }
 
@@ -475,7 +746,7 @@
 
     function getShortCategoryLabel(cat) {
         const clean = String(cat || 'General').trim();
-        return SHORT_CATEGORY_LABELS[clean] || clean;
+        return state.categoryShortLabels[clean] || SHORT_CATEGORY_LABELS[clean] || clean;
     }
 
     function renderCategoryPills() {
@@ -563,6 +834,7 @@
     window.confirmNewBrand = (prefix = 'f') => confirmNewTaxonomy('brand', prefix);
 
     window.refreshAll = function refreshAll() {
+        loadSiteConfigFromDB();
         loadStats();
         loadCategoriesFromDB();
         window.reloadProducts(true);
@@ -597,7 +869,7 @@
 
         if (!state.products.length) {
             const q = state.search.trim();
-            const isBarcodeQuery = /^[0-9]{8,14}$/.test(q);
+            const isBarcodeQuery = /^[0-9]{6,14}$/.test(q) || (/^[A-Za-z0-9._/-]{3,32}$/.test(q) && /\d/.test(q));
             grid.innerHTML = `
                 <div class="empty-state">
                     <svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" stroke-width="1.8"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
@@ -675,35 +947,205 @@
         window.reloadProducts(true);
     };
 
-    // ================= BARCODE SVG GENERATOR =================
-    function generateBarcodeSvg(code) {
-        const str = String(code || '00000000');
-        let x = 4;
-        const bars = [];
-        // Guard bars
-        bars.push(`<rect x="${x}" y="0" width="2" height="48" fill="#0f172a"/>`);
-        x += 4;
-        bars.push(`<rect x="${x}" y="0" width="2" height="48" fill="#0f172a"/>`);
-        x += 4;
+    // ================= BARCODE SVG GENERATOR (REAL EAN-13 / EAN-8 / UPC-A / CODE 128) =================
+    const EAN_L_CODES = ['0001101', '0011001', '0010011', '0111101', '0100011', '0110001', '0101111', '0111011', '0110111', '0001011'];
+    const EAN_G_CODES = ['0100111', '0110011', '0011011', '0100001', '0011101', '0111001', '0000101', '0010001', '0001001', '0010111'];
+    const EAN_R_CODES = ['1110010', '1100110', '1101100', '1000010', '1011100', '1001110', '1010000', '1000100', '1001000', '1110100'];
+    const EAN13_PARITY = ['LLLLLL', 'LLGLGG', 'LLGGLG', 'LLGGGL', 'LGLLGG', 'LGGLLG', 'LGGGLL', 'LGLGLG', 'LGLGGL', 'LGGLGL'];
 
-        for (let i = 0; i < str.length; i++) {
-            const digit = str.charCodeAt(i) % 10;
-            const w1 = (digit % 3) + 1;
-            const g1 = ((digit + 1) % 2) + 1;
-            const w2 = ((digit + 2) % 3) + 1;
-            const g2 = ((digit + 3) % 2) + 1;
-            bars.push(`<rect x="${x}" y="0" width="${w1}" height="44" fill="#0f172a"/>`);
-            x += w1 + g1;
-            bars.push(`<rect x="${x}" y="0" width="${w2}" height="44" fill="#0f172a"/>`);
-            x += w2 + g2;
+    // ISO/IEC 15417 Code 128 module widths (values 0..105 + STOP 106)
+    const CODE128_PATTERNS = [
+        '212222', '222122', '222221', '121223', '121322', '131222', '122213', '122312', '132212', '221213',
+        '221312', '231212', '112232', '122132', '122231', '113222', '123122', '123221', '223211', '221132',
+        '221231', '213212', '223112', '312131', '311222', '321122', '321221', '312212', '322112', '322211',
+        '212123', '212321', '232121', '111323', '131123', '131321', '112313', '132113', '132311', '211313',
+        '231113', '231311', '112133', '112331', '132131', '113123', '113321', '133121', '313121', '211331',
+        '231131', '213113', '213311', '213131', '311123', '311321', '331121', '312113', '312311', '332111',
+        '314111', '221411', '431111', '111224', '111422', '121124', '121421', '141122', '141221', '112214',
+        '112412', '122114', '122411', '142112', '142211', '241211', '221114', '413111', '241112', '134111',
+        '111242', '121142', '121241', '114212', '124112', '124211', '411212', '421112', '421211', '212141',
+        '214121', '412121', '111143', '111341', '131141', '114113', '114311', '411113', '411311', '113141',
+        '114131', '311141', '411131', '211412', '211214', '211232', '2331112'
+    ];
+
+    function hasValidGs1CheckDigit(digits) {
+        if (!/^\d+$/.test(digits) || digits.length < 2) return false;
+        let sum = 0;
+        for (let i = digits.length - 2, pos = 0; i >= 0; i--, pos++) {
+            const d = digits.charCodeAt(i) - 48;
+            sum += (pos % 2 === 0) ? d * 3 : d;
+        }
+        const expected = (10 - (sum % 10)) % 10;
+        return expected === (digits.charCodeAt(digits.length - 1) - 48);
+    }
+
+    function encodeEanBits(digits) {
+        const len = digits.length;
+        if (len === 13 && hasValidGs1CheckDigit(digits)) {
+            const parity = EAN13_PARITY[digits.charCodeAt(0) - 48];
+            let bits = '101';
+            const guardFlags = [1, 0, 1];
+            for (let i = 1; i <= 6; i++) {
+                const d = digits.charCodeAt(i) - 48;
+                const enc = parity[i - 1] === 'L' ? EAN_L_CODES[d] : EAN_G_CODES[d];
+                bits += enc;
+                for (let k = 0; k < 7; k++) guardFlags.push(0);
+            }
+            bits += '01010';
+            guardFlags.push(0, 1, 0, 1, 0);
+            for (let i = 7; i <= 12; i++) {
+                const d = digits.charCodeAt(i) - 48;
+                bits += EAN_R_CODES[d];
+                for (let k = 0; k < 7; k++) guardFlags.push(0);
+            }
+            bits += '101';
+            guardFlags.push(1, 0, 1);
+            return { format: 'EAN-13', bits, guardFlags };
+        }
+        if (len === 8 && hasValidGs1CheckDigit(digits)) {
+            let bits = '101';
+            const guardFlags = [1, 0, 1];
+            for (let i = 0; i < 4; i++) {
+                const d = digits.charCodeAt(i) - 48;
+                bits += EAN_L_CODES[d];
+                for (let k = 0; k < 7; k++) guardFlags.push(0);
+            }
+            bits += '01010';
+            guardFlags.push(0, 1, 0, 1, 0);
+            for (let i = 4; i < 8; i++) {
+                const d = digits.charCodeAt(i) - 48;
+                bits += EAN_R_CODES[d];
+                for (let k = 0; k < 7; k++) guardFlags.push(0);
+            }
+            bits += '101';
+            guardFlags.push(1, 0, 1);
+            return { format: 'EAN-8', bits, guardFlags };
+        }
+        if (len === 12 && hasValidGs1CheckDigit(digits)) {
+            let bits = '101';
+            const guardFlags = [1, 0, 1];
+            for (let i = 0; i < 6; i++) {
+                const d = digits.charCodeAt(i) - 48;
+                bits += EAN_L_CODES[d];
+                const isOuter = i === 0 ? 1 : 0;
+                for (let k = 0; k < 7; k++) guardFlags.push(isOuter);
+            }
+            bits += '01010';
+            guardFlags.push(0, 1, 0, 1, 0);
+            for (let i = 6; i < 12; i++) {
+                const d = digits.charCodeAt(i) - 48;
+                bits += EAN_R_CODES[d];
+                const isOuter = i === 11 ? 1 : 0;
+                for (let k = 0; k < 7; k++) guardFlags.push(isOuter);
+            }
+            bits += '101';
+            guardFlags.push(1, 0, 1);
+            return { format: 'UPC-A', bits, guardFlags };
+        }
+        return null;
+    }
+
+    function encodeCode128Bits(text) {
+        const clean = String(text || '00000000').replace(/[^\x20-\x7e]/g, '') || '00000000';
+        const values = [];
+        let mode = /^\d{2}/.test(clean) ? 'C' : 'B';
+        values.push(mode === 'C' ? 105 : 104);
+
+        let i = 0;
+        while (i < clean.length) {
+            if (mode === 'C') {
+                if (i + 1 < clean.length && /^\d{2}$/.test(clean.slice(i, i + 2))) {
+                    values.push(Number(clean.slice(i, i + 2)));
+                    i += 2;
+                } else {
+                    values.push(100); // Switch to Code Set B
+                    mode = 'B';
+                }
+            } else {
+                const rem = clean.slice(i);
+                const digitRun = rem.match(/^\d+/);
+                if (digitRun && digitRun[0].length >= 4) {
+                    values.push(99); // Switch to Code Set C
+                    mode = 'C';
+                } else {
+                    const chCode = clean.charCodeAt(i) - 32;
+                    values.push(Math.max(0, Math.min(94, chCode)));
+                    i += 1;
+                }
+            }
         }
 
-        bars.push(`<rect x="${x}" y="0" width="2" height="48" fill="#0f172a"/>`);
-        x += 4;
-        bars.push(`<rect x="${x}" y="0" width="2" height="48" fill="#0f172a"/>`);
-        x += 6;
+        let checksum = values[0];
+        for (let idx = 1; idx < values.length; idx++) {
+            checksum += values[idx] * idx;
+        }
+        values.push(checksum % 103);
+        values.push(106); // Stop pattern
 
-        return `<svg viewBox="0 0 ${x} 48" preserveAspectRatio="none" aria-hidden="true">${bars.join('')}</svg>`;
+        let bits = '';
+        for (const v of values) {
+            const pat = CODE128_PATTERNS[v];
+            for (let k = 0; k < pat.length; k++) {
+                const width = Number(pat[k]);
+                bits += (k % 2 === 0 ? '1' : '0').repeat(width);
+            }
+        }
+        return { format: 'CODE 128', bits, guardFlags: null };
+    }
+
+    function getBarcodeEncoding(code) {
+        const str = String(code || '').trim() || '00000000';
+        return encodeEanBits(str) || encodeCode128Bits(str);
+    }
+
+    function generateBarcodeSvg(code, { height = 52, guardExtra = 7, quietLeft = 11, quietRight = 11 } = {}) {
+        const str = String(code || '').trim() || '00000000';
+        const encoded = getBarcodeEncoding(str);
+        const { bits, guardFlags, format } = encoded;
+        const totalModules = bits.length + quietLeft + quietRight;
+        const guardHeight = height + guardExtra;
+        const totalHeight = height + 19;
+        const textY = height + 14.5;
+        const els = [`<rect x="0" y="0" width="${totalModules}" height="${totalHeight}" fill="#ffffff"/>`];
+
+        let i = 0;
+        while (i < bits.length) {
+            if (bits[i] !== '1') {
+                i++;
+                continue;
+            }
+            const isGuard = guardFlags ? guardFlags[i] === 1 : false;
+            let j = i + 1;
+            while (j < bits.length && bits[j] === '1' && ((guardFlags ? guardFlags[j] === 1 : false) === isGuard)) {
+                j++;
+            }
+            const w = j - i;
+            const barH = isGuard ? guardHeight : height;
+            els.push(`<rect x="${quietLeft + i}" y="0" width="${w}" height="${barH}" fill="#000000" shape-rendering="crispEdges"/>`);
+            i = j;
+        }
+
+        const textStyle = 'font-family="JetBrains Mono, Consolas, monospace" font-weight="700" fill="#000000"';
+        if (format === 'EAN-13' && str.length === 13) {
+            els.push(`<text x="${quietLeft - 2.5}" y="${textY}" font-size="9.5" text-anchor="end" ${textStyle}>${escapeHtml(str[0])}</text>`);
+            els.push(`<text x="${quietLeft + 24}" y="${textY}" font-size="10.2" text-anchor="middle" letter-spacing="0.4" ${textStyle}>${escapeHtml(str.slice(1, 7))}</text>`);
+            els.push(`<text x="${quietLeft + 71}" y="${textY}" font-size="10.2" text-anchor="middle" letter-spacing="0.4" ${textStyle}>${escapeHtml(str.slice(7, 13))}</text>`);
+        } else if (format === 'EAN-8' && str.length === 8) {
+            els.push(`<text x="${quietLeft + 17}" y="${textY}" font-size="9.5" text-anchor="middle" letter-spacing="0.3" ${textStyle}>${escapeHtml(str.slice(0, 4))}</text>`);
+            els.push(`<text x="${quietLeft + 50}" y="${textY}" font-size="9.5" text-anchor="middle" letter-spacing="0.3" ${textStyle}>${escapeHtml(str.slice(4, 8))}</text>`);
+        } else if (format === 'UPC-A' && str.length === 12) {
+            els.push(`<text x="${quietLeft - 2.5}" y="${textY}" font-size="8.2" text-anchor="end" ${textStyle}>${escapeHtml(str[0])}</text>`);
+            els.push(`<text x="${quietLeft + 27.5}" y="${textY}" font-size="9.8" text-anchor="middle" letter-spacing="0.3" ${textStyle}>${escapeHtml(str.slice(1, 6))}</text>`);
+            els.push(`<text x="${quietLeft + 67.5}" y="${textY}" font-size="9.8" text-anchor="middle" letter-spacing="0.3" ${textStyle}>${escapeHtml(str.slice(6, 11))}</text>`);
+            els.push(`<text x="${quietLeft + bits.length + 2.5}" y="${textY}" font-size="8.2" text-anchor="start" ${textStyle}>${escapeHtml(str[11])}</text>`);
+        } else {
+            els.push(`<text x="${totalModules / 2}" y="${textY}" font-size="10" text-anchor="middle" letter-spacing="1.1" ${textStyle}>${escapeHtml(str)}</text>`);
+        }
+
+        return {
+            format,
+            svg: `<svg viewBox="0 0 ${totalModules} ${totalHeight}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${format} barcode ${escapeHtml(str)}">${els.join('')}</svg>`
+        };
     }
 
     // ================= PRODUCT DETAIL, EDIT & REPORT =================
@@ -714,20 +1156,42 @@
         document.getElementById('d-title').textContent = p.name;
         const img = safeImageUrl(p.image_url);
         const mrpDisplay = p.mrp ? `Rs. ${Number(p.mrp).toFixed(2)}` : '—';
+        const bcRendered = generateBarcodeSvg(p.barcode);
+
+        const editPerm = canUserEditProduct();
+        const editBtn = document.getElementById('d-edit-btn');
+            if (editBtn) {
+                const showEdit = editPerm.allowed || editPerm.reason === 'login_required';
+                editBtn.style.display = showEdit ? 'inline-flex' : 'none';
+                editBtn.title = editPerm.reason === 'login_required' ? 'Sign in to edit' : 'Edit Product';
+            }
+        const verifyBtn = document.getElementById('d-verify-btn');
+        const verifyLbl = document.getElementById('d-verify-label');
+        if (verifyBtn) {
+            verifyBtn.style.display = hasAdminService('product_verify') ? 'inline-flex' : 'none';
+            if (verifyLbl) verifyLbl.textContent = p.verified ? 'Unverify' : 'Verify';
+        }
+        const delBtn = document.getElementById('d-delete-btn');
+        if (delBtn) {
+            delBtn.style.display = hasAdminService('product_delete') ? 'inline-flex' : 'none';
+        }
+        const repBtn = document.getElementById('d-report-btn');
+        if (repBtn) {
+            repBtn.style.display = state.siteConfig.show_report_btn !== false ? 'inline-flex' : 'none';
+        }
 
         document.getElementById('detail-body').innerHTML = `
             <div class="detail-layout">
                 <div class="detail-img-box">
                     ${img
-                        ? `<img src="${escapeHtml(img)}" alt="${escapeHtml(p.name)}" />`
+                        ? `<img src="${escapeHtml(img)}" alt="${escapeHtml(p.name)}" onclick="openDetailPhotoZoom()" title="Tap photo to zoom & preview" />`
                         : `<div class="product-placeholder">
                                <svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
                                <span>No Photo</span>
                            </div>`
                     }
-                    <div class="barcode-visual">
-                        ${generateBarcodeSvg(p.barcode)}
-                        <span>${escapeHtml(p.barcode)}</span>
+                    <div class="barcode-visual" onclick="openDetailBarcodeZoom()" title="Tap to enlarge barcode (${escapeHtml(bcRendered.format)}) for scanning">
+                        ${bcRendered.svg}
                     </div>
                 </div>
                 <div>
@@ -782,6 +1246,17 @@
         const p = state.selectedProduct;
         if (!p) return;
 
+        const perm = canUserEditProduct();
+        if (!perm.allowed) {
+            if (perm.reason === 'login_required') {
+                showToast('Please sign in with Google to edit products.', 'warn');
+                window.openAuthModal('login');
+            } else {
+                showToast(perm.message, 'warn');
+            }
+            return;
+        }
+
         state.editCompressedImageBlob = null;
         state.editCompressedImageExt = 'webp';
         state.editOrigBlob = null;
@@ -792,10 +1267,39 @@
         state.editOrigImageUrl = safeImageUrl(p.image_url);
         state.editImageJobId += 1;
         state.editImagePromise = null;
+        state.editBarcodeConflict = false;
         const fileInp = document.getElementById('e-image-file');
         if (fileInp) fileInp.value = '';
 
-        document.getElementById('e-barcode').value = p.barcode || '';
+        const canEditBarcode = hasAdminService('product_edit_barcode');
+        const bcInput = document.getElementById('e-barcode');
+        const bcLbl = document.getElementById('e-barcode-label');
+        const bcBadge = document.getElementById('e-barcode-badge');
+        const bcStatus = document.getElementById('e-barcode-status');
+        if (bcInput) {
+            bcInput.value = p.barcode || '';
+            bcInput.readOnly = !canEditBarcode;
+            bcInput.disabled = !canEditBarcode;
+            bcInput.style.opacity = canEditBarcode ? '1' : '0.78';
+            bcInput.style.cursor = canEditBarcode ? 'text' : 'not-allowed';
+        }
+        if (bcLbl) bcLbl.textContent = canEditBarcode ? 'Barcode (Admin Editable) *' : 'Barcode (Locked)';
+        if (bcBadge) {
+            bcBadge.textContent = canEditBarcode ? 'Admin Unlocked' : '🔒 Locked';
+            bcBadge.className = canEditBarcode ? 'badge badge-verified' : 'badge badge-source';
+        }
+        if (bcStatus) {
+            bcStatus.className = 'barcode-status-box';
+            bcStatus.textContent = '';
+        }
+
+        const verGroup = document.getElementById('e-verified-group');
+        const verCheck = document.getElementById('e-verified');
+        if (verGroup && verCheck) {
+            verGroup.style.display = hasAdminService('product_verify') ? 'block' : 'none';
+            verCheck.checked = Boolean(p.verified);
+        }
+
         document.getElementById('e-name').value = p.name || '';
         document.getElementById('e-size').value = p.size || '';
         document.getElementById('e-mrp').value = (p.mrp !== null && p.mrp !== undefined && Number(p.mrp) > 0) ? String(p.mrp) : '';
@@ -859,8 +1363,28 @@
         const p = state.selectedProduct;
         if (!p || !p.barcode) return;
 
-        // Always enforce locked barcode from selectedProduct (never trust mutable input)
-        const lockedBarcode = String(p.barcode).trim();
+        const perm = canUserEditProduct();
+        if (!perm.allowed) {
+            showToast(perm.message, 'warn');
+            return;
+        }
+
+        const oldBarcode = String(p.barcode).trim();
+        const canEditBarcode = hasAdminService('product_edit_barcode');
+        let targetBarcode = oldBarcode;
+        if (canEditBarcode) {
+            const bcCheck = validateBarcode(document.getElementById('e-barcode')?.value || '');
+            if (!bcCheck.valid) {
+                showToast(bcCheck.message, 'error');
+                return;
+            }
+            if (state.editBarcodeConflict) {
+                showToast('Another product already uses that barcode.', 'warn');
+                return;
+            }
+            targetBarcode = bcCheck.barcode;
+        }
+
         const btn = document.getElementById('e-submit-btn');
         btn.disabled = true;
         btn.textContent = 'Saving...';
@@ -873,7 +1397,7 @@
             let newImageUrl = null;
             if (state.editCompressedImageBlob) {
                 btn.textContent = 'Uploading photo...';
-                newImageUrl = await uploadProductImage(lockedBarcode, state.editCompressedImageBlob, state.editCompressedImageExt);
+                newImageUrl = await uploadProductImage(targetBarcode, state.editCompressedImageBlob, state.editCompressedImageExt);
             }
 
             const chosenCategory = resolveTaxonomyValue('category', 'e', 'General');
@@ -890,12 +1414,18 @@
             btn.textContent = 'Updating...';
             let updatedProduct = null;
 
-            try {
-                const { data: rpcRes } = await supaFetch('/rest/v1/rpc/update_sl_product', {
+            if (hasAdminService('product_edit') && state.adminSession?.token) {
+                const verVal = hasAdminService('product_verify')
+                    ? Boolean(document.getElementById('e-verified')?.checked)
+                    : null;
+                const { data: admRes } = await supaFetch('/rest/v1/rpc/admin_update_product', {
                     method: 'POST',
+                    useAnon: true,
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
-                        p_barcode: lockedBarcode,
+                        p_token: state.adminSession.token,
+                        p_old_barcode: oldBarcode,
+                        p_new_barcode: targetBarcode,
                         p_name: cleanName,
                         p_brand: cleanBrand,
                         p_category: chosenCategory,
@@ -904,47 +1434,72 @@
                         p_description: cleanDesc,
                         p_image_url: newImageUrl,
                         p_mrp: cleanMrp,
-                        p_country: cleanCountry
+                        p_country: cleanCountry,
+                        p_verified: verVal
                     })
                 });
-                if (rpcRes && rpcRes.ok && rpcRes.product) {
-                    updatedProduct = rpcRes.product;
+                if (admRes && admRes.ok && admRes.product) {
+                    updatedProduct = admRes.product;
                 } else {
-                    throw new Error((rpcRes && rpcRes.message) || 'Update rejected');
+                    throw new Error((admRes && admRes.message) || 'Admin update rejected');
                 }
-            } catch (rpcErr) {
-                // Fallback to direct PATCH if RLS permits, otherwise inform admin to run supabase-enable-edit.sql
-                if (rpcErr.status === 404 || String(rpcErr.message || '').includes('PGRST202') || String(rpcErr.message || '').includes('update_sl_product')) {
-                    const patchBody = {
-                        name: cleanName,
-                        brand: cleanBrand,
-                        category: chosenCategory,
-                        size: cleanSize,
-                        unit: cleanUnit,
-                        description: cleanDesc,
-                        mrp: cleanMrp,
-                        country: cleanCountry
-                    };
-                    if (newImageUrl) patchBody.image_url = newImageUrl;
-                    const { data: patchRows } = await supaFetch(`/rest/v1/sl_products?barcode=eq.${encodeURIComponent(lockedBarcode)}`, {
-                        method: 'PATCH',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            'Prefer': 'return=representation'
-                        },
-                        body: JSON.stringify(patchBody)
+            } else {
+                try {
+                    const { data: rpcRes } = await supaFetch('/rest/v1/rpc/update_sl_product', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            p_barcode: oldBarcode,
+                            p_name: cleanName,
+                            p_brand: cleanBrand,
+                            p_category: chosenCategory,
+                            p_size: cleanSize,
+                            p_unit: cleanUnit,
+                            p_description: cleanDesc,
+                            p_image_url: newImageUrl,
+                            p_mrp: cleanMrp,
+                            p_country: cleanCountry,
+                            p_user_token: state.userSession?.user_token || null
+                        })
                     });
-                    if (Array.isArray(patchRows) && patchRows.length > 0) {
-                        updatedProduct = patchRows[0];
+                    if (rpcRes && rpcRes.ok && rpcRes.product) {
+                        updatedProduct = rpcRes.product;
                     } else {
-                        throw new Error('Edit permission not enabled in Supabase yet. Run sl-product-facts/supabase-enable-edit.sql in Supabase SQL Editor once.');
+                        throw new Error((rpcRes && rpcRes.message) || 'Update rejected');
                     }
-                } else {
-                    throw rpcErr;
+                } catch (rpcErr) {
+                    if (rpcErr.status === 404 || String(rpcErr.message || '').includes('PGRST202') || String(rpcErr.message || '').includes('update_sl_product')) {
+                        const patchBody = {
+                            name: cleanName,
+                            brand: cleanBrand,
+                            category: chosenCategory,
+                            size: cleanSize,
+                            unit: cleanUnit,
+                            description: cleanDesc,
+                            mrp: cleanMrp,
+                            country: cleanCountry
+                        };
+                        if (newImageUrl) patchBody.image_url = newImageUrl;
+                        const { data: patchRows } = await supaFetch(`/rest/v1/sl_products?barcode=eq.${encodeURIComponent(oldBarcode)}`, {
+                            method: 'PATCH',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'Prefer': 'return=representation'
+                            },
+                            body: JSON.stringify(patchBody)
+                        });
+                        if (Array.isArray(patchRows) && patchRows.length > 0) {
+                            updatedProduct = patchRows[0];
+                        } else {
+                            throw new Error('Edit permission not enabled in Supabase yet. Run sl-product-facts/supabase-admin-auth.sql in Supabase SQL Editor.');
+                        }
+                    } else {
+                        throw rpcErr;
+                    }
                 }
             }
 
-            const idx = state.products.findIndex(item => String(item.barcode) === lockedBarcode);
+            const idx = state.products.findIndex(item => String(item.barcode) === oldBarcode);
             if (idx !== -1) {
                 state.products[idx] = updatedProduct;
             }
@@ -952,8 +1507,12 @@
             renderProducts();
             loadStats();
             loadCategoriesFromDB();
+            if (isAdminPanelPageOpen() && state.adminPanelTab === 'products') {
+                await loadAdminProductsList(document.getElementById('admin-prod-search')?.value || '');
+                renderAdminProductsRows();
+            }
             window.closeModal('edit-modal');
-            showToast(`Updated "${updatedProduct.name}"! New POS additions will receive these details.`);
+            showToast(`Updated "${updatedProduct.name}"!`);
         } catch (err) {
             showToast(`Update failed: ${err.message}`, 'error');
         } finally {
@@ -974,6 +1533,11 @@
 
     window.openReportFromDetail = function openReportFromDetail() {
         if (!state.selectedProduct) return;
+        if (state.siteConfig.require_login_for_report && !state.userSession && !state.adminSession) {
+            showToast('Please sign in with Google to submit a report.', 'warn');
+            window.openAuthModal('user');
+            return;
+        }
         document.getElementById('r-barcode').value = state.selectedProduct.barcode;
         document.getElementById('r-suggested').value = '';
         document.getElementById('r-notes').value = '';
@@ -985,6 +1549,9 @@
         const btn = document.getElementById('r-submit-btn');
         btn.disabled = true;
         try {
+            const reporter = state.userSession?.user?.email
+                || state.adminSession?.admin?.username
+                || 'web_user';
             await supaFetch('/rest/v1/sl_product_reports', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -993,7 +1560,7 @@
                     reason: document.getElementById('r-reason').value,
                     suggested_name: document.getElementById('r-suggested').value.trim(),
                     notes: document.getElementById('r-notes').value.trim(),
-                    reported_by: 'web_user'
+                    reported_by: reporter
                 })
             });
             window.closeModal('report-modal');
@@ -1010,6 +1577,17 @@
         const cfg = getConfig();
         if (!cfg.isConfigured) {
             showToast('Registry service is currently unavailable.', 'warn');
+            return;
+        }
+
+        const perm = canUserAddProduct();
+        if (!perm.allowed) {
+            if (perm.reason === 'login_required') {
+                showToast('Please sign in with Google to add products.', 'warn');
+                window.openAuthModal('login');
+            } else {
+                showToast(perm.message, 'warn');
+            }
             return;
         }
 
@@ -1111,9 +1689,100 @@
         const prefix = mode === 'edit' ? 'e' : 'f';
         const aiBtn = document.getElementById(`${prefix}-ai-bg-btn`);
         const undoBtn = document.getElementById(`${prefix}-undo-bg-btn`);
-        if (aiBtn) aiBtn.style.display = hasImage ? 'inline-flex' : 'none';
+        const previewEl = document.getElementById(`${prefix}-image-preview`);
+        const showAi = state.siteConfig.show_ai_bg !== false;
+        if (aiBtn) aiBtn.style.display = (hasImage && showAi) ? 'inline-flex' : 'none';
         if (undoBtn) undoBtn.style.display = canUndo ? 'inline-flex' : 'none';
+        if (previewEl) {
+            const hasRenderedImg = Boolean(hasImage && previewEl.querySelector('img'));
+            previewEl.classList.toggle('has-photo', hasRenderedImg);
+        }
     }
+
+    function openImageZoom({ src, title = 'Photo Preview', subtitle = '', isTransparent = false, badge = 'Full Preview' }) {
+        if (!src) return;
+        const stage = document.getElementById('zoom-stage');
+        const titleEl = document.getElementById('zoom-modal-title');
+        const subEl = document.getElementById('zoom-modal-sub');
+        const badgeEl = document.getElementById('zoom-modal-badge');
+        if (!stage) return;
+
+        if (titleEl) titleEl.textContent = title;
+        if (subEl) subEl.textContent = subtitle;
+        if (badgeEl) {
+            badgeEl.textContent = badge;
+            badgeEl.className = isTransparent ? 'badge badge-sl' : 'badge badge-source';
+        }
+        stage.classList.toggle('transparent-bg', Boolean(isTransparent));
+        stage.innerHTML = `<img src="${escapeHtml(src)}" alt="${escapeHtml(title)}" />`;
+        window.openModal('image-zoom-modal');
+    }
+
+    window.handleDropzonePreviewClick = function handleDropzonePreviewClick(event, mode = 'add') {
+        const isEdit = mode === 'edit';
+        const prefix = isEdit ? 'e' : 'f';
+        const previewEl = document.getElementById(`${prefix}-image-preview`);
+        const imgEl = previewEl ? previewEl.querySelector('img') : null;
+        if (!imgEl || !imgEl.getAttribute('src')) {
+            if (event) event.preventDefault();
+            document.getElementById(`${prefix}-image-file`)?.click();
+            return;
+        }
+        if (event) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+        const nameInput = document.getElementById(`${prefix}-name`);
+        const metaEl = document.getElementById(`${prefix}-image-meta`);
+        const isTransparent = previewEl.classList.contains('transparent-bg');
+        const productTitle = String(nameInput?.value || '').trim();
+        openImageZoom({
+            src: imgEl.getAttribute('src'),
+            title: productTitle || (isTransparent ? 'BG Removed Photo' : 'Product Photo Preview'),
+            subtitle: metaEl ? metaEl.textContent : '',
+            isTransparent,
+            badge: isTransparent ? '✦ BG Removed Cutout' : 'Full Photo Preview'
+        });
+    };
+
+    window.openDetailPhotoZoom = function openDetailPhotoZoom() {
+        const p = state.selectedProduct;
+        const img = safeImageUrl(p?.image_url);
+        if (!p || !img) return;
+        const subParts = [p.brand, p.category, p.barcode].filter(Boolean);
+        openImageZoom({
+            src: img,
+            title: p.name || 'Product Photo',
+            subtitle: subParts.join(' • '),
+            isTransparent: /\.png(\?|$)/i.test(img),
+            badge: 'Product Photo'
+        });
+    };
+
+    window.openDetailBarcodeZoom = function openDetailBarcodeZoom() {
+        const p = state.selectedProduct;
+        if (!p || !p.barcode) return;
+        const stage = document.getElementById('zoom-stage');
+        const titleEl = document.getElementById('zoom-modal-title');
+        const subEl = document.getElementById('zoom-modal-sub');
+        const badgeEl = document.getElementById('zoom-modal-badge');
+        if (!stage) return;
+
+        const rendered = generateBarcodeSvg(p.barcode, { height: 74, guardExtra: 8, quietLeft: 12, quietRight: 12 });
+        if (titleEl) titleEl.textContent = p.name || 'Scan Barcode';
+        if (subEl) subEl.textContent = `Hold scanner or camera 15–25cm away from screen`;
+        if (badgeEl) {
+            badgeEl.textContent = `${rendered.format} • Scannable`;
+            badgeEl.className = 'badge badge-verified';
+        }
+        stage.classList.remove('transparent-bg');
+        stage.innerHTML = `
+            <div class="zoom-barcode-sheet">
+                ${rendered.svg}
+            </div>
+        `;
+        window.openModal('image-zoom-modal');
+    };
 
     const MAX_UPLOAD_IMAGE_BYTES = 900 * 1024; // Keep safely below Supabase 1 MB bucket limit
     const HEIC_TO_URLS = [
@@ -2297,14 +2966,40 @@
                 p_image_url: imageUrl,
                 p_mrp: Number.isFinite(mrpVal) && mrpVal > 0 ? mrpVal : null,
                 p_country: document.getElementById('f-country').value.trim() || 'Sri Lanka',
-                p_source: 'web'
+                p_source: 'web',
+                p_user_token: state.userSession?.user_token || null
             };
 
-            const { data: res } = await supaFetch('/rest/v1/rpc/contribute_sl_product', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
-            });
+            let res = null;
+            if (hasAdminService('product_add') && state.adminSession?.token && !canUserAddProductPublicOnly()) {
+                const { data: admRes } = await supaFetch('/rest/v1/rpc/admin_contribute_product', {
+                    method: 'POST',
+                    useAnon: true,
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        p_token: state.adminSession.token,
+                        p_barcode: payload.p_barcode,
+                        p_name: payload.p_name,
+                        p_brand: payload.p_brand,
+                        p_category: payload.p_category,
+                        p_size: payload.p_size,
+                        p_unit: payload.p_unit,
+                        p_description: payload.p_description,
+                        p_image_url: payload.p_image_url,
+                        p_mrp: payload.p_mrp,
+                        p_country: payload.p_country,
+                        p_verified: true
+                    })
+                });
+                res = admRes;
+            } else {
+                const { data: pubRes } = await supaFetch('/rest/v1/rpc/contribute_sl_product', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                res = pubRes;
+            }
 
             if (res && res.duplicate) {
                 showToast(`Duplicate skipped: "${res.product?.name || check.barcode}" already registered.`, 'warn');
@@ -2340,6 +3035,57 @@
         btn.style.borderColor = isOn ? 'rgba(250, 204, 21, 0.5)' : '';
     }
 
+    function updateScannerZoomUI(z) {
+        const pct = ((z - 1) / 3) * 100;
+        const slider = document.getElementById('scanner-zoom-slider');
+        if (slider) {
+            slider.value = String(z);
+            slider.style.setProperty('--zoom-pct', `${pct.toFixed(1)}%`);
+        }
+        const readout = document.getElementById('scanner-zoom-readout');
+        if (readout) readout.textContent = `${z.toFixed(1)}x`;
+
+        document.querySelectorAll('.scanner-zoom-pill').forEach((pill) => {
+            const pz = Number(pill.dataset.zoom);
+            pill.classList.toggle('active', Math.abs(z - pz) < 0.25);
+        });
+    }
+
+    window.setScannerZoom = async function setScannerZoom(rawVal) {
+        const parsed = parseFloat(rawVal);
+        const z = Math.round(Math.min(4, Math.max(1, Number.isFinite(parsed) ? parsed : 1)) * 10) / 10;
+        state.scannerZoom = z;
+        updateScannerZoomUI(z);
+
+        const track = getActiveScannerTrack();
+        const caps = state.scannerHwZoomCaps;
+        let residualDigitalScale = z;
+
+        if (track && caps && typeof track.applyConstraints === 'function') {
+            const hwMin = Number(caps.min) || 1;
+            const hwMax = Number(caps.max) || 1;
+            const hwTarget = Math.min(hwMax, Math.max(hwMin, z));
+            try {
+                await track.applyConstraints({ advanced: [{ zoom: hwTarget }] });
+                residualDigitalScale = z > hwTarget ? (z / hwTarget) : 1;
+            } catch (e) {
+                residualDigitalScale = z;
+            }
+        }
+
+        const video = document.querySelector('#camera-reader video');
+        if (video) {
+            video.style.transform = residualDigitalScale > 1.02
+                ? `scale(${residualDigitalScale.toFixed(2)})`
+                : 'none';
+        }
+    };
+
+    window.stepScannerZoom = function stepScannerZoom(delta) {
+        const cur = Number(state.scannerZoom) || 1;
+        window.setScannerZoom(cur + delta);
+    };
+
     window.toggleScannerTorch = async function toggleScannerTorch() {
         const next = !state.scannerTorchOn;
         try {
@@ -2365,7 +3111,10 @@
     window.openScannerModal = async function openScannerModal(target = 'search') {
         state.scannerTarget = target;
         state.scannerTorchOn = false;
+        state.scannerZoom = 1;
+        state.scannerHwZoomCaps = null;
         updateScannerTorchButton(false, false);
+        updateScannerZoomUI(1);
         window.openModal('scanner-modal');
 
         const hint = document.getElementById('scanner-hint');
@@ -2373,47 +3122,84 @@
             hint.textContent = 'Camera scanner library could not load (check internet) — type the barcode manually instead.';
             return;
         }
+        if (!window.isSecureContext && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
+            hint.textContent = 'Camera requires HTTPS or localhost. Open via https:// or http://localhost:5500.';
+            return;
+        }
 
-        hint.textContent = 'Starting camera... Point at EAN-13, EAN-8, or UPC barcode.';
+        hint.textContent = 'Starting camera... Point at any barcode. Slide zoom bar (1x–4x) for small barcodes.';
         try {
-            if (!state.scannerInstance) {
-                state.scannerInstance = new window.Html5Qrcode('camera-reader');
-            }
-            await state.scannerInstance.start(
-                { facingMode: 'environment' },
-                {
-                    fps: 12,
-                    qrbox: (viewfinderWidth, viewfinderHeight) => ({
-                        width: Math.min(260, Math.max(160, Math.floor(viewfinderWidth * 0.82))),
-                        height: Math.min(130, Math.max(90, Math.floor(viewfinderHeight * 0.5)))
-                    })
-                },
-                (decodedText) => {
-                    const clean = String(decodedText || '').trim();
-                    if (!clean) return;
-                    window.closeScannerModal();
-                    if (state.scannerTarget === 'form') {
-                        const input = document.getElementById('f-barcode');
-                        if (input) {
-                            input.value = clean;
-                            window.checkBarcodeAvailability(clean);
-                        }
-                    } else {
-                        const sInput = document.getElementById('search-input');
-                        if (sInput) {
-                            sInput.value = clean;
-                            window.handleSearchSubmit();
-                        }
+            if (state.scannerInstance) {
+                try {
+                    if (state.scannerInstance.isScanning) {
+                        await state.scannerInstance.stop();
                     }
-                    showToast(`Scanned barcode: ${clean}`);
-                },
-                () => {}
-            );
-            setTimeout(() => {
+                    state.scannerInstance.clear();
+                } catch (e) {}
+            }
+            state.scannerInstance = new window.Html5Qrcode('camera-reader');
+
+            const scanConfig = {
+                fps: 15,
+                qrbox: (viewfinderWidth, viewfinderHeight) => ({
+                    width: Math.min(340, Math.max(180, Math.floor(viewfinderWidth * 0.88))),
+                    height: Math.min(165, Math.max(96, Math.floor(viewfinderHeight * 0.48)))
+                })
+            };
+            const onScanSuccess = (decodedText) => {
+                const clean = String(decodedText || '').trim();
+                if (!clean) return;
+                window.closeScannerModal();
+                if (state.scannerTarget === 'form') {
+                    const input = document.getElementById('f-barcode');
+                    if (input) {
+                        input.value = clean;
+                        window.checkBarcodeAvailability(clean);
+                    }
+                } else {
+                    const sInput = document.getElementById('search-input');
+                    if (sInput) {
+                        sInput.value = clean;
+                        window.handleSearchSubmit();
+                    }
+                }
+                showToast(`Scanned barcode: ${clean}`);
+            };
+
+            try {
+                await state.scannerInstance.start(
+                    { facingMode: 'environment' },
+                    scanConfig,
+                    onScanSuccess,
+                    () => {}
+                );
+            } catch (envErr) {
+                const cams = await window.Html5Qrcode.getCameras();
+                if (!Array.isArray(cams) || !cams.length) throw envErr;
+                const preferred = cams.find((c) => /back|rear|environment/i.test(c.label || '')) || cams[0];
+                await state.scannerInstance.start(
+                    preferred.id,
+                    scanConfig,
+                    onScanSuccess,
+                    () => {}
+                );
+            }
+
+            setTimeout(async () => {
                 const track = getActiveScannerTrack();
                 const caps = track && typeof track.getCapabilities === 'function' ? track.getCapabilities() : null;
                 const hasTorch = Boolean(caps && caps.torch);
                 updateScannerTorchButton(hasTorch, false);
+                state.scannerHwZoomCaps = (caps && caps.zoom && Number(caps.zoom.max) > Number(caps.zoom.min || 1))
+                    ? caps.zoom
+                    : null;
+                if (track && typeof track.applyConstraints === 'function') {
+                    try { await track.applyConstraints({ width: { ideal: 1920 }, height: { ideal: 1080 } }); } catch (e) {}
+                    if (caps && Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
+                        try { await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) {}
+                    }
+                }
+                window.setScannerZoom(1);
             }, 350);
         } catch (err) {
             hint.textContent = `Camera unavailable (${err.message || 'permission denied'}). Enter barcode manually.`;
@@ -2430,7 +3216,12 @@
             } catch (e) {}
         }
         state.scannerTorchOn = false;
+        state.scannerZoom = 1;
+        state.scannerHwZoomCaps = null;
         updateScannerTorchButton(false, false);
+        updateScannerZoomUI(1);
+        const video = document.querySelector('#camera-reader video');
+        if (video) video.style.transform = 'none';
         window.closeModal('scanner-modal');
         if (state.scannerInstance) {
             try {
@@ -2753,14 +3544,2504 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         }
     }, true);
 
+    // ================= PERMISSIONS, AUTH (GOOGLE + ADMIN) & CUSTOMIZER =================
+    function hasAdminService(serviceKey) {
+        const adm = state.adminSession && state.adminSession.admin;
+        if (!adm) return false;
+        if (adm.is_super_admin) return true;
+        return Boolean(adm.services && adm.services[serviceKey] === true);
+    }
+
+    function hasAnyWorkspaceService() {
+        const adm = state.adminSession && state.adminSession.admin;
+        if (!adm) return false;
+        if (adm.is_super_admin) return true;
+        const workspaceKeys = [
+            'category_manage', 'brand_manage', 'reports_manage',
+            'access_controls', 'site_customize', 'manage_admins', 'admin_panel_access'
+        ];
+        return workspaceKeys.some((k) => Boolean(adm.services && adm.services[k] === true));
+    }
+
+    function canUserAddProductPublicOnly() {
+        const cfg = state.siteConfig || DEFAULT_SITE_CONFIG;
+        if (cfg.allow_product_add === false) return false;
+        const aud = cfg.product_add_audience || 'all';
+        if (aud === 'admin_only') return false;
+        if (aud === 'logged_in' && !state.userSession) return false;
+        if (aud === 'guest_only' && state.userSession) return false;
+        return true;
+    }
+
+    function canUserAddProduct() {
+        if (hasAdminService('product_add')) return { allowed: true, mode: 'admin' };
+        const cfg = state.siteConfig || DEFAULT_SITE_CONFIG;
+        if (cfg.allow_product_add === false) {
+            return { allowed: false, reason: 'disabled', message: 'Adding new products is currently disabled by administrator.' };
+        }
+        const aud = cfg.product_add_audience || 'all';
+        if (aud === 'admin_only') {
+            return { allowed: false, reason: 'admin_only', message: 'Adding products is currently restricted to Admin users only.' };
+        }
+        if (aud === 'logged_in' && !state.userSession) {
+            return { allowed: false, reason: 'login_required', message: 'Please sign in to add products.' };
+        }
+        if (aud === 'guest_only' && state.userSession) {
+            return { allowed: false, reason: 'guest_only', message: 'Adding products is currently enabled for unlogged guest users only.' };
+        }
+        return { allowed: true, mode: 'public' };
+    }
+
+    function canUserEditProduct() {
+        if (hasAdminService('product_edit')) return { allowed: true, mode: 'admin' };
+        const cfg = state.siteConfig || DEFAULT_SITE_CONFIG;
+        if (cfg.allow_product_edit === false) {
+            return { allowed: false, reason: 'disabled', message: 'Product editing is currently disabled by administrator.' };
+        }
+        const aud = cfg.product_edit_audience || 'all';
+        if (aud === 'admin_only') {
+            return { allowed: false, reason: 'admin_only', message: 'Product editing is currently restricted to Admin users only.' };
+        }
+        if (aud === 'logged_in' && !state.userSession) {
+            return { allowed: false, reason: 'login_required', message: 'Please sign in to edit products.' };
+        }
+        if (aud === 'guest_only' && state.userSession) {
+            return { allowed: false, reason: 'guest_only', message: 'Product editing is currently enabled for unlogged guest users only.' };
+        }
+        return { allowed: true, mode: 'public' };
+    }
+
+    let pendingConfirmResolver = null;
+    function showCustomConfirm({ title = 'Confirm Action', message = 'Are you sure?', confirmText = 'Confirm', danger = true } = {}) {
+        const modal = document.getElementById('sl-confirm-modal');
+        const tEl = document.getElementById('sl-confirm-title');
+        const mEl = document.getElementById('sl-confirm-msg');
+        const okBtn = document.getElementById('sl-confirm-ok-btn');
+        if (!modal) return Promise.resolve(false);
+        if (tEl) tEl.textContent = title;
+        if (mEl) mEl.textContent = message;
+        if (okBtn) {
+            okBtn.textContent = confirmText;
+            okBtn.className = danger ? 'btn btn-danger' : 'btn btn-primary';
+        }
+        window.openModal('sl-confirm-modal');
+        return new Promise((resolve) => { pendingConfirmResolver = resolve; });
+    }
+
+    window.resolveCustomConfirm = function resolveCustomConfirm(val) {
+        window.closeModal('sl-confirm-modal');
+        if (pendingConfirmResolver) {
+            const fn = pendingConfirmResolver;
+            pendingConfirmResolver = null;
+            fn(Boolean(val));
+        }
+    };
+
+    window.togglePasswordVisibility = function togglePasswordVisibility(inputId, btnEl) {
+        const inp = document.getElementById(inputId);
+        if (!inp) return;
+        const isPass = inp.type === 'password';
+        inp.type = isPass ? 'text' : 'password';
+        if (btnEl) {
+            btnEl.style.color = isPass ? 'var(--accent-emerald)' : '';
+        }
+    };
+
+    window.debouncedEditBarcodeCheck = function debouncedEditBarcodeCheck(val) {
+        clearTimeout(state.editBarcodeCheckTimer);
+        state.editBarcodeCheckTimer = setTimeout(async () => {
+            if (!hasAdminService('product_edit_barcode')) return;
+            const box = document.getElementById('e-barcode-status');
+            if (!box) return;
+            const origBc = String(state.selectedProduct?.barcode || '').trim();
+            const check = validateBarcode(val);
+            if (!check.valid) {
+                state.editBarcodeConflict = true;
+                box.className = 'barcode-status-box err';
+                box.textContent = check.message;
+                return;
+            }
+            if (check.barcode === origBc) {
+                state.editBarcodeConflict = false;
+                box.className = 'barcode-status-box';
+                box.textContent = '';
+                return;
+            }
+            try {
+                const { data } = await supaFetch(`/rest/v1/sl_products?barcode=eq.${encodeURIComponent(check.barcode)}&select=barcode,name&limit=1`, { useAnon: true });
+                if (Array.isArray(data) && data.length > 0) {
+                    state.editBarcodeConflict = true;
+                    box.className = 'barcode-status-box warn';
+                    box.textContent = `Conflict: Barcode already assigned to "${data[0].name}".`;
+                } else {
+                    state.editBarcodeConflict = false;
+                    box.className = 'barcode-status-box ok';
+                    box.textContent = `New barcode ${check.barcode} is available.`;
+                }
+            } catch (e) {
+                state.editBarcodeConflict = false;
+            }
+        }, 320);
+    };
+
+    window.toggleSelectedProductVerify = async function toggleSelectedProductVerify() {
+        const p = state.selectedProduct;
+        if (!p || !hasAdminService('product_verify')) return;
+        const nextState = !Boolean(p.verified);
+        try {
+            const { data: res } = await supaFetch('/rest/v1/rpc/admin_toggle_product_verified', {
+                method: 'POST',
+                useAnon: true,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    p_token: state.adminSession.token,
+                    p_barcode: p.barcode,
+                    p_verified: nextState
+                })
+            });
+            if (res && res.ok && res.product) {
+                const idx = state.products.findIndex((x) => String(x.barcode) === String(p.barcode));
+                if (idx !== -1) state.products[idx] = res.product;
+                const admIdx = (state.adminProductsCache || []).findIndex((x) => String(x.barcode) === String(p.barcode));
+                if (admIdx !== -1) {
+                    state.adminProductsCache[admIdx] = res.product;
+                    if (isAdminPanelPageOpen() && state.adminPanelTab === 'products') renderAdminProductsRows();
+                }
+                renderProductDetailModal(res.product);
+                renderProducts();
+                showToast(nextState ? `Marked "${p.name}" as Verified` : `Removed Verified badge from "${p.name}"`);
+            } else {
+                throw new Error((res && res.message) || 'Failed to update status');
+            }
+        } catch (err) {
+            showToast(err.message, 'error');
+        }
+    };
+
+    window.deleteProductFromDetail = async function deleteProductFromDetail() {
+        const p = state.selectedProduct;
+        if (!p || !hasAdminService('product_delete')) return;
+        const confirmed = await showCustomConfirm({
+            title: 'Delete Product Permanently?',
+            message: `Delete "${p.name}" (Barcode: ${p.barcode}) from SL Product Facts? This cannot be undone.`,
+            confirmText: 'Delete Product',
+            danger: true
+        });
+        if (!confirmed) return;
+
+        try {
+            const { data: res } = await supaFetch('/rest/v1/rpc/admin_delete_product', {
+                method: 'POST',
+                useAnon: true,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    p_token: state.adminSession.token,
+                    p_barcode: p.barcode
+                })
+            });
+            if (res && res.ok) {
+                state.products = state.products.filter((x) => String(x.barcode) !== String(p.barcode));
+                state.adminProductsCache = (state.adminProductsCache || []).filter((x) => String(x.barcode) !== String(p.barcode));
+                if (isAdminPanelPageOpen() && state.adminPanelTab === 'products') renderAdminProductsRows();
+                window.closeModal('detail-modal');
+                renderProducts();
+                loadStats();
+                loadCategoriesFromDB();
+                showToast(`Deleted "${p.name}" (${p.barcode})`);
+            } else {
+                throw new Error((res && res.message) || 'Delete failed');
+            }
+        } catch (err) {
+            showToast(`Delete failed: ${err.message}`, 'error');
+        }
+    };
+
+    // ================= GOOGLE OAUTH & UNIFIED ACCOUNT AUTH =================
+    async function syncGoogleUserAndAdminAccess(userObj) {
+        const cfg = getConfig();
+        if (!cfg.isConfigured || !state.userSession?.access_token) return null;
+        try {
+            const meta = userObj?.user_metadata || {};
+            const { data: res } = await supaFetch('/rest/v1/rpc/sync_google_user_session', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    p_full_name: meta.full_name || meta.name || null,
+                    p_avatar_url: meta.avatar_url || meta.picture || null
+                })
+            });
+            if (res && res.ok) {
+                if (res.admin_token && res.admin) {
+                    saveAdminSession({
+                        token: res.admin_token,
+                        session_type: res.session_type || 'account',
+                        admin: res.admin
+                    });
+                } else if (state.adminSession?.session_type !== 'panel') {
+                    saveAdminSession(null);
+                }
+            }
+            return res;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    async function handleOAuthRedirectCallback() {
+        const cfg = getConfig();
+        const hashStr = window.location.hash ? window.location.hash.replace(/^#/, '') : '';
+        const queryStr = window.location.search ? window.location.search.replace(/^\?/, '') : '';
+        const hashParams = new URLSearchParams(hashStr);
+        const queryParams = new URLSearchParams(queryStr);
+
+        const oauthError = hashParams.get('error_description') || queryParams.get('error_description') || hashParams.get('error') || queryParams.get('error');
+        if (oauthError) {
+            showToast(`Google Sign-In failed: ${decodeURIComponent(oauthError)}`, 'error');
+            try { window.history.replaceState({}, document.title, window.location.pathname); } catch (e) {}
+            return;
+        }
+
+        const accessToken = hashParams.get('access_token');
+        if (accessToken && cfg.isConfigured) {
+            const refreshToken = hashParams.get('refresh_token') || '';
+            const expiresIn = Number(hashParams.get('expires_in')) || 3600;
+            try { window.history.replaceState({}, document.title, window.location.pathname + window.location.search); } catch (e) {}
+            try {
+                const uResp = await fetch(`${cfg.SUPABASE_URL}/auth/v1/user`, {
+                    headers: {
+                        apikey: cfg.SUPABASE_ANON_KEY,
+                        Authorization: `Bearer ${accessToken}`
+                    }
+                });
+                if (uResp.ok) {
+                    const userObj = await uResp.json();
+                    saveUserSession({
+                        access_token: accessToken,
+                        refresh_token: refreshToken,
+                        expires_at: Math.floor(Date.now() / 1000) + expiresIn,
+                        provider: 'google',
+                        user: userObj
+                    });
+                    await syncGoogleUserAndAdminAccess(userObj);
+                    const name = userObj?.user_metadata?.full_name || userObj?.email || 'User';
+                    showToast(`Signed in as ${name}`);
+                }
+            } catch (e) {
+                showToast('Could not verify Google account session.', 'error');
+            }
+        }
+    }
+
+    window.signInWithGoogleAccount = function signInWithGoogleAccount() {
+        const cfg = getConfig();
+        if (!cfg.isConfigured) {
+            showToast('Supabase is not configured.', 'error');
+            return;
+        }
+        if (window.location.protocol === 'file:') {
+            showToast('Google Sign-In requires HTTP/HTTPS hosting (GitHub Pages, Cloudflare, or localhost).', 'warn');
+            return;
+        }
+        const redirectTo = `${window.location.origin}${window.location.pathname}`;
+        const url = `${cfg.SUPABASE_URL}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(redirectTo)}&prompt=select_account`;
+        window.location.href = url;
+    };
+
+    window.signOutAllAccounts = async function signOutAllAccounts(closePanel = false) {
+        const cfg = getConfig();
+        const oauthToken = state.userSession?.access_token;
+        const webToken = state.userSession?.user_token;
+        const admToken = state.adminSession?.token;
+
+        saveUserSession(null);
+        saveAdminSession(null);
+
+        if (oauthToken && cfg.isConfigured) {
+            try {
+                await fetch(`${cfg.SUPABASE_URL}/auth/v1/logout`, {
+                    method: 'POST',
+                    headers: { apikey: cfg.SUPABASE_ANON_KEY, Authorization: `Bearer ${oauthToken}` }
+                });
+            } catch (e) {}
+        }
+        if (webToken && cfg.isConfigured) {
+            try {
+                await supaFetch('/rest/v1/rpc/website_user_logout', {
+                    method: 'POST',
+                    useAnon: true,
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ p_user_token: webToken })
+                });
+            } catch (e) {}
+        }
+        if (admToken && cfg.isConfigured) {
+            try {
+                await supaFetch('/rest/v1/rpc/admin_logout', {
+                    method: 'POST',
+                    useAnon: true,
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ p_token: admToken })
+                });
+            } catch (e) {}
+        }
+
+        if (closePanel || isAdminPanelPageOpen()) window.closeAdminPanelPage();
+        renderAuthNavbarButton();
+        renderAuthModalView();
+        updateAccessControlledUI();
+        if (state.selectedProduct && document.getElementById('detail-modal')?.classList.contains('open')) {
+            renderProductDetailModal(state.selectedProduct);
+        }
+        showToast('Signed out successfully.');
+    };
+
+    window.signOutGoogleUser = window.signOutAllAccounts;
+    window.adminSignOut = window.signOutAllAccounts;
+
+    window.openAuthModal = function openAuthModal(defaultMode = 'login') {
+        renderAuthModalView();
+        window.switchAuthMode(defaultMode === 'signup' ? 'signup' : 'login');
+        ['auth-login-error', 'auth-signup-error'].forEach((id) => {
+            const box = document.getElementById(id);
+            if (box) { box.style.display = 'none'; box.textContent = ''; }
+        });
+        window.openModal('auth-modal');
+        if (!state.userSession && !state.adminSession) {
+            setTimeout(() => document.getElementById('auth-login-identifier')?.focus(), 120);
+        }
+    };
+
+    window.switchAuthMode = function switchAuthMode(mode = 'login') {
+        const isSignup = mode === 'signup';
+        const sw = document.querySelector('.auth-mode-switch');
+        if (sw) sw.classList.toggle('is-signup', isSignup);
+        document.querySelectorAll('.auth-mode-btn').forEach((b) => {
+            b.classList.toggle('active', b.dataset.authMode === (isSignup ? 'signup' : 'login'));
+        });
+        document.getElementById('auth-pane-login')?.classList.toggle('active', !isSignup);
+        document.getElementById('auth-pane-signup')?.classList.toggle('active', isSignup);
+        const heading = document.getElementById('auth-modal-heading');
+        if (heading) {
+            heading.textContent = (state.userSession || state.adminSession)
+                ? 'My Account'
+                : (isSignup ? 'Create Account' : 'Sign In');
+        }
+    };
+
+    function applyUnifiedAuthPayload(res) {
+        if (res.user_token && res.user) {
+            saveUserSession({
+                user_token: res.user_token,
+                provider: res.user.provider || 'email',
+                user: {
+                    id: res.user.id,
+                    email: res.user.email,
+                    username: res.user.username,
+                    user_metadata: {
+                        full_name: res.user.full_name,
+                        avatar_url: res.user.avatar_url || ''
+                    }
+                }
+            });
+        }
+        if (res.admin_token && res.admin) {
+            saveAdminSession({
+                token: res.admin_token,
+                session_type: res.session_type || 'account',
+                admin: res.admin
+            });
+        } else if (res.token && res.admin) {
+            saveAdminSession({
+                token: res.token,
+                session_type: res.session_type || 'account',
+                admin: res.admin
+            });
+        } else {
+            saveAdminSession(null);
+        }
+    }
+
+    window.submitUnifiedLogin = async function submitUnifiedLogin(e) {
+        e.preventDefault();
+        const identEl = document.getElementById('auth-login-identifier');
+        const passEl = document.getElementById('auth-login-password');
+        const errEl = document.getElementById('auth-login-error');
+        const btn = document.getElementById('auth-login-btn');
+        if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+        btn.disabled = true;
+        btn.innerHTML = '<span>Signing in...</span>';
+
+        const ident = (identEl?.value || '').trim();
+        const pass = passEl?.value || '';
+
+        try {
+            let res = null;
+            try {
+                const { data } = await supaFetch('/rest/v1/rpc/unified_account_login', {
+                    method: 'POST',
+                    useAnon: true,
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ p_identifier: ident, p_password: pass })
+                });
+                res = data;
+            } catch (primaryErr) {
+                if (primaryErr.status === 404 || String(primaryErr.message || '').includes('unified_account_login')) {
+                    const { data: legacy } = await supaFetch('/rest/v1/rpc/admin_account_login', {
+                        method: 'POST',
+                        useAnon: true,
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ p_username: ident, p_password: pass })
+                    });
+                    res = legacy;
+                } else {
+                    throw primaryErr;
+                }
+            }
+
+            if (res && res.ok) {
+                applyUnifiedAuthPayload(res);
+                if (passEl) passEl.value = '';
+                renderAuthNavbarButton();
+                renderAuthModalView();
+                updateAccessControlledUI();
+                if (state.selectedProduct && document.getElementById('detail-modal')?.classList.contains('open')) {
+                    renderProductDetailModal(state.selectedProduct);
+                }
+                window.closeModal('auth-modal');
+                const who = res.user?.full_name || res.admin?.display_name || res.admin?.username || res.user?.email || 'User';
+                showToast(`Welcome back, ${who}!`);
+            } else {
+                throw new Error((res && res.message) || 'Invalid username/email or password.');
+            }
+        } catch (err) {
+            const msg = String(err.message || '');
+            const hint = (err.status === 404 || msg.includes('admin_account_login'))
+                ? 'Database auth schema not updated yet. Run sl-product-facts/supabase-admin-auth.sql in Supabase SQL Editor.'
+                : msg;
+            if (errEl) {
+                errEl.style.display = 'block';
+                errEl.textContent = hint;
+            }
+        } finally {
+            btn.disabled = false;
+            btn.innerHTML = '<span>Sign In</span>';
+        }
+    };
+
+    window.submitUnifiedSignup = async function submitUnifiedSignup(e) {
+        e.preventDefault();
+        const nameEl = document.getElementById('auth-reg-name');
+        const userEl = document.getElementById('auth-reg-username');
+        const emailEl = document.getElementById('auth-reg-email');
+        const passEl = document.getElementById('auth-reg-password');
+        const errEl = document.getElementById('auth-signup-error');
+        const btn = document.getElementById('auth-signup-btn');
+        if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+        btn.disabled = true;
+        btn.innerHTML = '<span>Creating Account...</span>';
+
+        try {
+            const { data: res } = await supaFetch('/rest/v1/rpc/website_user_signup', {
+                method: 'POST',
+                useAnon: true,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    p_full_name: (nameEl?.value || '').trim(),
+                    p_username: (userEl?.value || '').trim(),
+                    p_email: (emailEl?.value || '').trim(),
+                    p_password: passEl?.value || ''
+                })
+            });
+            if (res && res.ok) {
+                applyUnifiedAuthPayload(res);
+                if (passEl) passEl.value = '';
+                renderAuthNavbarButton();
+                renderAuthModalView();
+                updateAccessControlledUI();
+                if (state.selectedProduct && document.getElementById('detail-modal')?.classList.contains('open')) {
+                    renderProductDetailModal(state.selectedProduct);
+                }
+                window.closeModal('auth-modal');
+                showToast(`Account created! Welcome, ${res.user?.full_name || 'User'}`);
+            } else {
+                throw new Error((res && res.message) || 'Could not create account.');
+            }
+        } catch (err) {
+            const msg = String(err.message || '');
+            const hint = (err.status === 404 || msg.includes('website_user_signup'))
+                ? 'Please run the updated sl-product-facts/supabase-admin-auth.sql in Supabase SQL Editor first.'
+                : msg;
+            if (errEl) {
+                errEl.style.display = 'block';
+                errEl.textContent = hint;
+            }
+        } finally {
+            btn.disabled = false;
+            btn.innerHTML = '<span>Create Account</span>';
+        }
+    };
+
+    async function verifyAdminSessionOnBoot() {
+        const cfg = getConfig();
+        if (!cfg.isConfigured) return;
+
+        // 1. Sync Google OAuth user & check if Super Admin granted/changed admin services
+        if (state.userSession?.access_token) {
+            const valid = await refreshUserTokenIfNeeded();
+            if (valid && state.userSession?.user) {
+                await syncGoogleUserAndAdminAccess(state.userSession.user);
+            }
+        } else if (state.userSession?.user_token) {
+            // 2. Verify website email/username session & refresh granted admin services
+            try {
+                const { data: res } = await supaFetch('/rest/v1/rpc/verify_website_user_session', {
+                    method: 'POST',
+                    useAnon: true,
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ p_user_token: state.userSession.user_token })
+                });
+                if (res && res.ok && res.user) {
+                    applyUnifiedAuthPayload({ ...res, user_token: state.userSession.user_token });
+                } else if (res && res.ok === false) {
+                    saveUserSession(null);
+                    if (state.adminSession?.session_type !== 'panel') saveAdminSession(null);
+                }
+            } catch (e) {}
+        }
+
+        // 3. Verify active admin session (including panel gate session)
+        const token = state.adminSession?.token;
+        if (token) {
+            try {
+                const { data: res } = await supaFetch('/rest/v1/rpc/admin_verify_session', {
+                    method: 'POST',
+                    useAnon: true,
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ p_token: token })
+                });
+                if (res && res.ok && res.admin) {
+                    saveAdminSession({
+                        token,
+                        session_type: res.session_type || state.adminSession.session_type || 'account',
+                        panel_username: res.panel_username || state.adminSession.panel_username || 'adminpanel',
+                        admin: res.admin
+                    });
+                } else {
+                    saveAdminSession(null);
+                }
+            } catch (e) {}
+        }
+
+        renderAuthNavbarButton();
+        updateAccessControlledUI();
+    }
+
+    function renderAuthNavbarButton() {
+        const btn = document.getElementById('nav-auth-btn');
+        const avatar = document.getElementById('nav-auth-avatar');
+        const label = document.getElementById('nav-auth-label');
+        if (!btn || !avatar || !label) return;
+
+        btn.classList.remove('signed-in-user', 'signed-in-admin');
+
+        if (state.userSession?.user) {
+            const u = state.userSession.user;
+            const meta = u.user_metadata || {};
+            const pic = safeImageUrl(meta.avatar_url || meta.picture || '');
+            const displayName = meta.full_name || meta.name || u.username || (u.email ? u.email.split('@')[0] : 'User');
+            btn.classList.add(state.adminSession?.admin ? 'signed-in-admin' : 'signed-in-user');
+            avatar.innerHTML = pic
+                ? `<img src="${escapeHtml(pic)}" alt="" />`
+                : escapeHtml(displayName.charAt(0).toUpperCase());
+            label.textContent = displayName.split(' ')[0];
+            btn.title = state.adminSession?.admin
+                ? `${displayName} (${state.adminSession.admin.role_label || 'Admin'})`
+                : `Signed in: ${u.email || displayName}`;
+        } else if (state.adminSession?.admin) {
+            const adm = state.adminSession.admin;
+            const initials = (adm.display_name || adm.username || 'A').trim().charAt(0).toUpperCase();
+            btn.classList.add('signed-in-admin');
+            avatar.innerHTML = escapeHtml(initials);
+            label.textContent = adm.display_name || adm.username;
+            btn.title = `${adm.username} (${adm.role_label || 'Admin'})`;
+        } else {
+            avatar.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>';
+            label.textContent = 'Sign In';
+            btn.title = 'Sign In';
+        }
+    }
+
+    function renderAuthModalView() {
+        const outEl = document.getElementById('auth-signed-out-view');
+        const inEl = document.getElementById('auth-signed-in-view');
+        const heading = document.getElementById('auth-modal-heading');
+        if (!outEl || !inEl) return;
+
+        const hasAdmin = Boolean(state.adminSession?.admin);
+        const hasUser = Boolean(state.userSession?.user);
+
+        if (!hasAdmin && !hasUser) {
+            outEl.style.display = 'block';
+            inEl.style.display = 'none';
+            if (heading) heading.textContent = 'Sign In';
+            return;
+        }
+
+        outEl.style.display = 'none';
+        inEl.style.display = 'block';
+        if (heading) heading.textContent = 'My Account';
+
+        const u = state.userSession?.user || {};
+        const meta = u.user_metadata || {};
+        const adm = state.adminSession?.admin || null;
+        const pic = safeImageUrl(meta.avatar_url || meta.picture || '');
+        const displayName = meta.full_name || meta.name || adm?.display_name || adm?.username || u.username || 'User';
+        const subLine = [
+            u.email || adm?.email || '',
+            (u.username || adm?.username) ? `@${u.username || adm.username}` : ''
+        ].filter(Boolean).join(' • ');
+
+        const isGoogle = Boolean(state.userSession?.access_token);
+        const enabledTabs = adm ? getVisibleAdminTabs() : [];
+        const enabledPills = adm
+            ? ADMIN_SERVICES_META.filter((s) => adm.is_super_admin || (adm.services && adm.services[s.key]))
+            : [];
+
+        inEl.innerHTML = `
+            <div class="auth-profile-card">
+                <div class="auth-profile-head">
+                    <div class="auth-profile-avatar-lg">
+                        ${pic ? `<img src="${escapeHtml(pic)}" alt="" />` : escapeHtml(displayName.charAt(0).toUpperCase())}
+                    </div>
+                    <div style="min-width:0; flex:1;">
+                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                            <span style="font-weight:800; font-size:1.02rem;">${escapeHtml(displayName)}</span>
+                            ${adm ? `<span class="badge ${adm.is_super_admin ? 'badge-sl' : 'badge-verified'}">${escapeHtml(adm.role_label || 'Admin')}</span>` : ''}
+                        </div>
+                        <div style="font-size:0.8rem; color:var(--text-secondary); overflow:hidden; text-overflow:ellipsis; margin-top:2px;">${escapeHtml(subLine)}</div>
+                    </div>
+                </div>
+
+                ${adm && enabledPills.length ? `
+                    <div>
+                        <div style="font-size:0.74rem; font-weight:700; color:var(--text-muted); text-transform:uppercase; margin-bottom:8px;">Enabled Services</div>
+                        <div class="auth-perm-pills">
+                            ${enabledPills.map((s) => `<span class="auth-perm-pill">${escapeHtml(s.label)}</span>`).join('')}
+                        </div>
+                    </div>
+                ` : ''}
+
+                ${enabledTabs.length ? `
+                    <div>
+                        <div style="font-size:0.74rem; font-weight:700; color:var(--text-muted); text-transform:uppercase; margin-bottom:8px;">Quick Tools</div>
+                        <div class="auth-quick-tools-grid">
+                            ${enabledTabs.map((t) => `<button type="button" class="btn btn-ghost btn-compact" onclick="closeModal('auth-modal'); openAdminPanelModal('${t.key}');">${escapeHtml(t.label)}</button>`).join('')}
+                        </div>
+                    </div>
+                ` : ''}
+
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    ${isGoogle ? `<button type="button" class="btn btn-ghost" style="flex:1;" onclick="signInWithGoogleAccount()">Switch Google Account</button>` : ''}
+                    <button type="button" class="btn btn-danger-soft" style="flex:1;" onclick="signOutAllAccounts(false)">Sign Out</button>
+                </div>
+            </div>
+        `;
+    }
+
+    // ================= SECRET HIDDEN TRIGGER FOR ADMIN PANEL =================
+    let brandTapCount = 0;
+    let brandTapTimer = null;
+    let brandHoldTimer = null;
+    let secretJustTriggered = false;
+
+    window.handleBrandClick = function handleBrandClick(e) {
+        e.preventDefault();
+        if (secretJustTriggered) {
+            secretJustTriggered = false;
+            return;
+        }
+        brandTapCount += 1;
+        clearTimeout(brandTapTimer);
+        if (brandTapCount >= 5) {
+            brandTapCount = 0;
+            openSecretAdminGate();
+            return;
+        }
+        brandTapTimer = setTimeout(() => { brandTapCount = 0; }, 2200);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+
+    function bindSecretAdminTrigger() {
+        const mark = document.getElementById('secret-admin-trigger');
+        if (mark && !mark.dataset.secretBound) {
+            mark.dataset.secretBound = '1';
+            const startHold = () => {
+                clearTimeout(brandHoldTimer);
+                mark.classList.add('secret-holding');
+                brandHoldTimer = setTimeout(() => {
+                    mark.classList.remove('secret-holding');
+                    secretJustTriggered = true;
+                    brandTapCount = 0;
+                    openSecretAdminGate();
+                }, 1150);
+            };
+            const cancelHold = () => {
+                clearTimeout(brandHoldTimer);
+                mark.classList.remove('secret-holding');
+            };
+            mark.addEventListener('pointerdown', startHold);
+            mark.addEventListener('pointerup', cancelHold);
+            mark.addEventListener('pointerleave', cancelHold);
+            mark.addEventListener('pointercancel', cancelHold);
+        }
+
+        document.addEventListener('keydown', (e) => {
+            if ((e.ctrlKey || e.altKey) && e.shiftKey && String(e.key || '').toLowerCase() === 'a') {
+                e.preventDefault();
+                openSecretAdminGate();
+            }
+        });
+
+        // Also support secret #admin hash or ?admin=1
+        const h = String(window.location.hash || '').toLowerCase();
+        const q = new URLSearchParams(window.location.search);
+        if (h === '#admin' || q.get('admin') === '1') {
+            try { window.history.replaceState({}, document.title, window.location.pathname); } catch (e) {}
+            setTimeout(() => openSecretAdminGate(), 250);
+        }
+    }
+
+    function openSecretAdminGate() {
+        if (state.adminSession?.session_type === 'panel' || hasAdminService('admin_panel_access')) {
+            if (state.adminSession?.session_type === 'panel') {
+                openAdminPanelModal();
+                return;
+            }
+        }
+        const errEl = document.getElementById('panel-gate-error');
+        if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+        const passEl = document.getElementById('panel-gate-pass');
+        if (passEl) passEl.value = '';
+        window.openModal('panel-gate-modal');
+        setTimeout(() => document.getElementById('panel-gate-user')?.focus(), 100);
+    }
+
+    window.submitPanelGateLogin = async function submitPanelGateLogin(e) {
+        e.preventDefault();
+        const userEl = document.getElementById('panel-gate-user');
+        const passEl = document.getElementById('panel-gate-pass');
+        const errEl = document.getElementById('panel-gate-error');
+        const btn = document.getElementById('panel-gate-submit-btn');
+        if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+        btn.disabled = true;
+        btn.textContent = 'Verifying...';
+
+        try {
+            const { data: res } = await supaFetch('/rest/v1/rpc/admin_panel_login', {
+                method: 'POST',
+                useAnon: true,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    p_username: (userEl?.value || '').trim(),
+                    p_password: passEl?.value || ''
+                })
+            });
+            if (res && res.ok && res.token) {
+                saveAdminSession({
+                    token: res.token,
+                    session_type: 'panel',
+                    panel_username: res.panel_username || 'adminpanel',
+                    admin: res.admin
+                });
+                if (passEl) passEl.value = '';
+                window.closeModal('panel-gate-modal');
+                renderAuthNavbarButton();
+                updateAccessControlledUI();
+                openAdminPanelModal();
+                showToast('Admin Control Panel unlocked!');
+            } else {
+                throw new Error((res && res.message) || 'Access denied');
+            }
+        } catch (err) {
+            const msg = String(err.message || '');
+            const hint = (err.status === 404 || msg.includes('admin_panel_login'))
+                ? 'Database Admin schema not installed yet. Run sl-product-facts/supabase-admin-auth.sql in Supabase SQL Editor first.'
+                : msg;
+            if (errEl) {
+                errEl.style.display = 'block';
+                errEl.textContent = hint;
+            }
+        } finally {
+            btn.disabled = false;
+            btn.textContent = 'Unlock Admin Panel';
+        }
+    };
+
+    // ================= SITE CONFIG & CUSTOMIZER ENGINE =================
+    async function loadSiteConfigFromDB() {
+        const cfg = getConfig();
+        applySiteConfigToDOM(true);
+        if (!cfg.isConfigured) return;
+        try {
+            const { data } = await supaFetch('/rest/v1/sl_site_config?id=eq.main&select=config&limit=1', {
+                method: 'GET',
+                useAnon: true
+            });
+            if (Array.isArray(data) && data[0] && data[0].config) {
+                state.siteConfig = mergeSiteConfig(data[0].config);
+                try { localStorage.setItem(LS_SITE_CONFIG_KEY, JSON.stringify(state.siteConfig)); } catch (e) {}
+                applySiteConfigToDOM(false);
+            }
+        } catch (e) {}
+    }
+
+    function applyAccentColorTheme(presetKey, customHex) {
+        const root = document.documentElement;
+        let p = ACCENT_PRESETS[presetKey] || ACCENT_PRESETS.emerald;
+        if (presetKey === 'custom' && /^#[0-9a-f]{6}$/i.test(String(customHex || ''))) {
+            p = { primary: customHex, bright: customHex, secondary: customHex, tertiary: '#6366f1' };
+        }
+        root.style.setProperty('--accent-emerald', p.primary);
+        root.style.setProperty('--accent-emerald-bright', p.bright);
+        root.style.setProperty('--grad-brand', `linear-gradient(135deg, ${p.primary} 0%, ${p.secondary} 55%, ${p.tertiary} 100%)`);
+    }
+
+    function applySiteConfigToDOM(isBoot = false) {
+        const c = state.siteConfig || DEFAULT_SITE_CONFIG;
+        if (isBoot && !localStorage.getItem(LS_THEME_KEY)) {
+            applyTheme(c.default_theme === 'light' ? 'light' : 'dark');
+        }
+        applyAccentColorTheme(c.accent_preset || 'emerald', c.custom_accent_hex);
+
+        const setTxt = (id, val) => { const el = document.getElementById(id); if (el && val !== undefined) el.textContent = val; };
+        setTxt('site-brand-desktop', c.site_name || 'SL Product Facts');
+        setTxt('site-brand-mobile', (c.site_name || 'SL Facts').slice(0, 14));
+        setTxt('site-brand-badge', c.brand_badge || '1-Way API');
+        setTxt('site-brand-sub', c.brand_sub || 'SL Retail Barcode Registry');
+        setTxt('site-hero-pill', c.hero_pill || DEFAULT_SITE_CONFIG.hero_pill);
+        setTxt('site-hero-subtitle', c.hero_subtitle || DEFAULT_SITE_CONFIG.hero_subtitle);
+
+        const titleEl = document.getElementById('site-hero-title');
+        if (titleEl) {
+            const rawTitle = String(c.hero_title || DEFAULT_SITE_CONFIG.hero_title).trim();
+            const words = rawTitle.split(/\s+/);
+            if (words.length >= 4) {
+                const lead = words.slice(0, -3).join(' ');
+                const tail = words.slice(-3).join(' ');
+                titleEl.innerHTML = `${escapeHtml(lead)} <span class="gradient-text">${escapeHtml(tail)}</span>`;
+            } else {
+                titleEl.innerHTML = `<span class="gradient-text">${escapeHtml(rawTitle)}</span>`;
+            }
+        }
+
+        const searchInp = document.getElementById('search-input');
+        if (searchInp) searchInp.placeholder = c.search_placeholder || DEFAULT_SITE_CONFIG.search_placeholder;
+
+        const footerLeft = document.getElementById('site-footer-left');
+        if (footerLeft) {
+            footerLeft.innerHTML = `<strong style="color: var(--text-primary);">${escapeHtml(c.site_name || 'SL Product Facts')}</strong> &mdash; ${escapeHtml(c.footer_text || '')}`;
+        }
+
+        const toggleDisp = (id, show, disp = '') => {
+            const el = document.getElementById(id);
+            if (el) el.style.display = show ? disp : 'none';
+        };
+        toggleDisp('stats-grid', c.show_stats !== false);
+        toggleDisp('nav-api-btn', c.show_api_btn !== false);
+        toggleDisp('theme-toggle-btn', c.show_theme_toggle !== false);
+        toggleDisp('search-scan-btn', c.show_scanner !== false);
+
+        // Announcement Banner
+        const annBar = document.getElementById('site-announcement-bar');
+        if (annBar) {
+            const ann = c.announcement || {};
+            if (ann.enabled && String(ann.text || '').trim()) {
+                annBar.className = `announcement-bar ${ann.style || 'info'}`;
+                const ctaHtml = (ann.cta_label && ann.cta_url && /^https?:\/\//i.test(ann.cta_url))
+                    ? `<a class="announcement-cta" href="${escapeHtml(ann.cta_url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(ann.cta_label)}</a>`
+                    : '';
+                annBar.innerHTML = `<span>${escapeHtml(ann.text)}</span>${ctaHtml}`;
+                annBar.style.display = 'flex';
+            } else {
+                annBar.style.display = 'none';
+            }
+        }
+
+        // Custom Nav Links
+        const navLinksEl = document.getElementById('custom-nav-links');
+        if (navLinksEl) {
+            const links = (c.custom_nav_links || []).filter((l) => l && l.label && /^https?:\/\//i.test(String(l.url || '')));
+            navLinksEl.innerHTML = links.map((l) =>
+                `<a class="custom-nav-link" href="${escapeHtml(l.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(l.label)}</a>`
+            ).join('');
+        }
+
+        // Custom Sections
+        renderPublicCustomSections();
+
+        // Populate POS Unit dropdowns
+        populateUnitsSelects();
+        updateAccessControlledUI();
+    }
+
+    function populateUnitsSelects() {
+        const units = (state.siteConfig && Array.isArray(state.siteConfig.custom_units) && state.siteConfig.custom_units.length)
+            ? state.siteConfig.custom_units
+            : DEFAULT_SITE_CONFIG.custom_units;
+        ['f-unit', 'e-unit'].forEach((id) => {
+            const sel = document.getElementById(id);
+            if (!sel) return;
+            const prev = sel.value || units[0];
+            sel.innerHTML = units.map((u) => `<option value="${escapeHtml(u)}">${escapeHtml(u)}</option>`).join('');
+            sel.value = units.includes(prev) ? prev : units[0];
+            refreshPremiumSelect(sel);
+        });
+    }
+
+    function renderPublicCustomSections() {
+        const topEl = document.getElementById('custom-sections-top');
+        const botEl = document.getElementById('custom-sections-bottom');
+        const list = (state.siteConfig.custom_sections || []).filter((s) => s && s.visible !== false && s.title);
+
+        const buildCards = (items) => items.map((s) => {
+            const hasBtn = s.btn_label && s.btn_url && /^https?:\/\//i.test(s.btn_url);
+            return `
+                <article class="custom-section-card">
+                    ${s.badge ? `<span class="custom-section-badge">${escapeHtml(s.badge)}</span>` : ''}
+                    <h3>${escapeHtml(s.title)}</h3>
+                    <p>${escapeHtml(s.body || '')}</p>
+                    ${hasBtn ? `<div style="margin-top:auto; padding-top:6px;"><a class="btn btn-ghost btn-compact" href="${escapeHtml(s.btn_url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.btn_label)} &rarr;</a></div>` : ''}
+                </article>
+            `;
+        }).join('');
+
+        const topItems = list.filter((s) => s.placement === 'top');
+        const botItems = list.filter((s) => s.placement !== 'top');
+
+        if (topEl) {
+            topEl.innerHTML = buildCards(topItems);
+            topEl.style.display = topItems.length ? 'grid' : 'none';
+        }
+        if (botEl) {
+            botEl.innerHTML = buildCards(botItems);
+            botEl.style.display = botItems.length ? 'grid' : 'none';
+        }
+    }
+
+    function updateAccessControlledUI() {
+        const wsBtn = document.getElementById('nav-workspace-btn');
+        if (wsBtn) {
+            wsBtn.style.display = hasAnyWorkspaceService() ? 'inline-flex' : 'none';
+        }
+        const addBtn = document.getElementById('nav-add-btn');
+        if (addBtn) {
+            const perm = canUserAddProduct();
+            addBtn.style.display = (perm.allowed || perm.reason === 'login_required') ? 'inline-flex' : 'none';
+            addBtn.title = perm.reason === 'login_required' ? 'Sign in to add products' : 'Add Product';
+        }
+        populateCategorySelect(document.getElementById('f-category')?.value || state.categories[0] || 'General', 'f-category');
+        populateCategorySelect(document.getElementById('e-category')?.value || state.categories[0] || 'General', 'e-category');
+        populateBrandSelect(document.getElementById('f-brand')?.value || '', 'f-brand');
+        populateBrandSelect(document.getElementById('e-brand')?.value || '', 'e-brand');
+
+        const canAddCat = hasAdminService('category_manage') || state.siteConfig.allow_inline_category_add !== false;
+        const canAddBrand = hasAdminService('brand_manage') || state.siteConfig.allow_inline_brand_add !== false;
+        document.querySelectorAll('button[onclick*="toggleNewCategoryInput(true"]').forEach((b) => {
+            b.style.display = canAddCat ? 'inline-flex' : 'none';
+        });
+        document.querySelectorAll('button[onclick*="toggleNewBrandInput(true"]').forEach((b) => {
+            b.style.display = canAddBrand ? 'inline-flex' : 'none';
+        });
+    }
+
+    // ================= FULL MULTI-TAB ADMIN WEB PAGE CONTROLLER =================
+    function isAdminPanelPageOpen() {
+        return document.body.classList.contains('admin-page-active');
+    }
+
+    window.closeAdminPanelPage = function closeAdminPanelPage() {
+        document.body.classList.remove('admin-page-active');
+        const page = document.getElementById('admin-panel-page');
+        if (page) page.style.display = 'none';
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+
+    window.openAdminPanelModal = async function openAdminPanelModal(initialTab = null) {
+        if (!state.adminSession?.token) {
+            openSecretAdminGate();
+            return;
+        }
+        const adm = state.adminSession.admin || {};
+        const ident = document.getElementById('admin-shell-identity');
+        if (ident) {
+            ident.textContent = `${adm.display_name || adm.username} (@${adm.username}) • ${adm.role_label || 'Admin'}`;
+        }
+
+        const tabs = getVisibleAdminTabs();
+        if (!tabs.length) {
+            showToast('No management services are enabled for this account.', 'warn');
+            return;
+        }
+        if (initialTab && tabs.some((t) => t.key === initialTab)) {
+            state.adminPanelTab = initialTab;
+        } else if (!tabs.some((t) => t.key === state.adminPanelTab)) {
+            state.adminPanelTab = tabs[0].key;
+        }
+
+        renderAdminSidebar();
+        const page = document.getElementById('admin-panel-page');
+        if (page) page.style.display = 'flex';
+        document.body.classList.add('admin-page-active');
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        await renderActiveAdminPane();
+    };
+
+    function getVisibleAdminTabs() {
+        const adm = state.adminSession?.admin || {};
+        const isSuper = Boolean(adm.is_super_admin);
+        const allTabs = [
+            { key: 'overview', label: 'Overview', show: isSuper || hasAdminService('admin_panel_access') },
+            { key: 'access', label: 'Access Rules', show: isSuper || hasAdminService('access_controls') },
+            { key: 'taxonomy', label: 'Categories & Brands', show: isSuper || hasAdminService('category_manage') || hasAdminService('brand_manage') },
+            { key: 'products', label: 'Products & Reports', show: isSuper || hasAdminService('product_edit') || hasAdminService('product_delete') || hasAdminService('product_verify') || hasAdminService('reports_manage') },
+            { key: 'customizer', label: 'Site Customizer', show: isSuper || hasAdminService('site_customize') },
+            { key: 'admins', label: 'Admin Users', show: isSuper || hasAdminService('manage_admins') },
+            { key: 'security', label: 'Security & Logins', show: isSuper || (adm.has_password !== false && hasAdminService('admin_panel_access')) }
+        ];
+        return allTabs.filter((t) => t.show);
+    }
+
+    function renderAdminSidebar() {
+        const sidebar = document.getElementById('admin-sidebar-tabs');
+        if (!sidebar) return;
+        const tabs = getVisibleAdminTabs();
+        const pendingReports = (state.adminReportsCache || []).filter((r) => r.status === 'pending').length;
+        sidebar.innerHTML = tabs.map((t) => {
+            const active = state.adminPanelTab === t.key ? 'active' : '';
+            const badge = (t.key === 'products' && pendingReports > 0)
+                ? `<span class="admin-nav-badge">${pendingReports}</span>`
+                : '';
+            return `<button type="button" class="admin-nav-btn ${active}" onclick="switchAdminPanelTab('${t.key}')"><span>${escapeHtml(t.label)}</span>${badge}</button>`;
+        }).join('');
+    }
+
+    window.switchAdminPanelTab = async function switchAdminPanelTab(tabKey) {
+        state.adminPanelTab = tabKey;
+        renderAdminSidebar();
+        await renderActiveAdminPane();
+    };
+
+    async function renderActiveAdminPane() {
+        const pane = document.getElementById('admin-main-pane');
+        if (!pane) return;
+        pane.innerHTML = '<div class="admin-pane-enter"><div class="skeleton" style="height:180px;"></div></div>';
+
+        const tab = state.adminPanelTab;
+        if (tab === 'overview') return renderAdminOverviewPane(pane);
+        if (tab === 'access') return renderAdminAccessPane(pane);
+        if (tab === 'taxonomy') return renderAdminTaxonomyPane(pane);
+        if (tab === 'products') return renderAdminProductsPane(pane);
+        if (tab === 'customizer') return renderAdminCustomizerPane(pane);
+        if (tab === 'admins') return renderAdminUsersPane(pane);
+        if (tab === 'security') return renderAdminSecurityPane(pane);
+    }
+
+    async function renderAdminOverviewPane(pane) {
+        await loadCategoriesFromDB();
+        const c = state.siteConfig;
+        const audLabel = (aud) => (
+            aud === 'admin_only' ? 'Admin Users Only' :
+            aud === 'logged_in' ? 'Logged-in Users Only' :
+            aud === 'guest_only' ? 'Unlogged Guest Users Only' :
+            'All Users (Login + Guests)'
+        );
+        pane.innerHTML = `
+            <div class="admin-pane-enter">
+                <div class="admin-section-head">
+                    <div>
+                        <h3>Control Center Overview</h3>
+                        <p>Live status of SL Product Facts, access rules, and taxonomy counts.</p>
+                    </div>
+                    <button type="button" class="btn btn-ghost btn-compact" onclick="refreshAll(); renderActiveAdminPane();">Refresh Data</button>
+                </div>
+
+                <div class="admin-kpi-grid">
+                    <div class="admin-kpi-card"><small>Products Loaded</small><strong>${document.getElementById('stat-total')?.textContent || '—'}</strong></div>
+                    <div class="admin-kpi-card"><small>Categories</small><strong>${state.categories.length}</strong></div>
+                    <div class="admin-kpi-card"><small>Brands</small><strong>${state.brands.length}</strong></div>
+                    <div class="admin-kpi-card"><small>Custom Blocks</small><strong>${(c.custom_sections || []).length}</strong></div>
+                </div>
+
+                <div class="admin-card-box">
+                    <h4>Current Public Permissions</h4>
+                    <div class="admin-list-stack">
+                        <div class="admin-row-card">
+                            <div class="admin-row-main">
+                                <div class="admin-row-title">Product Add <span class="badge ${c.allow_product_add !== false ? 'badge-verified' : 'badge-source'}">${c.allow_product_add !== false ? 'ON' : 'OFF'}</span></div>
+                                <div class="admin-row-sub">Enabled for: <strong>${escapeHtml(audLabel(c.product_add_audience))}</strong></div>
+                            </div>
+                            <button type="button" class="btn btn-ghost btn-compact" onclick="switchAdminPanelTab('access')">Configure</button>
+                        </div>
+                        <div class="admin-row-card">
+                            <div class="admin-row-main">
+                                <div class="admin-row-title">Product Edit <span class="badge ${c.allow_product_edit !== false ? 'badge-verified' : 'badge-source'}">${c.allow_product_edit !== false ? 'ON' : 'OFF'}</span></div>
+                                <div class="admin-row-sub">Enabled for: <strong>${escapeHtml(audLabel(c.product_edit_audience))}</strong></div>
+                            </div>
+                            <button type="button" class="btn btn-ghost btn-compact" onclick="switchAdminPanelTab('access')">Configure</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="admin-card-box">
+                    <h4>Supabase Google Sign-In Setup Checklist</h4>
+                    <p style="margin:0; font-size:0.82rem; color:var(--text-secondary); line-height:1.6;">
+                        1. Run <code>sl-product-facts/supabase-admin-auth.sql</code> once in Supabase SQL Editor.<br>
+                        2. In Supabase Dashboard &rarr; <strong>Authentication &rarr; Providers &rarr; Google</strong>, enable Google and add your OAuth Client ID/Secret.<br>
+                        3. Under <strong>Authentication &rarr; URL Configuration</strong>, add your hosted website URL to <strong>Redirect URLs</strong>.
+                    </p>
+                </div>
+            </div>
+        `;
+    }
+
+    function renderAdminAccessPane(pane) {
+        const c = state.siteConfig;
+        pane.innerHTML = `
+            <div class="admin-pane-enter">
+                <div class="admin-section-head">
+                    <div>
+                        <h3>Product Add &amp; Edit Access Rules</h3>
+                        <p>Control whether visitors can add or edit products, and choose who gets access.</p>
+                    </div>
+                </div>
+
+                <form onsubmit="saveAdminAccessRules(event)" class="admin-list-stack">
+                    <div class="admin-card-box">
+                        <h4>1. Product Add Controls</h4>
+                        <label class="admin-switch-row" for="cfg-allow-add" style="margin-bottom:12px;">
+                            <span>
+                                <strong>Enable Product Add</strong>
+                                <small>Turn OFF to disable public product additions completely (Admins can still add)</small>
+                            </span>
+                            <span class="sl-switch">
+                                <input type="checkbox" id="cfg-allow-add" ${c.allow_product_add !== false ? 'checked' : ''} />
+                                <span class="sl-switch-slider"></span>
+                            </span>
+                        </label>
+                        <div class="form-group">
+                            <label for="cfg-add-audience">Who can Add Products?</label>
+                            <select id="cfg-add-audience" class="form-control">
+                                <option value="all" ${c.product_add_audience === 'all' ? 'selected' : ''}>Both (Login Users + New / Unlogged Users)</option>
+                                <option value="logged_in" ${c.product_add_audience === 'logged_in' ? 'selected' : ''}>Logged-in Users Only</option>
+                                <option value="guest_only" ${c.product_add_audience === 'guest_only' ? 'selected' : ''}>New / Unlogged Users Only (Guests)</option>
+                                <option value="admin_only" ${c.product_add_audience === 'admin_only' ? 'selected' : ''}>Admin Users Only</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="admin-card-box">
+                        <h4>2. Product Edit Controls</h4>
+                        <label class="admin-switch-row" for="cfg-allow-edit" style="margin-bottom:12px;">
+                            <span>
+                                <strong>Enable Product Edit</strong>
+                                <small>Turn OFF to block all user edits across the catalog (Admins can still edit)</small>
+                            </span>
+                            <span class="sl-switch">
+                                <input type="checkbox" id="cfg-allow-edit" ${c.allow_product_edit !== false ? 'checked' : ''} />
+                                <span class="sl-switch-slider"></span>
+                            </span>
+                        </label>
+                        <div class="form-group">
+                            <label for="cfg-edit-audience">Who can Edit Products?</label>
+                            <select id="cfg-edit-audience" class="form-control">
+                                <option value="all" ${c.product_edit_audience === 'all' ? 'selected' : ''}>Both (Login Users + New / Unlogged Users)</option>
+                                <option value="logged_in" ${c.product_edit_audience === 'logged_in' ? 'selected' : ''}>Logged-in Users Only</option>
+                                <option value="guest_only" ${c.product_edit_audience === 'guest_only' ? 'selected' : ''}>New / Unlogged Users Only (Guests)</option>
+                                <option value="admin_only" ${c.product_edit_audience === 'admin_only' ? 'selected' : ''}>Admin Users Only</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="admin-card-box">
+                        <h4>3. Inline Taxonomy &amp; Reports</h4>
+                        <div class="admin-list-stack">
+                            <label class="admin-switch-row" for="cfg-inline-cat">
+                                <span>
+                                    <strong>Allow Users to Add New Categories</strong>
+                                    <small>Shows "+ New" category option in Add/Edit Product forms</small>
+                                </span>
+                                <span class="sl-switch">
+                                    <input type="checkbox" id="cfg-inline-cat" ${c.allow_inline_category_add !== false ? 'checked' : ''} />
+                                    <span class="sl-switch-slider"></span>
+                                </span>
+                            </label>
+                            <label class="admin-switch-row" for="cfg-inline-brand">
+                                <span>
+                                    <strong>Allow Users to Add New Brands</strong>
+                                    <small>Shows "+ New" brand option in Add/Edit Product forms</small>
+                                </span>
+                                <span class="sl-switch">
+                                    <input type="checkbox" id="cfg-inline-brand" ${c.allow_inline_brand_add !== false ? 'checked' : ''} />
+                                    <span class="sl-switch-slider"></span>
+                                </span>
+                            </label>
+                            <label class="admin-switch-row" for="cfg-login-report">
+                                <span>
+                                    <strong>Require Google Login for Issue Reports</strong>
+                                    <small>Only signed-in users can submit correction reports</small>
+                                </span>
+                                <span class="sl-switch">
+                                    <input type="checkbox" id="cfg-login-report" ${c.require_login_for_report === true ? 'checked' : ''} />
+                                    <span class="sl-switch-slider"></span>
+                                </span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <div style="display:flex; justify-content:flex-end;">
+                        <button type="submit" class="btn btn-primary" id="save-access-btn">Save Access Rules</button>
+                    </div>
+                </form>
+            </div>
+        `;
+        pane.querySelectorAll('select.form-control').forEach(initPremiumSelect);
+    }
+
+    window.saveAdminAccessRules = async function saveAdminAccessRules(e) {
+        e.preventDefault();
+        const btn = document.getElementById('save-access-btn');
+        if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+        try {
+            const patch = {
+                allow_product_add: Boolean(document.getElementById('cfg-allow-add')?.checked),
+                product_add_audience: document.getElementById('cfg-add-audience')?.value || 'all',
+                allow_product_edit: Boolean(document.getElementById('cfg-allow-edit')?.checked),
+                product_edit_audience: document.getElementById('cfg-edit-audience')?.value || 'all',
+                allow_inline_category_add: Boolean(document.getElementById('cfg-inline-cat')?.checked),
+                allow_inline_brand_add: Boolean(document.getElementById('cfg-inline-brand')?.checked),
+                require_login_for_report: Boolean(document.getElementById('cfg-login-report')?.checked)
+            };
+            await saveSiteConfigPatch(patch);
+            showToast('Access rules saved globally!');
+        } catch (err) {
+            showToast(`Save failed: ${err.message}`, 'error');
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = 'Save Access Rules'; }
+        }
+    };
+
+    async function saveSiteConfigPatch(patch) {
+        const { data: res } = await supaFetch('/rest/v1/rpc/admin_save_site_config', {
+            method: 'POST',
+            useAnon: true,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                p_token: state.adminSession.token,
+                p_config: patch
+            })
+        });
+        if (!res || !res.ok) {
+            throw new Error((res && res.message) || 'Failed to save configuration');
+        }
+        state.siteConfig = mergeSiteConfig(res.config || { ...state.siteConfig, ...patch });
+        try { localStorage.setItem(LS_SITE_CONFIG_KEY, JSON.stringify(state.siteConfig)); } catch (e) {}
+        applySiteConfigToDOM(false);
+    }
+
+    // ================= CATEGORIES & BRANDS MANAGER (WITH PROTECTED DELETE) =================
+    async function renderAdminTaxonomyPane(pane) {
+        await loadCategoriesFromDB();
+        const canCat = hasAdminService('category_manage');
+        const canBrand = hasAdminService('brand_manage');
+        if (!canCat && canBrand) state.adminTaxSubTab = 'brands';
+        if (canCat && !canBrand) state.adminTaxSubTab = 'categories';
+
+        const isCats = state.adminTaxSubTab === 'categories';
+        const items = isCats ? state.categories : state.brands;
+        const countsMap = isCats ? state.taxonomyCounts.categories : state.taxonomyCounts.brands;
+
+        pane.innerHTML = `
+            <div class="admin-pane-enter">
+                <div class="admin-section-head">
+                    <div>
+                        <h3>Categories &amp; Brands Manager</h3>
+                        <p>Edit/rename or delete. Items with 1 or more assigned products are protected from deletion.</p>
+                    </div>
+                    <button type="button" class="btn btn-primary btn-compact" onclick="openTaxonomyModal('${isCats ? 'category' : 'brand'}', 'add', '')">
+                        + Add ${isCats ? 'Category' : 'Brand'}
+                    </button>
+                </div>
+
+                <div class="admin-subtabs">
+                    ${canCat ? `<button type="button" class="admin-subtab-btn ${isCats ? 'active' : ''}" onclick="switchAdminTaxSubTab('categories')">Categories (${state.categories.length})</button>` : ''}
+                    ${canBrand ? `<button type="button" class="admin-subtab-btn ${!isCats ? 'active' : ''}" onclick="switchAdminTaxSubTab('brands')">Brands (${state.brands.length})</button>` : ''}
+                </div>
+
+                <div class="admin-list-stack">
+                    ${items.map((name) => {
+                        const cnt = countsMap[name.toLowerCase()] || 0;
+                        const shortLbl = isCats ? (state.categoryShortLabels[name] || '') : '';
+                        const kind = isCats ? 'category' : 'brand';
+                        return `
+                            <div class="admin-row-card">
+                                <div class="admin-row-main">
+                                    <div class="admin-row-title">
+                                        <span>${escapeHtml(name)}</span>
+                                        <span class="count-pill ${cnt === 0 ? 'zero' : ''}">${cnt} product${cnt === 1 ? '' : 's'}</span>
+                                        ${shortLbl && shortLbl !== name ? `<span class="badge badge-source">Pill: ${escapeHtml(shortLbl)}</span>` : ''}
+                                    </div>
+                                </div>
+                                <div class="admin-row-actions">
+                                    <button type="button" class="btn btn-ghost btn-compact" onclick="openTaxonomyModal('${kind}', 'edit', '${escapeHtml(name).replace(/'/g, "\\'")}')">Edit</button>
+                                    <button type="button" class="btn ${cnt > 0 ? 'btn-ghost' : 'btn-danger-soft'} btn-compact"
+                                        ${cnt > 0 ? 'title="Cannot delete: assigned to products"' : ''}
+                                        onclick="deleteTaxonomyItem('${kind}', '${escapeHtml(name).replace(/'/g, "\\'")}', ${cnt})">
+                                        ${cnt > 0 ? '🔒 In Use' : 'Delete'}
+                                    </button>
+                                </div>
+                            </div>
+                        `;
+                    }).join('')}
+                </div>
+            </div>
+        `;
+    }
+
+    window.switchAdminTaxSubTab = function switchAdminTaxSubTab(sub) {
+        state.adminTaxSubTab = sub;
+        renderAdminTaxonomyPane(document.getElementById('admin-main-pane'));
+    };
+
+    window.openTaxonomyModal = function openTaxonomyModal(kind, mode, oldName) {
+        document.getElementById('tax-kind').value = kind;
+        document.getElementById('tax-mode').value = mode;
+        document.getElementById('tax-old-name').value = oldName || '';
+        document.getElementById('tax-name').value = oldName || '';
+        document.getElementById('tax-short').value = (kind === 'category' && oldName) ? (state.categoryShortLabels[oldName] || '') : '';
+        document.getElementById('tax-short-group').style.display = kind === 'category' ? 'flex' : 'none';
+        document.getElementById('tax-modal-title').textContent = `${mode === 'edit' ? 'Edit' : 'Add'} ${kind === 'category' ? 'Category' : 'Brand'}`;
+        document.getElementById('tax-name-label').textContent = `${kind === 'category' ? 'Category' : 'Brand'} Name *`;
+        window.openModal('taxonomy-edit-modal');
+        setTimeout(() => document.getElementById('tax-name')?.focus(), 80);
+    };
+
+    window.submitTaxonomyEditForm = async function submitTaxonomyEditForm(e) {
+        e.preventDefault();
+        const kind = document.getElementById('tax-kind').value;
+        const mode = document.getElementById('tax-mode').value;
+        const oldName = document.getElementById('tax-old-name').value;
+        const newName = document.getElementById('tax-name').value.trim();
+        const shortLbl = document.getElementById('tax-short').value.trim();
+        const btn = document.getElementById('tax-submit-btn');
+        btn.disabled = true;
+        btn.textContent = 'Saving...';
+
+        try {
+            let rpcName = '';
+            let body = { p_token: state.adminSession.token };
+            if (kind === 'category' && mode === 'add') {
+                rpcName = 'admin_create_category';
+                body.p_name = newName;
+                body.p_short_label = shortLbl;
+            } else if (kind === 'category' && mode === 'edit') {
+                rpcName = 'admin_rename_category';
+                body.p_old_name = oldName;
+                body.p_new_name = newName;
+                body.p_short_label = shortLbl;
+            } else if (kind === 'brand' && mode === 'add') {
+                rpcName = 'admin_create_brand';
+                body.p_name = newName;
+            } else {
+                rpcName = 'admin_rename_brand';
+                body.p_old_name = oldName;
+                body.p_new_name = newName;
+            }
+
+            const { data: res } = await supaFetch(`/rest/v1/rpc/${rpcName}`, {
+                method: 'POST',
+                useAnon: true,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body)
+            });
+
+            if (res && res.ok) {
+                window.closeModal('taxonomy-edit-modal');
+                await loadCategoriesFromDB();
+                window.reloadProducts(true);
+                renderAdminTaxonomyPane(document.getElementById('admin-main-pane'));
+                showToast(`${kind === 'category' ? 'Category' : 'Brand'} saved successfully!`);
+            } else {
+                throw new Error((res && res.message) || 'Save failed');
+            }
+        } catch (err) {
+            showToast(err.message, 'error');
+        } finally {
+            btn.disabled = false;
+            btn.textContent = 'Save';
+        }
+    };
+
+    window.deleteTaxonomyItem = async function deleteTaxonomyItem(kind, name, knownCount = 0) {
+        if (knownCount > 0) {
+            showToast(`Cannot delete "${name}": ${knownCount} product(s) are assigned to this ${kind}.`, 'warn');
+            return;
+        }
+        const ok = await showCustomConfirm({
+            title: `Delete ${kind === 'category' ? 'Category' : 'Brand'}?`,
+            message: `Delete "${name}" permanently? (Only allowed when 0 products are assigned.)`,
+            confirmText: 'Delete',
+            danger: true
+        });
+        if (!ok) return;
+
+        try {
+            const rpcName = kind === 'category' ? 'admin_delete_category' : 'admin_delete_brand';
+            const { data: res } = await supaFetch(`/rest/v1/rpc/${rpcName}`, {
+                method: 'POST',
+                useAnon: true,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ p_token: state.adminSession.token, p_name: name })
+            });
+            if (res && res.ok) {
+                // Also remove from localStorage custom list if present
+                const lsKey = kind === 'category' ? LS_CATS_KEY : LS_BRANDS_KEY;
+                const saved = getSavedCustomList(lsKey).filter((x) => x.toLowerCase() !== name.toLowerCase());
+                localStorage.setItem(lsKey, JSON.stringify(saved));
+                await loadCategoriesFromDB();
+                renderAdminTaxonomyPane(document.getElementById('admin-main-pane'));
+                showToast(res.message || `Deleted "${name}"`);
+            } else {
+                showToast((res && res.message) || `Cannot delete "${name}"`, 'warn');
+                await loadCategoriesFromDB();
+                renderAdminTaxonomyPane(document.getElementById('admin-main-pane'));
+            }
+        } catch (err) {
+            showToast(err.message, 'error');
+        }
+    };
+
+    // ================= ADMIN PRODUCTS & REPORTS MANAGER =================
+    async function renderAdminProductsPane(pane) {
+        const canRep = hasAdminService('reports_manage');
+        const canProd = hasAdminService('product_edit') || hasAdminService('product_delete') || hasAdminService('product_verify');
+        if (!canProd && canRep) state.adminProdSubTab = 'reports';
+        if (canProd && !canRep) state.adminProdSubTab = 'products';
+
+        const isProdTab = state.adminProdSubTab === 'products';
+        if (isProdTab) {
+            await loadAdminProductsList('');
+        } else {
+            await loadAdminReportsList();
+        }
+
+        pane.innerHTML = `
+            <div class="admin-pane-enter">
+                <div class="admin-section-head">
+                    <div>
+                        <h3>Products &amp; Community Reports</h3>
+                        <p>Search, verify, edit barcodes/details, delete products, or resolve reports.</p>
+                    </div>
+                </div>
+
+                <div class="admin-subtabs">
+                    ${canProd ? `<button type="button" class="admin-subtab-btn ${isProdTab ? 'active' : ''}" onclick="switchAdminProdSubTab('products')">Products Catalog</button>` : ''}
+                    ${canRep ? `<button type="button" class="admin-subtab-btn ${!isProdTab ? 'active' : ''}" onclick="switchAdminProdSubTab('reports')">Issue Reports (${(state.adminReportsCache || []).filter(r => r.status === 'pending').length})</button>` : ''}
+                </div>
+
+                ${isProdTab ? `
+                    <div style="display:flex; gap:8px; margin-bottom:14px;">
+                        <input type="text" id="admin-prod-search" class="form-control" placeholder="Search product name, barcode, or brand..." oninput="onAdminProdSearch(this.value)" />
+                    </div>
+                    <div id="admin-prod-list" class="admin-list-stack"></div>
+                ` : `
+                    <div id="admin-reports-list" class="admin-list-stack"></div>
+                `}
+            </div>
+        `;
+
+        if (isProdTab) renderAdminProductsRows();
+        else renderAdminReportsRows();
+    }
+
+    window.switchAdminProdSubTab = function switchAdminProdSubTab(sub) {
+        state.adminProdSubTab = sub;
+        renderAdminProductsPane(document.getElementById('admin-main-pane'));
+    };
+
+    let adminProdSearchTimer = null;
+    window.onAdminProdSearch = function onAdminProdSearch(val) {
+        clearTimeout(adminProdSearchTimer);
+        adminProdSearchTimer = setTimeout(async () => {
+            await loadAdminProductsList(val);
+            renderAdminProductsRows();
+        }, 280);
+    };
+
+    async function loadAdminProductsList(q = '') {
+        try {
+            const params = new URLSearchParams();
+            params.set('select', 'barcode,name,brand,category,size,unit,description,image_url,mrp,country,source,verified,created_at');
+            params.set('order', 'created_at.desc');
+            params.set('limit', '50');
+            const clean = String(q || '').trim().replace(/[(),]/g, ' ');
+            if (clean) {
+                params.set('or', `(name.ilike.*${clean}*,brand.ilike.*${clean}*,barcode.ilike.*${clean}*)`);
+            }
+            const { data } = await supaFetch(`/rest/v1/sl_products?${params.toString()}`, { method: 'GET', useAnon: true });
+            state.adminProductsCache = Array.isArray(data) ? data : [];
+        } catch (e) {
+            state.adminProductsCache = [];
+        }
+    }
+
+    function renderAdminProductsRows() {
+        const box = document.getElementById('admin-prod-list');
+        if (!box) return;
+        const rows = state.adminProductsCache || [];
+        if (!rows.length) {
+            box.innerHTML = '<div class="admin-card-box" style="text-align:center; color:var(--text-muted);">No matching products found.</div>';
+            return;
+        }
+        box.innerHTML = rows.map((p, i) => {
+            const thumb = safeImageUrl(p.image_url);
+            const mrpStr = p.mrp ? ` • Rs. ${Number(p.mrp).toFixed(2)}` : '';
+            return `
+                <div class="admin-row-card admin-prod-row-clickable" onclick="openAdminProductDetail(${i})" role="button" tabindex="0" title="Click to view full product details">
+                    <div class="admin-prod-row-info">
+                        <div class="admin-prod-thumb">
+                            ${thumb
+                                ? `<img src="${escapeHtml(thumb)}" alt="" loading="lazy" />`
+                                : '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>'
+                            }
+                        </div>
+                        <div class="admin-row-main">
+                            <div class="admin-row-title">
+                                <span>${escapeHtml(p.name)}</span>
+                                ${p.verified ? '<span class="badge badge-verified">✓ Verified</span>' : ''}
+                            </div>
+                            <div class="admin-row-sub">
+                                <code>${escapeHtml(p.barcode)}</code> &bull; ${escapeHtml(p.brand || 'No Brand')} &bull; ${escapeHtml(p.category || 'General')}${escapeHtml(mrpStr)}
+                            </div>
+                        </div>
+                    </div>
+                    <div class="admin-row-actions">
+                        ${hasAdminService('product_verify') ? `<button type="button" class="btn btn-ghost btn-compact" onclick="event.stopPropagation(); adminQuickVerify(${i})">${p.verified ? 'Unverify' : 'Verify'}</button>` : ''}
+                        ${hasAdminService('product_edit') ? `<button type="button" class="btn btn-ghost btn-compact" onclick="event.stopPropagation(); adminQuickEdit(${i})">Edit</button>` : ''}
+                        ${hasAdminService('product_delete') ? `<button type="button" class="btn btn-danger-soft btn-compact" onclick="event.stopPropagation(); adminQuickDelete(${i})">Delete</button>` : ''}
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    window.openAdminProductDetail = function openAdminProductDetail(idx) {
+        const p = (state.adminProductsCache || [])[idx];
+        if (!p) return;
+        renderProductDetailModal(p);
+        window.openModal('detail-modal');
+    };
+
+    window.adminQuickEdit = function adminQuickEdit(idx) {
+        const p = state.adminProductsCache[idx];
+        if (!p) return;
+        state.selectedProduct = p;
+        window.openEditFromDetail();
+    };
+
+    window.adminQuickVerify = async function adminQuickVerify(idx) {
+        const p = state.adminProductsCache[idx];
+        if (!p) return;
+        state.selectedProduct = p;
+        await window.toggleSelectedProductVerify();
+        await loadAdminProductsList(document.getElementById('admin-prod-search')?.value || '');
+        renderAdminProductsRows();
+    };
+
+    window.adminQuickDelete = async function adminQuickDelete(idx) {
+        const p = state.adminProductsCache[idx];
+        if (!p) return;
+        state.selectedProduct = p;
+        await window.deleteProductFromDetail();
+        await loadAdminProductsList(document.getElementById('admin-prod-search')?.value || '');
+        renderAdminProductsRows();
+    };
+
+    async function loadAdminReportsList() {
+        if (!hasAdminService('reports_manage')) return;
+        try {
+            const { data: res } = await supaFetch('/rest/v1/rpc/admin_list_reports', {
+                method: 'POST',
+                useAnon: true,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ p_token: state.adminSession.token })
+            });
+            state.adminReportsCache = (res && res.ok && Array.isArray(res.reports)) ? res.reports : [];
+            renderAdminSidebar();
+        } catch (e) {
+            state.adminReportsCache = [];
+        }
+    }
+
+    function renderAdminReportsRows() {
+        const box = document.getElementById('admin-reports-list');
+        if (!box) return;
+        const rows = state.adminReportsCache || [];
+        if (!rows.length) {
+            box.innerHTML = '<div class="admin-card-box" style="text-align:center; color:var(--text-muted);">No product reports submitted yet.</div>';
+            return;
+        }
+        box.innerHTML = rows.map((r) => `
+            <div class="admin-row-card">
+                <div class="admin-row-main">
+                    <div class="admin-row-title">
+                        <span>${escapeHtml(r.product_name || r.barcode)}</span>
+                        <span class="badge ${r.status === 'pending' ? 'badge-sl' : 'badge-verified'}">${escapeHtml(r.status)}</span>
+                    </div>
+                    <div class="admin-row-sub">
+                        <code>${escapeHtml(r.barcode)}</code> &bull; Reason: <strong>${escapeHtml(r.reason)}</strong>
+                        ${r.suggested_name ? ` &bull; Suggested: ${escapeHtml(r.suggested_name)}` : ''}
+                        ${r.notes ? `<br>${escapeHtml(r.notes)}` : ''}
+                    </div>
+                </div>
+                <div class="admin-row-actions">
+                    ${r.status === 'pending' ? `<button type="button" class="btn btn-primary btn-compact" onclick="resolveAdminReport('${r.id}', 'resolved')">Resolve</button>` : ''}
+                    ${r.status === 'pending' ? `<button type="button" class="btn btn-ghost btn-compact" onclick="resolveAdminReport('${r.id}', 'dismissed')">Dismiss</button>` : ''}
+                </div>
+            </div>
+        `).join('');
+    }
+
+    window.resolveAdminReport = async function resolveAdminReport(id, status) {
+        try {
+            await supaFetch('/rest/v1/rpc/admin_update_report_status', {
+                method: 'POST',
+                useAnon: true,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ p_token: state.adminSession.token, p_report_id: id, p_status: status })
+            });
+            await loadAdminReportsList();
+            renderAdminReportsRows();
+            showToast(`Report marked ${status}.`);
+        } catch (err) {
+            showToast(err.message, 'error');
+        }
+    };
+
+    // ================= WEBSITE CUSTOMIZER & DYNAMIC CONTENT STUDIO =================
+    function renderAdminCustomizerPane(pane) {
+        const c = state.siteConfig;
+        const ann = c.announcement || {};
+        const sections = c.custom_sections || [];
+        const navLinks = c.custom_nav_links || [];
+        const units = c.custom_units || DEFAULT_SITE_CONFIG.custom_units;
+
+        pane.innerHTML = `
+            <div class="admin-pane-enter">
+                <div class="admin-section-head">
+                    <div>
+                        <h3>Website Customizer &amp; Content Studio</h3>
+                        <p>Customize branding, colors, layout visibility, POS units, announcement bars, and add new blocks.</p>
+                    </div>
+                </div>
+
+                <form onsubmit="saveSiteCustomizerForm(event)" class="admin-list-stack">
+                    <div class="admin-card-box">
+                        <h4>Branding, Hero &amp; Footer Copy</h4>
+                        <div class="form-grid">
+                            <div class="form-group">
+                                <label for="cust-site-name">Site Name</label>
+                                <input type="text" id="cust-site-name" class="form-control" value="${escapeHtml(c.site_name)}" />
+                            </div>
+                            <div class="form-group">
+                                <label for="cust-badge">Navbar Badge</label>
+                                <input type="text" id="cust-badge" class="form-control" value="${escapeHtml(c.brand_badge)}" />
+                            </div>
+                            <div class="form-group">
+                                <label for="cust-brand-sub">Brand Subtitle</label>
+                                <input type="text" id="cust-brand-sub" class="form-control" value="${escapeHtml(c.brand_sub)}" />
+                            </div>
+                            <div class="form-group">
+                                <label for="cust-hero-pill">Hero Top Pill</label>
+                                <input type="text" id="cust-hero-pill" class="form-control" value="${escapeHtml(c.hero_pill)}" />
+                            </div>
+                            <div class="form-group full">
+                                <label for="cust-hero-title">Hero Headline</label>
+                                <input type="text" id="cust-hero-title" class="form-control" value="${escapeHtml(c.hero_title)}" />
+                            </div>
+                            <div class="form-group full">
+                                <label for="cust-hero-sub">Hero Description</label>
+                                <textarea id="cust-hero-sub" class="form-control" rows="2">${escapeHtml(c.hero_subtitle)}</textarea>
+                            </div>
+                            <div class="form-group">
+                                <label for="cust-search-ph">Search Input Placeholder</label>
+                                <input type="text" id="cust-search-ph" class="form-control" value="${escapeHtml(c.search_placeholder)}" />
+                            </div>
+                            <div class="form-group">
+                                <label for="cust-footer">Footer Text</label>
+                                <input type="text" id="cust-footer" class="form-control" value="${escapeHtml(c.footer_text)}" />
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="admin-card-box">
+                        <h4>Theme &amp; Accent Colors</h4>
+                        <div class="form-grid" style="margin-bottom:12px;">
+                            <div class="form-group">
+                                <label for="cust-default-theme">Default Theme (New Visitors)</label>
+                                <select id="cust-default-theme" class="form-control">
+                                    <option value="dark" ${c.default_theme !== 'light' ? 'selected' : ''}>Dark Mode</option>
+                                    <option value="light" ${c.default_theme === 'light' ? 'selected' : ''}>Light Mode</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label for="cust-accent-preset">Accent Color Theme</label>
+                                <select id="cust-accent-preset" class="form-control" onchange="document.getElementById('cust-custom-hex-wrap').style.display=this.value==='custom'?'flex':'none'">
+                                    <option value="emerald" ${c.accent_preset === 'emerald' ? 'selected' : ''}>Emerald &amp; Cyan</option>
+                                    <option value="ocean" ${c.accent_preset === 'ocean' ? 'selected' : ''}>Ocean Blue</option>
+                                    <option value="indigo" ${c.accent_preset === 'indigo' ? 'selected' : ''}>Royal Indigo</option>
+                                    <option value="amber" ${c.accent_preset === 'amber' ? 'selected' : ''}>Amber Gold</option>
+                                    <option value="rose" ${c.accent_preset === 'rose' ? 'selected' : ''}>Rose Crimson</option>
+                                    <option value="custom" ${c.accent_preset === 'custom' ? 'selected' : ''}>Custom Color</option>
+                                </select>
+                            </div>
+                            <div class="form-group" id="cust-custom-hex-wrap" style="display:${c.accent_preset === 'custom' ? 'flex' : 'none'};">
+                                <label for="cust-accent-hex">Custom Accent Hex</label>
+                                <input type="color" id="cust-accent-hex" class="form-control" style="height:42px; padding:4px;" value="${escapeHtml(c.custom_accent_hex || '#10b981')}" />
+                            </div>
+                        </div>
+
+                        <div class="admin-list-stack">
+                            <label class="admin-switch-row" for="cust-show-stats"><span><strong>Show Live Stats Strip</strong><small>Total products, SL 479, photos &amp; categories cards</small></span><span class="sl-switch"><input type="checkbox" id="cust-show-stats" ${c.show_stats !== false ? 'checked' : ''} /><span class="sl-switch-slider"></span></span></label>
+                            <label class="admin-switch-row" for="cust-show-api"><span><strong>Show 1-Way API Button</strong><small>Displays API docs button in top navbar</small></span><span class="sl-switch"><input type="checkbox" id="cust-show-api" ${c.show_api_btn !== false ? 'checked' : ''} /><span class="sl-switch-slider"></span></span></label>
+                            <label class="admin-switch-row" for="cust-show-theme"><span><strong>Show Theme Switch Button</strong><small>Allows visitors to toggle Light / Dark theme</small></span><span class="sl-switch"><input type="checkbox" id="cust-show-theme" ${c.show_theme_toggle !== false ? 'checked' : ''} /><span class="sl-switch-slider"></span></span></label>
+                            <label class="admin-switch-row" for="cust-show-scan"><span><strong>Show Camera Barcode Scanner</strong><small>Displays Scan button in search bar</small></span><span class="sl-switch"><input type="checkbox" id="cust-show-scan" ${c.show_scanner !== false ? 'checked' : ''} /><span class="sl-switch-slider"></span></span></label>
+                            <label class="admin-switch-row" for="cust-show-aibg"><span><strong>Show AI Background Remover</strong><small>Displays Remove BG button in photo uploaders</small></span><span class="sl-switch"><input type="checkbox" id="cust-show-aibg" ${c.show_ai_bg !== false ? 'checked' : ''} /><span class="sl-switch-slider"></span></span></label>
+                            <label class="admin-switch-row" for="cust-show-rep"><span><strong>Show Report Issue Button</strong><small>Displays Report button inside product detail modal</small></span><span class="sl-switch"><input type="checkbox" id="cust-show-rep" ${c.show_report_btn !== false ? 'checked' : ''} /><span class="sl-switch-slider"></span></span></label>
+                        </div>
+                    </div>
+
+                    <div class="admin-card-box">
+                        <h4>Top Announcement Banner</h4>
+                        <label class="admin-switch-row" for="cust-ann-enabled" style="margin-bottom:12px;">
+                            <span><strong>Show Top Announcement Bar</strong><small>Pinned promotional or status notice at the top of the website</small></span>
+                            <span class="sl-switch"><input type="checkbox" id="cust-ann-enabled" ${ann.enabled ? 'checked' : ''} /><span class="sl-switch-slider"></span></span>
+                        </label>
+                        <div class="form-grid">
+                            <div class="form-group full">
+                                <label for="cust-ann-text">Announcement Message</label>
+                                <input type="text" id="cust-ann-text" class="form-control" placeholder="e.g. New Rupix POS V4.1.5 sync update available!" value="${escapeHtml(ann.text || '')}" />
+                            </div>
+                            <div class="form-group">
+                                <label for="cust-ann-style">Banner Style</label>
+                                <select id="cust-ann-style" class="form-control">
+                                    <option value="info" ${ann.style === 'info' ? 'selected' : ''}>Info (Cyan / Blue)</option>
+                                    <option value="success" ${ann.style === 'success' ? 'selected' : ''}>Success (Emerald)</option>
+                                    <option value="warning" ${ann.style === 'warning' ? 'selected' : ''}>Warning (Amber)</option>
+                                    <option value="promo" ${ann.style === 'promo' ? 'selected' : ''}>Promo (Indigo / Purple)</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label for="cust-ann-cta">Button Label (Optional)</label>
+                                <input type="text" id="cust-ann-cta" class="form-control" placeholder="e.g. Learn More" value="${escapeHtml(ann.cta_label || '')}" />
+                            </div>
+                            <div class="form-group full">
+                                <label for="cust-ann-url">Button URL (Optional)</label>
+                                <input type="url" id="cust-ann-url" class="form-control" placeholder="https://..." value="${escapeHtml(ann.cta_url || '')}" />
+                            </div>
+                        </div>
+                    </div>
+
+                    <div style="display:flex; justify-content:flex-end;">
+                        <button type="submit" class="btn btn-primary" id="save-customizer-btn">Save Website Customizations</button>
+                    </div>
+                </form>
+
+                <!-- Dynamic Content Builders (Add New Things) -->
+                <div class="admin-card-box" style="margin-top:16px;">
+                    <div class="admin-section-head" style="margin-bottom:10px;">
+                        <div>
+                            <h4 style="margin:0;">Custom Website Blocks / Cards (${sections.length})</h4>
+                            <p>Add custom notice cards, guides, or promo sections anywhere on the page.</p>
+                        </div>
+                        <button type="button" class="btn btn-primary btn-compact" onclick="openCustomSectionModal(-1)">+ Add New Block</button>
+                    </div>
+                    <div class="admin-list-stack">
+                        ${sections.length ? sections.map((s, idx) => `
+                            <div class="admin-row-card">
+                                <div class="admin-row-main">
+                                    <div class="admin-row-title">
+                                        <span>${escapeHtml(s.title)}</span>
+                                        <span class="badge badge-source">${escapeHtml(s.placement === 'top' ? 'Above Catalog' : 'Below Catalog')}</span>
+                                    </div>
+                                    <div class="admin-row-sub">${escapeHtml((s.body || '').slice(0, 90))}</div>
+                                </div>
+                                <div class="admin-row-actions">
+                                    <button type="button" class="btn btn-ghost btn-compact" onclick="openCustomSectionModal(${idx})">Edit</button>
+                                    <button type="button" class="btn btn-danger-soft btn-compact" onclick="deleteCustomSection(${idx})">Delete</button>
+                                </div>
+                            </div>
+                        `).join('') : '<div style="font-size:0.82rem; color:var(--text-muted);">No custom blocks added yet.</div>'}
+                    </div>
+                </div>
+
+                <div class="admin-card-box">
+                    <div class="admin-section-head" style="margin-bottom:10px;">
+                        <div>
+                            <h4 style="margin:0;">Custom Navbar Links (${navLinks.length})</h4>
+                            <p>Add quick external links to the top navigation bar.</p>
+                        </div>
+                    </div>
+                    <div class="admin-list-stack" style="margin-bottom:10px;">
+                        ${navLinks.map((l, idx) => `
+                            <div class="admin-row-card">
+                                <div class="admin-row-main">
+                                    <div class="admin-row-title">${escapeHtml(l.label)}</div>
+                                    <div class="admin-row-sub">${escapeHtml(l.url)}</div>
+                                </div>
+                                <button type="button" class="btn btn-danger-soft btn-compact" onclick="deleteCustomNavLink(${idx})">Remove</button>
+                            </div>
+                        `).join('')}
+                    </div>
+                    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                        <input type="text" id="new-nav-label" class="form-control" style="flex:1; min-width:130px;" placeholder="Link label (e.g. Download POS)" />
+                        <input type="url" id="new-nav-url" class="form-control" style="flex:2; min-width:180px;" placeholder="https://..." />
+                        <button type="button" class="btn btn-primary btn-compact" onclick="addCustomNavLink()">Add Link</button>
+                    </div>
+                </div>
+
+                <div class="admin-card-box">
+                    <h4 style="margin-bottom:8px;">Custom POS Units (${units.length})</h4>
+                    <p style="font-size:0.8rem; color:var(--text-secondary); margin:0 0 10px;">Units shown in Add &amp; Edit Product dropdowns.</p>
+                    <div class="unit-chips-wrap">
+                        ${units.map((u, idx) => `
+                            <span class="unit-chip-item">${escapeHtml(u)} ${units.length > 1 ? `<button type="button" onclick="removeCustomUnit(${idx})" title="Remove">&times;</button>` : ''}</span>
+                        `).join('')}
+                    </div>
+                    <div style="display:flex; gap:8px; max-width:340px;">
+                        <input type="text" id="new-unit-input" class="form-control" placeholder="New unit (e.g. Dozen, Tin)" maxlength="24" />
+                        <button type="button" class="btn btn-primary btn-compact" onclick="addCustomUnit()">Add Unit</button>
+                    </div>
+                </div>
+            </div>
+        `;
+        pane.querySelectorAll('select.form-control').forEach(initPremiumSelect);
+    }
+
+    window.saveSiteCustomizerForm = async function saveSiteCustomizerForm(e) {
+        e.preventDefault();
+        const btn = document.getElementById('save-customizer-btn');
+        if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+        try {
+            const patch = {
+                site_name: document.getElementById('cust-site-name')?.value.trim() || 'SL Product Facts',
+                brand_badge: document.getElementById('cust-badge')?.value.trim() || '1-Way API',
+                brand_sub: document.getElementById('cust-brand-sub')?.value.trim() || '',
+                hero_pill: document.getElementById('cust-hero-pill')?.value.trim() || '',
+                hero_title: document.getElementById('cust-hero-title')?.value.trim() || DEFAULT_SITE_CONFIG.hero_title,
+                hero_subtitle: document.getElementById('cust-hero-sub')?.value.trim() || '',
+                search_placeholder: document.getElementById('cust-search-ph')?.value.trim() || DEFAULT_SITE_CONFIG.search_placeholder,
+                footer_text: document.getElementById('cust-footer')?.value.trim() || '',
+                default_theme: document.getElementById('cust-default-theme')?.value || 'dark',
+                accent_preset: document.getElementById('cust-accent-preset')?.value || 'emerald',
+                custom_accent_hex: document.getElementById('cust-accent-hex')?.value || '#10b981',
+                show_stats: Boolean(document.getElementById('cust-show-stats')?.checked),
+                show_api_btn: Boolean(document.getElementById('cust-show-api')?.checked),
+                show_theme_toggle: Boolean(document.getElementById('cust-show-theme')?.checked),
+                show_scanner: Boolean(document.getElementById('cust-show-scan')?.checked),
+                show_ai_bg: Boolean(document.getElementById('cust-show-aibg')?.checked),
+                show_report_btn: Boolean(document.getElementById('cust-show-rep')?.checked),
+                announcement: {
+                    enabled: Boolean(document.getElementById('cust-ann-enabled')?.checked),
+                    text: document.getElementById('cust-ann-text')?.value.trim() || '',
+                    style: document.getElementById('cust-ann-style')?.value || 'info',
+                    cta_label: document.getElementById('cust-ann-cta')?.value.trim() || '',
+                    cta_url: document.getElementById('cust-ann-url')?.value.trim() || ''
+                }
+            };
+            await saveSiteConfigPatch(patch);
+            showToast('Website customizations saved & published!');
+        } catch (err) {
+            showToast(`Save failed: ${err.message}`, 'error');
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = 'Save Website Customizations'; }
+        }
+    };
+
+    window.openCustomSectionModal = function openCustomSectionModal(idx = -1) {
+        const list = state.siteConfig.custom_sections || [];
+        const item = idx >= 0 ? list[idx] : null;
+        document.getElementById('cs-index').value = String(idx);
+        document.getElementById('cs-modal-title').textContent = item ? 'Edit Custom Website Block' : 'Add Custom Website Block';
+        document.getElementById('cs-title').value = item?.title || '';
+        document.getElementById('cs-badge').value = item?.badge || '';
+        const plSel = document.getElementById('cs-placement');
+        if (plSel) {
+            plSel.value = item?.placement === 'top' ? 'top' : 'bottom';
+            refreshPremiumSelect(plSel);
+        }
+        document.getElementById('cs-body').value = item?.body || '';
+        document.getElementById('cs-btn-label').value = item?.btn_label || '';
+        document.getElementById('cs-btn-url').value = item?.btn_url || '';
+        window.openModal('custom-section-modal');
+    };
+
+    window.submitCustomSectionForm = async function submitCustomSectionForm(e) {
+        e.preventDefault();
+        const idx = parseInt(document.getElementById('cs-index').value, 10);
+        const list = [...(state.siteConfig.custom_sections || [])];
+        const entry = {
+            title: document.getElementById('cs-title').value.trim(),
+            badge: document.getElementById('cs-badge').value.trim(),
+            placement: document.getElementById('cs-placement').value || 'bottom',
+            body: document.getElementById('cs-body').value.trim(),
+            btn_label: document.getElementById('cs-btn-label').value.trim(),
+            btn_url: document.getElementById('cs-btn-url').value.trim(),
+            visible: true
+        };
+        if (idx >= 0 && idx < list.length) list[idx] = entry;
+        else list.push(entry);
+
+        try {
+            await saveSiteConfigPatch({ custom_sections: list });
+            window.closeModal('custom-section-modal');
+            renderAdminCustomizerPane(document.getElementById('admin-main-pane'));
+            showToast('Custom block saved!');
+        } catch (err) {
+            showToast(err.message, 'error');
+        }
+    };
+
+    window.deleteCustomSection = async function deleteCustomSection(idx) {
+        const list = [...(state.siteConfig.custom_sections || [])];
+        list.splice(idx, 1);
+        try {
+            await saveSiteConfigPatch({ custom_sections: list });
+            renderAdminCustomizerPane(document.getElementById('admin-main-pane'));
+            showToast('Custom block deleted.');
+        } catch (err) {
+            showToast(err.message, 'error');
+        }
+    };
+
+    window.addCustomNavLink = async function addCustomNavLink() {
+        const lbl = document.getElementById('new-nav-label')?.value.trim();
+        const url = document.getElementById('new-nav-url')?.value.trim();
+        if (!lbl || !/^https?:\/\//i.test(url || '')) {
+            showToast('Enter a valid label and https:// URL.', 'warn');
+            return;
+        }
+        const list = [...(state.siteConfig.custom_nav_links || []), { label: lbl, url }];
+        try {
+            await saveSiteConfigPatch({ custom_nav_links: list });
+            renderAdminCustomizerPane(document.getElementById('admin-main-pane'));
+            showToast('Navbar link added!');
+        } catch (err) {
+            showToast(err.message, 'error');
+        }
+    };
+
+    window.deleteCustomNavLink = async function deleteCustomNavLink(idx) {
+        const list = [...(state.siteConfig.custom_nav_links || [])];
+        list.splice(idx, 1);
+        try {
+            await saveSiteConfigPatch({ custom_nav_links: list });
+            renderAdminCustomizerPane(document.getElementById('admin-main-pane'));
+            showToast('Navbar link removed.');
+        } catch (err) {
+            showToast(err.message, 'error');
+        }
+    };
+
+    window.addCustomUnit = async function addCustomUnit() {
+        const val = document.getElementById('new-unit-input')?.value.trim();
+        if (!val) return;
+        const list = [...(state.siteConfig.custom_units || DEFAULT_SITE_CONFIG.custom_units)];
+        if (list.some((u) => u.toLowerCase() === val.toLowerCase())) {
+            showToast('Unit already exists.', 'warn');
+            return;
+        }
+        list.push(val);
+        try {
+            await saveSiteConfigPatch({ custom_units: list });
+            renderAdminCustomizerPane(document.getElementById('admin-main-pane'));
+            showToast(`Added unit "${val}"`);
+        } catch (err) {
+            showToast(err.message, 'error');
+        }
+    };
+
+    window.removeCustomUnit = async function removeCustomUnit(idx) {
+        const list = [...(state.siteConfig.custom_units || [])];
+        if (list.length <= 1) return;
+        list.splice(idx, 1);
+        try {
+            await saveSiteConfigPatch({ custom_units: list });
+            renderAdminCustomizerPane(document.getElementById('admin-main-pane'));
+            showToast('Unit removed.');
+        } catch (err) {
+            showToast(err.message, 'error');
+        }
+    };
+
+    // ================= SUB-ADMIN USERS & WEBSITE USERS MANAGER =================
+    function renderRegisteredWebsiteUsersRows() {
+        const q = String(state.websiteUserSearch || '').trim().toLowerCase();
+        const webUsers = (state.websiteUsersCache || []).filter((w) => {
+            if (!q) return true;
+            return (
+                String(w.full_name || '').toLowerCase().includes(q) ||
+                String(w.email || '').toLowerCase().includes(q) ||
+                String(w.username || '').toLowerCase().includes(q)
+            );
+        });
+        if (!webUsers.length) {
+            return '<div class="admin-row-card"><div class="admin-row-sub">No matching website or Google accounts found yet. Users appear here automatically when they Sign In or Create an Account.</div></div>';
+        }
+        return webUsers.map((w) => {
+            const isAlreadyAdmin = Boolean(w.admin_id);
+            const safePic = safeImageUrl(w.avatar_url || '');
+            return `
+                <div class="admin-row-card">
+                    <div class="admin-row-main">
+                        <div class="admin-row-title" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                            ${safePic ? `<img src="${escapeHtml(safePic)}" alt="" style="width:22px; height:22px; border-radius:50%; object-fit:cover;" />` : ''}
+                            <span>${escapeHtml(w.full_name || w.username || w.email)}</span>
+                            <span class="badge ${w.provider === 'google' ? 'badge-sl' : 'badge-source'}">${w.provider === 'google' ? 'Google' : 'Email Account'}</span>
+                            ${isAlreadyAdmin ? '<span class="badge badge-verified">Admin Enabled</span>' : ''}
+                        </div>
+                        <div class="admin-row-sub">
+                            ${escapeHtml(w.email)}${w.username ? ` &bull; <code>@${escapeHtml(w.username)}</code>` : ''}
+                        </div>
+                    </div>
+                    <div class="admin-row-actions">
+                        ${isAlreadyAdmin
+                            ? `<button type="button" class="btn btn-ghost btn-compact" onclick="openAdminUserModal('${w.admin_id}')">Edit Services</button>`
+                            : `<button type="button" class="btn btn-primary btn-compact" onclick="grantAdminToWebsiteUser('${w.id}')">+ Grant Admin</button>`
+                        }
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    window.filterWebsiteUsersList = function filterWebsiteUsersList(val) {
+        state.websiteUserSearch = val || '';
+        const listEl = document.getElementById('admin-web-users-list');
+        if (listEl) listEl.innerHTML = renderRegisteredWebsiteUsersRows();
+    };
+
+    async function renderAdminUsersPane(pane) {
+        try {
+            const { data: res } = await supaFetch('/rest/v1/rpc/admin_list_users', {
+                method: 'POST',
+                useAnon: true,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ p_token: state.adminSession.token })
+            });
+            state.adminUsersCache = (res && res.ok && Array.isArray(res.users)) ? res.users : [];
+            state.websiteUsersCache = (res && res.ok && Array.isArray(res.website_users)) ? res.website_users : [];
+        } catch (e) {
+            state.adminUsersCache = [];
+            state.websiteUsersCache = [];
+        }
+
+        const users = state.adminUsersCache || [];
+        pane.innerHTML = `
+            <div class="admin-pane-enter">
+                <div class="admin-section-head">
+                    <div>
+                        <h3>Admin Users &amp; Enabled Services</h3>
+                        <p>Grant admin services to any registered/Google user or create custom admins. Users log in normally with their email/username &amp; services unlock automatically.</p>
+                    </div>
+                    <button type="button" class="btn btn-primary btn-compact" onclick="openAdminUserModal(null)">+ Add New Admin</button>
+                </div>
+
+                <div class="admin-list-stack">
+                    ${users.map((u) => {
+                        const enabledServices = ADMIN_SERVICES_META.filter((s) => u.is_super_admin || (u.services && u.services[s.key]));
+                        const subBits = [
+                            `<code>@${escapeHtml(u.username)}</code>`,
+                            u.email ? escapeHtml(u.email) : '',
+                            `${enabledServices.length}/${ADMIN_SERVICES_META.length} services`
+                        ].filter(Boolean).join(' &bull; ');
+                        return `
+                            <div class="admin-row-card">
+                                <div class="admin-row-main">
+                                    <div class="admin-row-title">
+                                        <span>${escapeHtml(u.display_name || u.username)}</span>
+                                        <span class="badge ${u.is_super_admin ? 'badge-sl' : 'badge-source'}">${escapeHtml(u.role_label || 'Admin')}</span>
+                                        <span class="badge ${u.is_active ? 'badge-verified' : 'badge-source'}">${u.is_active ? 'Active' : 'Disabled'}</span>
+                                        ${u.website_user_id ? '<span class="badge badge-source">Linked Account</span>' : ''}
+                                    </div>
+                                    <div class="admin-row-sub">${subBits}</div>
+                                    <div class="auth-perm-pills" style="margin-top:8px;">
+                                        ${enabledServices.slice(0, 6).map((s) => `<span class="auth-perm-pill">${escapeHtml(s.label)}</span>`).join('')}
+                                        ${enabledServices.length > 6 ? `<span class="badge badge-source">+${enabledServices.length - 6} more</span>` : ''}
+                                    </div>
+                                </div>
+                                <div class="admin-row-actions">
+                                    <button type="button" class="btn btn-ghost btn-compact" onclick="openAdminUserModal('${u.id}')">Edit &amp; Services</button>
+                                    ${!u.is_super_admin ? `<button type="button" class="btn btn-danger-soft btn-compact" onclick="deleteAdminUser('${u.id}', '${escapeHtml(u.username).replace(/'/g, "\\'")}')">Delete</button>` : ''}
+                                </div>
+                            </div>
+                        `;
+                    }).join('')}
+                </div>
+
+                <div class="admin-card-box" style="margin-top:18px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
+                        <div>
+                            <h4 style="margin:0;">Website &amp; Google Users (${(state.websiteUsersCache || []).length})</h4>
+                            <small style="color:var(--text-secondary);">Promote any signed-up or Google user to an Admin with custom enabled services.</small>
+                        </div>
+                        <input type="text" class="form-control" style="max-width:250px;" value="${escapeHtml(state.websiteUserSearch || '')}" placeholder="Search email, name, username..." oninput="filterWebsiteUsersList(this.value)" />
+                    </div>
+                    <div id="admin-web-users-list" class="admin-list-stack">
+                        ${renderRegisteredWebsiteUsersRows()}
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+
+    window.grantAdminToWebsiteUser = function grantAdminToWebsiteUser(websiteUserId) {
+        const w = (state.websiteUsersCache || []).find((x) => x.id === websiteUserId);
+        if (!w) return;
+        window.openAdminUserModal(null, w);
+    };
+
+    window.onSelectWebsiteUserForAdmin = function onSelectWebsiteUserForAdmin(websiteUserId) {
+        const hiddenId = document.getElementById('au-website-user-id');
+        if (hiddenId) hiddenId.value = websiteUserId || '';
+        const w = websiteUserId ? (state.websiteUsersCache || []).find((x) => x.id === websiteUserId) : null;
+        const passEl = document.getElementById('au-password');
+        const passLbl = document.getElementById('au-password-label');
+        if (w) {
+            document.getElementById('au-display-name').value = w.full_name || w.username || '';
+            document.getElementById('au-username').value = w.username || (w.email ? w.email.split('@')[0] : '');
+            document.getElementById('au-email').value = w.email || '';
+            if (passEl) passEl.required = false;
+            if (passLbl) passLbl.textContent = 'Password (Optional — uses Google / Website login)';
+        } else {
+            if (passEl) passEl.required = !document.getElementById('au-id').value.trim();
+            if (passLbl) passLbl.textContent = 'Password (Required unless Email is linked)';
+        }
+    };
+
+    window.openAdminUserModal = function openAdminUserModal(userId, prefillWebsiteUser = null) {
+        const u = userId ? (state.adminUsersCache || []).find((x) => x.id === userId) : null;
+        const w = prefillWebsiteUser || null;
+        document.getElementById('admin-user-modal-title').textContent = u
+            ? `Edit Admin — ${u.display_name || u.username}`
+            : (w ? `Grant Admin Access — ${w.full_name || w.email}` : 'Add New Admin User');
+        document.getElementById('au-id').value = u ? u.id : '';
+        document.getElementById('au-website-user-id').value = u ? (u.website_user_id || '') : (w ? w.id : '');
+        document.getElementById('au-display-name').value = u ? (u.display_name || '') : (w ? (w.full_name || w.username || '') : '');
+        document.getElementById('au-username').value = u ? (u.username || '') : (w ? (w.username || (w.email ? w.email.split('@')[0] : '')) : '');
+        document.getElementById('au-email').value = u ? (u.email || '') : (w ? (w.email || '') : '');
+        document.getElementById('au-role').value = u ? (u.role_label || 'Moderator') : 'Moderator';
+        document.getElementById('au-password').value = '';
+        const isLinkedUser = Boolean((u && (u.website_user_id || u.email)) || w);
+        document.getElementById('au-password').required = !u && !isLinkedUser;
+        document.getElementById('au-password-label').textContent = u
+            ? 'New Password (Leave blank to keep)'
+            : (isLinkedUser ? 'Password (Optional — uses Google / Website login)' : 'Password (Required unless Email is linked)');
+        document.getElementById('au-active').checked = u ? Boolean(u.is_active) : true;
+        document.getElementById('au-active').disabled = Boolean(u && u.is_super_admin);
+
+        const pickGroup = document.getElementById('au-pick-user-group');
+        const pickSel = document.getElementById('au-pick-website-user');
+        const availableWebUsers = (state.websiteUsersCache || []).filter((x) => !x.admin_id);
+        if (pickGroup && pickSel) {
+            if (!u && availableWebUsers.length > 0) {
+                pickGroup.style.display = 'block';
+                pickSel.innerHTML = '<option value="">-- Create standalone admin or pick registered user --</option>' +
+                    availableWebUsers.map((x) => `<option value="${escapeHtml(x.id)}">${escapeHtml(x.full_name || x.username)} (${escapeHtml(x.email)} • ${x.provider === 'google' ? 'Google' : 'Email'})</option>`).join('');
+                pickSel.value = w ? w.id : '';
+                refreshPremiumSelect(pickSel);
+            } else {
+                pickGroup.style.display = 'none';
+            }
+        }
+
+        const grid = document.getElementById('au-services-grid');
+        if (grid) {
+            const sv = (u && u.services) || {};
+            const lockedSuper = Boolean(u && u.is_super_admin);
+            grid.innerHTML = ADMIN_SERVICES_META.map((s) => {
+                const checked = lockedSuper || Boolean(sv[s.key]);
+                return `
+                    <label class="admin-service-tile" for="ausvc-${s.key}">
+                        <span>
+                            ${escapeHtml(s.label)}
+                            <small>${escapeHtml(s.desc)}</small>
+                        </span>
+                        <span class="sl-switch">
+                            <input type="checkbox" id="ausvc-${s.key}" data-service-key="${s.key}" ${checked ? 'checked' : ''} ${lockedSuper ? 'disabled' : ''} />
+                            <span class="sl-switch-slider"></span>
+                        </span>
+                    </label>
+                `;
+            }).join('');
+        }
+        window.openModal('admin-user-modal');
+    };
+
+    window.applyAdminServicePreset = function applyAdminServicePreset(preset) {
+        const catalogKeys = new Set(['product_add', 'product_edit', 'product_edit_barcode', 'product_verify', 'category_manage', 'brand_manage', 'reports_manage']);
+        document.querySelectorAll('#au-services-grid input[data-service-key]').forEach((cb) => {
+            if (cb.disabled) return;
+            const k = cb.dataset.serviceKey;
+            if (preset === 'full') cb.checked = true;
+            else if (preset === 'none') cb.checked = false;
+            else if (preset === 'catalog') cb.checked = catalogKeys.has(k);
+        });
+    };
+
+    window.submitAdminUserForm = async function submitAdminUserForm(e) {
+        e.preventDefault();
+        const idVal = document.getElementById('au-id').value.trim() || null;
+        const webUid = document.getElementById('au-website-user-id').value.trim() || null;
+        const emailVal = document.getElementById('au-email').value.trim() || null;
+        const btn = document.getElementById('au-submit-btn');
+        btn.disabled = true;
+        btn.textContent = 'Saving...';
+
+        const services = {};
+        document.querySelectorAll('#au-services-grid input[data-service-key]').forEach((cb) => {
+            services[cb.dataset.serviceKey] = Boolean(cb.checked);
+        });
+
+        try {
+            const { data: res } = await supaFetch('/rest/v1/rpc/admin_upsert_user', {
+                method: 'POST',
+                useAnon: true,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    p_token: state.adminSession.token,
+                    p_id: idVal,
+                    p_username: document.getElementById('au-username').value.trim(),
+                    p_display_name: document.getElementById('au-display-name').value.trim(),
+                    p_password: document.getElementById('au-password').value || '',
+                    p_role_label: document.getElementById('au-role').value.trim() || 'Moderator',
+                    p_is_active: Boolean(document.getElementById('au-active').checked),
+                    p_services: services,
+                    p_email: emailVal,
+                    p_website_user_id: webUid
+                })
+            });
+            if (res && res.ok) {
+                window.closeModal('admin-user-modal');
+                await renderAdminUsersPane(document.getElementById('admin-main-pane'));
+                showToast('Admin permissions saved!');
+            } else {
+                throw new Error((res && res.message) || 'Failed to save admin user');
+            }
+        } catch (err) {
+            showToast(err.message, 'error');
+        } finally {
+            btn.disabled = false;
+            btn.textContent = 'Save Admin User';
+        }
+    };
+
+    window.deleteAdminUser = async function deleteAdminUser(userId, username) {
+        const ok = await showCustomConfirm({
+            title: 'Delete Admin User?',
+            message: `Remove admin "@${username}" permanently? They will immediately lose all admin permissions.`,
+            confirmText: 'Delete Admin',
+            danger: true
+        });
+        if (!ok) return;
+
+        try {
+            const { data: res } = await supaFetch('/rest/v1/rpc/admin_delete_user', {
+                method: 'POST',
+                useAnon: true,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ p_token: state.adminSession.token, p_id: userId })
+            });
+            if (res && res.ok) {
+                await renderAdminUsersPane(document.getElementById('admin-main-pane'));
+                showToast(`Admin "@${username}" deleted.`);
+            } else {
+                throw new Error((res && res.message) || 'Delete failed');
+            }
+        } catch (err) {
+            showToast(err.message, 'error');
+        }
+    };
+
+    // ================= SECURITY & CREDENTIALS TAB =================
+    function renderAdminSecurityPane(pane) {
+        const adm = state.adminSession?.admin || {};
+        const panelUser = state.adminSession?.panel_username || 'adminpanel';
+        const isSuper = Boolean(adm.is_super_admin);
+
+        pane.innerHTML = `
+            <div class="admin-pane-enter">
+                <div class="admin-section-head">
+                    <div>
+                        <h3>Security &amp; Login Credentials</h3>
+                        <p>Update Admin Panel Gate credentials and Admin Account login username &amp; password.</p>
+                    </div>
+                </div>
+
+                <div class="admin-list-stack">
+                    ${isSuper ? `
+                        <form class="admin-card-box" onsubmit="submitPanelCredentialsUpdate(event)">
+                            <h4>1. Change Admin Panel Login (Secret Gate)</h4>
+                            <div class="form-grid">
+                                <div class="form-group">
+                                    <label for="sec-panel-user">Admin Panel Username *</label>
+                                    <input type="text" id="sec-panel-user" class="form-control" value="${escapeHtml(panelUser)}" required minlength="3" />
+                                </div>
+                                <div class="form-group">
+                                    <label for="sec-panel-cur">Current Panel Password *</label>
+                                    <input type="password" id="sec-panel-cur" class="form-control" placeholder="Current password" required />
+                                </div>
+                                <div class="form-group">
+                                    <label for="sec-panel-new">New Panel Password (Optional)</label>
+                                    <input type="password" id="sec-panel-new" class="form-control" placeholder="Min 6 chars (leave blank to keep)" />
+                                </div>
+                                <div class="form-group">
+                                    <label for="sec-panel-conf">Confirm New Password</label>
+                                    <input type="password" id="sec-panel-conf" class="form-control" placeholder="Repeat new password" />
+                                </div>
+                            </div>
+                            <div style="display:flex; justify-content:flex-end; margin-top:12px;">
+                                <button type="submit" class="btn btn-primary" id="sec-panel-btn">Update Panel Credentials</button>
+                            </div>
+                        </form>
+                    ` : ''}
+
+                    <form class="admin-card-box" onsubmit="submitAccountCredentialsUpdate(event)">
+                        <h4>${isSuper ? '2. ' : ''}Change Admin Account Login (@${escapeHtml(adm.username || 'admin')})</h4>
+                        <div class="form-grid">
+                            <div class="form-group">
+                                <label for="sec-acc-user">Admin Account Username *</label>
+                                <input type="text" id="sec-acc-user" class="form-control" value="${escapeHtml(adm.username || '')}" required minlength="3" />
+                            </div>
+                            <div class="form-group">
+                                <label for="sec-acc-cur">Current Account Password *</label>
+                                <input type="password" id="sec-acc-cur" class="form-control" placeholder="Current account password" required />
+                            </div>
+                            <div class="form-group">
+                                <label for="sec-acc-new">New Account Password (Optional)</label>
+                                <input type="password" id="sec-acc-new" class="form-control" placeholder="Min 6 chars (leave blank to keep)" />
+                            </div>
+                            <div class="form-group">
+                                <label for="sec-acc-conf">Confirm New Password</label>
+                                <input type="password" id="sec-acc-conf" class="form-control" placeholder="Repeat new password" />
+                            </div>
+                        </div>
+                        <div style="display:flex; justify-content:flex-end; margin-top:12px;">
+                            <button type="submit" class="btn btn-primary" id="sec-acc-btn">Update Admin Account Credentials</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        `;
+    }
+
+    window.submitPanelCredentialsUpdate = async function submitPanelCredentialsUpdate(e) {
+        e.preventDefault();
+        const curPass = document.getElementById('sec-panel-cur').value;
+        const newUser = document.getElementById('sec-panel-user').value.trim();
+        const newPass = document.getElementById('sec-panel-new').value;
+        const confPass = document.getElementById('sec-panel-conf').value;
+        if (newPass && newPass !== confPass) {
+            showToast('New panel passwords do not match.', 'warn');
+            return;
+        }
+        const btn = document.getElementById('sec-panel-btn');
+        btn.disabled = true;
+        try {
+            const { data: res } = await supaFetch('/rest/v1/rpc/admin_update_panel_credentials', {
+                method: 'POST',
+                useAnon: true,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    p_token: state.adminSession.token,
+                    p_current_password: curPass,
+                    p_new_username: newUser,
+                    p_new_password: newPass || null
+                })
+            });
+            if (res && res.ok) {
+                state.adminSession.panel_username = res.panel_username || newUser;
+                saveAdminSession(state.adminSession);
+                document.getElementById('sec-panel-cur').value = '';
+                document.getElementById('sec-panel-new').value = '';
+                document.getElementById('sec-panel-conf').value = '';
+                showToast('Admin Panel login credentials updated!');
+            } else {
+                throw new Error((res && res.message) || 'Update failed');
+            }
+        } catch (err) {
+            showToast(err.message, 'error');
+        } finally {
+            btn.disabled = false;
+        }
+    };
+
+    window.submitAccountCredentialsUpdate = async function submitAccountCredentialsUpdate(e) {
+        e.preventDefault();
+        const curPass = document.getElementById('sec-acc-cur').value;
+        const newUser = document.getElementById('sec-acc-user').value.trim();
+        const newPass = document.getElementById('sec-acc-new').value;
+        const confPass = document.getElementById('sec-acc-conf').value;
+        if (newPass && newPass !== confPass) {
+            showToast('New account passwords do not match.', 'warn');
+            return;
+        }
+        const btn = document.getElementById('sec-acc-btn');
+        btn.disabled = true;
+        try {
+            const { data: res } = await supaFetch('/rest/v1/rpc/admin_update_account_credentials', {
+                method: 'POST',
+                useAnon: true,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    p_token: state.adminSession.token,
+                    p_current_password: curPass,
+                    p_new_username: newUser,
+                    p_new_password: newPass || null
+                })
+            });
+            if (res && res.ok) {
+                state.adminSession.admin.username = res.username || newUser;
+                saveAdminSession(state.adminSession);
+                renderAuthNavbarButton();
+                const ident = document.getElementById('admin-shell-identity');
+                if (ident) {
+                    const adm = state.adminSession.admin;
+                    ident.textContent = `${adm.display_name || adm.username} (@${adm.username}) • ${adm.role_label || 'Admin'}`;
+                }
+                document.getElementById('sec-acc-cur').value = '';
+                document.getElementById('sec-acc-new').value = '';
+                document.getElementById('sec-acc-conf').value = '';
+                showToast('Admin Account login credentials updated!');
+            } else {
+                throw new Error((res && res.message) || 'Update failed');
+            }
+        } catch (err) {
+            showToast(err.message, 'error');
+        } finally {
+            btn.disabled = false;
+        }
+    };
+
     // ================= BOOTSTRAP =================
-    document.addEventListener('DOMContentLoaded', () => {
+    document.addEventListener('DOMContentLoaded', async () => {
         try { localStorage.removeItem('SL_FACTS_RUNTIME_CONFIG'); } catch (e) {}
-        const savedTheme = localStorage.getItem(LS_THEME_KEY) || 'dark';
+        loadStoredSessions();
+        const savedTheme = localStorage.getItem(LS_THEME_KEY) || state.siteConfig.default_theme || 'dark';
         applyTheme(savedTheme);
         document.querySelectorAll('select.form-control, select.select-control').forEach(initPremiumSelect);
         bindImageDropzone('f-image-dropzone', 'add');
         bindImageDropzone('e-image-dropzone', 'edit');
+        bindSecretAdminTrigger();
 
         const pillsBar = document.getElementById('category-pills');
         if (pillsBar) {
@@ -2772,6 +6053,10 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             }, { passive: false });
         }
 
+        await handleOAuthRedirectCallback();
+        await verifyAdminSessionOnBoot();
+        renderAuthNavbarButton();
+        applySiteConfigToDOM(false);
         window.refreshAll();
     });
 })();

@@ -23,8 +23,8 @@ CREATE TABLE IF NOT EXISTS public.sl_products (
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
 
-    -- Enforce valid retail barcode (8 to 14 digits: EAN-8, UPC-A, EAN-13, GTIN-14)
-    CONSTRAINT sl_products_valid_barcode CHECK (barcode ~ '^[0-9]{8,14}$'),
+    -- Enforce valid barcode (3 to 64 chars: EAN-8, UPC-A, EAN-13, GTIN-14, Code 128, Code 39, custom)
+    CONSTRAINT sl_products_valid_barcode CHECK (btrim(barcode) <> '' AND barcode ~ '^[A-Za-z0-9 ._/+*$%-]{3,64}$'),
     CONSTRAINT sl_products_valid_name CHECK (char_length(btrim(name)) >= 2 AND char_length(name) <= 180),
     CONSTRAINT sl_products_valid_mrp CHECK (mrp IS NULL OR mrp >= 0)
 );
@@ -117,11 +117,11 @@ DECLARE
     v_inserted public.sl_products;
     v_existing public.sl_products;
 BEGIN
-    IF v_barcode !~ '^[0-9]{8,14}$' THEN
+    IF v_barcode !~ '^[A-Za-z0-9 ._/+*$%-]{3,64}$' THEN
         RETURN jsonb_build_object(
             'ok', false,
             'error', 'INVALID_BARCODE',
-            'message', 'Barcode must be 8 to 14 numeric digits (EAN-8, UPC-A, EAN-13, GTIN-14).'
+            'message', 'Barcode must be 3 to 64 characters (digits, letters, spaces, or - _ . /).'
         );
     END IF;
 
@@ -197,11 +197,11 @@ DECLARE
     v_name text := regexp_replace(btrim(coalesce(p_name, '')), '\s+', ' ', 'g');
     v_updated public.sl_products;
 BEGIN
-    IF v_barcode !~ '^[0-9]{8,14}$' THEN
+    IF v_barcode !~ '^[A-Za-z0-9 ._/+*$%-]{3,64}$' THEN
         RETURN jsonb_build_object(
             'ok', false,
             'error', 'INVALID_BARCODE',
-            'message', 'Barcode must be 8 to 14 numeric digits.'
+            'message', 'Barcode must be 3 to 64 characters (digits, letters, spaces, or - _ . /).'
         );
     END IF;
 
@@ -284,7 +284,7 @@ CREATE POLICY "sl_products_public_insert"
     FOR INSERT
     TO anon, authenticated
     WITH CHECK (
-        barcode ~ '^[0-9]{8,14}$'
+        barcode ~ '^[A-Za-z0-9 ._/+*$%-]{3,64}$'
         AND char_length(btrim(name)) >= 2
     );
 
@@ -295,7 +295,7 @@ CREATE POLICY "sl_reports_public_insert"
     FOR INSERT
     TO anon, authenticated
     WITH CHECK (
-        char_length(btrim(barcode)) BETWEEN 8 AND 14
+        char_length(btrim(barcode)) BETWEEN 3 AND 64
     );
 
 -- Grant RPC execution to anon & authenticated clients

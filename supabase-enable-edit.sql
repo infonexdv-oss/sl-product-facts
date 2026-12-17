@@ -25,11 +25,11 @@ DECLARE
     v_name text := regexp_replace(btrim(coalesce(p_name, '')), '\s+', ' ', 'g');
     v_updated public.sl_products;
 BEGIN
-    IF v_barcode !~ '^[0-9]{8,14}$' THEN
+    IF v_barcode !~ '^[A-Za-z0-9 ._/+*$%-]{3,64}$' THEN
         RETURN jsonb_build_object(
             'ok', false,
             'error', 'INVALID_BARCODE',
-            'message', 'Barcode must be 8 to 14 numeric digits.'
+            'message', 'Barcode must be 3 to 64 characters (digits, letters, spaces, or - _ . /).'
         );
     END IF;
 

@@ -1646,9 +1646,17 @@ main.container {
     max-height: 92dvh;
 }
 
+#scanner-modal .modal-body {
+    display: flex;
+    flex-direction: column;
+}
+
 .scanner-stage-wrap {
     width: 100%;
-    height: clamp(220px, 42dvh, 340px);
+    height: clamp(220px, 40dvh, 300px);
+    min-height: 220px;
+    max-height: 300px;
+    flex-shrink: 0;
     border-radius: 14px;
     overflow: hidden;
     background: #000;
@@ -1656,16 +1664,24 @@ main.container {
 }
 
 #camera-reader {
-    width: 100%;
-    height: 100%;
+    width: 100% !important;
+    height: 100% !important;
+    max-height: 100% !important;
     border-radius: 14px;
     overflow: hidden;
     background: #000;
+    position: relative;
+}
+
+#camera-reader > div {
+    height: 100% !important;
+    max-height: 100% !important;
 }
 
 #camera-reader video {
     width: 100% !important;
     height: 100% !important;
+    max-height: 100% !important;
     object-fit: cover !important;
     transform-origin: center center;
     transition: transform 0.14s ease-out;

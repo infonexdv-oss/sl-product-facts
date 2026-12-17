@@ -3195,7 +3195,6 @@
                     ? caps.zoom
                     : null;
                 if (track && typeof track.applyConstraints === 'function') {
-                    try { await track.applyConstraints({ width: { ideal: 1920 }, height: { ideal: 1080 } }); } catch (e) {}
                     if (caps && Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
                         try { await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) {}
                     }

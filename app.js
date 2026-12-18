@@ -17,9 +17,11 @@
         allow_product_add: true,
         product_add_audience: 'all', // 'all' | 'logged_in' | 'guest_only'
         allow_product_edit: true,
-        product_edit_audience: 'all', // 'all' | 'logged_in' | 'guest_only'
-        allow_inline_category_add: true,
-        allow_inline_brand_add: true,
+        product_edit_audience: 'all', // 'all' | 'logged_in' | 'guest_only' | 'admin_only'
+        allow_brand_edit: true,
+        brand_edit_audience: 'admin_only', // 'all' | 'logged_in' | 'guest_only' | 'admin_only'
+        allow_inline_category_add: false,
+        allow_inline_brand_add: false,
         require_login_for_report: false,
         site_name: 'SL Product Facts',
         brand_badge: '1-Way API',
@@ -123,10 +125,58 @@
         'Sprite'
     ];
 
+    const DEFAULT_BRAND_LOGOS = {
+        'anchor': 'brand-logos/anchor.png',
+        'astra': 'brand-logos/astra.png',
+        'bagrrys': 'brand-logos/bagrrys.png',
+        'catch': 'brand-logos/catch.png',
+        'cbl': 'brand-logos/cbl.png',
+        'clogard': 'brand-logos/clogard.png',
+        'coca-cola': 'brand-logos/coca-cola.png',
+        'delmage': 'brand-logos/delmage.png',
+        'dettol': 'brand-logos/dettol.png',
+        'edinborough': 'brand-logos/edinborough.png',
+        'elephant house': 'brand-logos/elephant-house.png',
+        'heyleys': 'brand-logos/heyleys.webp',
+        'highland': 'brand-logos/highland.png',
+        'janet': 'brand-logos/janet.png',
+        'kotmale': 'brand-logos/kotmale.png',
+        'lifebuoy': 'brand-logos/lifebuoy.jpg',
+        'maggi': 'brand-logos/maggi.png',
+        'maliban': 'brand-logos/maliban.png',
+        'marmite': 'brand-logos/marmite.png',
+        'md': 'brand-logos/md.png',
+        'milo': 'brand-logos/milo.webp',
+        'munchee': 'brand-logos/munchee.png',
+        'nescafe': 'brand-logos/nescafe.png',
+        'nestle': 'brand-logos/nestle.jpg',
+        'pepsi': 'brand-logos/pepsi.png',
+        'prima': 'brand-logos/prima.svg',
+        'pure dale': 'brand-logos/pure-dale.png',
+        'renuka': 'brand-logos/renuka.svg',
+        'rich life': 'brand-logos/rich-life.svg',
+        'ruhunu products': 'brand-logos/ruhunu-products.png',
+        'signal': 'brand-logos/signal.png',
+        'sprite': 'brand-logos/sprite.png',
+        'sunshine': 'brand-logos/sunshine.png',
+        'unilever': 'brand-logos/unilever.png',
+        'watawala': 'brand-logos/watawala.png',
+        'wijaya products': 'brand-logos/wijaya-products.png'
+    };
+
     const state = {
         products: [],
         categories: [...DEFAULT_CATEGORIES],
         brands: [...DEFAULT_BRANDS],
+        brandLogos: {},
+        brandLogoBlob: null,
+        brandLogoExt: 'webp',
+        brandLogoPreviewUrl: '',
+        brandLogoOrigBlob: null,
+        brandLogoOrigExt: 'webp',
+        brandLogoOrigUrl: '',
+        directoryTab: 'brands',
+        brandsPageFilter: 'all',
         offset: 0,
         hasMore: false,
         loading: false,
@@ -164,6 +214,7 @@
         taxonomyCounts: { categories: {}, brands: {} },
         adminPanelTab: 'overview',
         adminTaxSubTab: 'categories',
+        adminTaxSearch: '',
         adminProdSubTab: 'products',
         adminUsersCache: [],
         websiteUsersCache: [],
@@ -224,6 +275,23 @@
         if (!s) return '';
         if (/^https?:\/\//i.test(s)) return s;
         return '';
+    }
+
+    function safeBrandLogoUrl(url) {
+        const s = String(url || '').trim();
+        if (!s) return '';
+        if (/^https?:\/\//i.test(s)) return s;
+        if (/^brand-logos\/[a-z0-9._-]+\.(png|jpe?g|webp|svg)$/i.test(s)) return s;
+        return '';
+    }
+
+    function getBrandLogoUrl(brandName) {
+        const key = String(brandName || '').trim().toLowerCase();
+        if (!key) return '';
+        if (Object.prototype.hasOwnProperty.call(state.brandLogos, key)) {
+            return safeBrandLogoUrl(state.brandLogos[key]);
+        }
+        return safeBrandLogoUrl(DEFAULT_BRAND_LOGOS[key] || '');
     }
 
     function validateBarcode(raw) {
@@ -612,13 +680,16 @@
         const managedCats = [];
         const managedBrands = [];
         const shortMap = {};
+        const brandLogoMap = {};
         const catCounts = {};
         const brandCounts = {};
 
         try {
             const [catRes, brandRes, prodRes] = await Promise.allSettled([
                 supaFetch('/rest/v1/sl_categories?select=name,short_label,sort_order&order=sort_order.asc,name.asc&limit=500', { method: 'GET', useAnon: true }),
-                supaFetch('/rest/v1/sl_brands?select=name&order=name.asc&limit=500', { method: 'GET', useAnon: true }),
+                supaFetch('/rest/v1/sl_brands?select=name,logo_url&order=name.asc&limit=500', { method: 'GET', useAnon: true }).catch(() =>
+                    supaFetch('/rest/v1/sl_brands?select=name&order=name.asc&limit=500', { method: 'GET', useAnon: true })
+                ),
                 supaFetch('/rest/v1/sl_products?select=category,brand&limit=5000', { method: 'GET', useAnon: true })
             ]);
 
@@ -632,7 +703,16 @@
             }
             if (brandRes.status === 'fulfilled' && Array.isArray(brandRes.value?.data)) {
                 brandRes.value.data.forEach((b) => {
-                    if (b && b.name) managedBrands.push(b.name);
+                    if (b && b.name) {
+                        const cleanName = String(b.name).trim().replace(/\s+/g, ' ');
+                        if (!cleanName) return;
+                        managedBrands.push(cleanName);
+                        const k = cleanName.toLowerCase();
+                        const safeL = safeBrandLogoUrl(b.logo_url);
+                        if (!Object.prototype.hasOwnProperty.call(brandLogoMap, k) || (!brandLogoMap[k] && safeL)) {
+                            brandLogoMap[k] = safeL;
+                        }
+                    }
                 });
             }
             if (prodRes.status === 'fulfilled' && Array.isArray(prodRes.value?.data)) {
@@ -654,6 +734,7 @@
             }
 
             state.categoryShortLabels = shortMap;
+            state.brandLogos = brandLogoMap;
             state.taxonomyCounts = { categories: catCounts, brands: brandCounts };
 
             if (catRes.status === 'fulfilled' && Array.isArray(catRes.value?.data) && catRes.value.data.length > 0) {
@@ -690,6 +771,9 @@
             } else {
                 mergeBrands(managedBrands);
             }
+            if (document.body.classList.contains('brands-page-active')) {
+                renderBrandsPageGrid();
+            }
         } catch (e) {}
     }
 
@@ -711,7 +795,7 @@
     }
 
     function populateCategorySelect(selectedVal = 'Grocery', selectId = 'f-category') {
-        const canAdd = hasAdminService('category_manage') || state.siteConfig.allow_inline_category_add !== false;
+        const canAdd = hasAdminService('category_manage');
         populateTaxonomySelect({
             list: state.categories,
             selectedVal,
@@ -724,7 +808,7 @@
     }
 
     function populateBrandSelect(selectedVal = '', selectId = 'f-brand') {
-        const canAdd = hasAdminService('brand_manage') || state.siteConfig.allow_inline_brand_add !== false;
+        const canAdd = hasAdminService('brand_manage');
         populateTaxonomySelect({
             list: state.brands,
             selectedVal,
@@ -788,6 +872,12 @@
 
     function confirmNewTaxonomy(kind, prefix = 'f') {
         const isBrand = kind === 'brand';
+        const allowed = isBrand ? hasAdminService('brand_manage') : hasAdminService('category_manage');
+        if (!allowed) {
+            showToast(`Only Super Admin authorized users can add new ${isBrand ? 'brands' : 'categories'}.`, 'warn');
+            toggleNewTaxonomyInput(kind, false, prefix);
+            return null;
+        }
         const input = document.getElementById(`${prefix}-new-${kind}-input`);
         const raw = (input ? input.value : '').trim().replace(/\s+/g, ' ');
         if (raw.length < 2) {
@@ -805,6 +895,21 @@
             localStorage.setItem(lsKey, JSON.stringify(custom));
             if (isBrand) mergeBrands([finalVal]);
             else mergeCategories([finalVal]);
+            if (state.adminSession?.token) {
+                const rpcName = isBrand ? 'admin_create_brand' : 'admin_create_category';
+                const body = isBrand
+                    ? { p_token: state.adminSession.token, p_name: finalVal, p_logo_url: '' }
+                    : { p_token: state.adminSession.token, p_name: finalVal, p_short_label: finalVal };
+                supaFetch(`/rest/v1/rpc/${rpcName}`, {
+                    method: 'POST',
+                    useAnon: true,
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body)
+                }).then(() => {
+                    loadCategoriesFromDB();
+                    try { localStorage.setItem('SL_FACTS_TAXONOMY_SYNC_PING', String(Date.now())); } catch (e) {}
+                }).catch(() => {});
+            }
         }
         if (isBrand) populateBrandSelect(finalVal, `${prefix}-brand`);
         else populateCategorySelect(finalVal, `${prefix}-category`);
@@ -909,7 +1014,13 @@
                     </div>
                     <div class="product-body">
                         <div class="product-meta-top">
-                            <span class="product-brand">${escapeHtml(p.brand || 'No Brand')}</span>
+                            <span class="product-brand">
+                                ${(() => {
+                                    const bLogo = getBrandLogoUrl(p.brand);
+                                    return bLogo ? `<img src="${escapeHtml(bLogo)}" alt="" class="brand-logo-inline" loading="lazy" onerror="this.style.display='none'" />` : '';
+                                })()}
+                                <span style="overflow:hidden; text-overflow:ellipsis;">${escapeHtml(p.brand || 'No Brand')}</span>
+                            </span>
                             <span class="product-cat" title="${escapeHtml(p.category || 'General')}">${escapeHtml(getShortCategoryLabel(p.category || 'General'))}</span>
                         </div>
                         <h3 class="product-title">${escapeHtml(p.name)}</h3>
@@ -924,15 +1035,140 @@
     }
 
     // ================= SEARCH & FILTERING =================
+    let searchLookupSeq = 0;
+    let searchAutoLookupTimer = null;
+    let searchAutoNotFoundTimer = null;
+    let lastAutoOpenedBarcode = '';
+    let lastNotFoundPromptedBarcode = '';
+
+    function isSearchBarcodeCandidate(raw) {
+        const clean = String(raw || '').trim();
+        return /^(?=.*\d)[A-Za-z0-9._/*+$-]{3,64}$/.test(clean);
+    }
+
+    function isFullNumericBarcodeCandidate(raw) {
+        const clean = String(raw || '').trim();
+        return /^\d{8,64}$/.test(clean);
+    }
+
+    async function lookupAndOpenByBarcode(rawCode, { promptIfNotFound = false, syncCatalog = true } = {}) {
+        const clean = String(rawCode || '').trim();
+        if (!clean || !isSearchBarcodeCandidate(clean)) return false;
+        const check = validateBarcode(clean);
+        if (!check.valid) return false;
+        const cfg = getConfig();
+        if (!cfg.isConfigured) return false;
+
+        const seq = ++searchLookupSeq;
+        let found = (Array.isArray(state.products) ? state.products : []).find(
+            (p) => p && String(p.barcode || '').trim() === check.barcode
+        ) || null;
+
+        if (!found) {
+            try {
+                const { data } = await supaFetch(
+                    `/rest/v1/sl_products?barcode=eq.${encodeURIComponent(check.barcode)}&select=barcode,name,brand,category,size,unit,description,image_url,mrp,country,source,verified,created_at&limit=1`,
+                    { method: 'GET' }
+                );
+                if (Array.isArray(data) && data.length > 0) {
+                    found = data[0];
+                }
+            } catch (err) {
+                return false;
+            }
+        }
+
+        const currentSearch = String(document.getElementById('search-input')?.value || '').trim();
+        if (seq !== searchLookupSeq && currentSearch !== check.barcode) {
+            return false;
+        }
+        if (currentSearch !== check.barcode) {
+            return false;
+        }
+
+        if (found) {
+            clearTimeout(searchAutoNotFoundTimer);
+            if (syncCatalog && state.search !== check.barcode) {
+                state.search = check.barcode;
+                const clearBtn = document.getElementById('clear-search-btn');
+                if (clearBtn) clearBtn.style.display = 'inline-flex';
+                window.reloadProducts(true);
+            }
+            const detailModal = document.getElementById('detail-modal');
+            const alreadyShowingSame = detailModal?.classList.contains('open')
+                && String(state.selectedProduct?.barcode || '').trim() === String(found.barcode || '').trim();
+            if (!alreadyShowingSame && (promptIfNotFound || lastAutoOpenedBarcode !== check.barcode)) {
+                lastAutoOpenedBarcode = check.barcode;
+                renderProductDetailModal(found);
+                window.openModal('detail-modal');
+            }
+            return true;
+        }
+
+        if (promptIfNotFound && lastNotFoundPromptedBarcode !== check.barcode) {
+            const anyAddOrConfirmOpen = document.getElementById('add-modal')?.classList.contains('open')
+                || document.getElementById('sl-confirm-modal')?.classList.contains('open');
+            if (anyAddOrConfirmOpen) return false;
+            lastNotFoundPromptedBarcode = check.barcode;
+            if (syncCatalog && state.search !== check.barcode) {
+                state.search = check.barcode;
+                const clearBtn = document.getElementById('clear-search-btn');
+                if (clearBtn) clearBtn.style.display = 'inline-flex';
+                window.reloadProducts(true);
+            }
+            const wantAdd = await showCustomConfirm({
+                title: 'Not Found in Database',
+                message: `Barcode "${check.barcode}" was not found in the SL Product Facts database. Would you like to add a new product for this barcode?`,
+                confirmText: '+ Add Product',
+                danger: false
+            });
+            if (wantAdd) {
+                window.openAddModal(check.barcode);
+            }
+        }
+        return false;
+    }
+
+    window.handleSearchInput = function handleSearchInput(val) {
+        const clean = String(val || '').trim();
+        const clearBtn = document.getElementById('clear-search-btn');
+        if (clearBtn) clearBtn.style.display = clean ? 'inline-flex' : 'none';
+
+        lastAutoOpenedBarcode = '';
+        lastNotFoundPromptedBarcode = '';
+        clearTimeout(searchAutoLookupTimer);
+        clearTimeout(searchAutoNotFoundTimer);
+
+        if (!clean) {
+            searchLookupSeq += 1;
+            if (state.search) {
+                state.search = '';
+                window.reloadProducts(true);
+            }
+        }
+    };
+
     window.handleSearchSubmit = function handleSearchSubmit(e) {
         if (e) e.preventDefault();
+        clearTimeout(searchAutoLookupTimer);
+        clearTimeout(searchAutoNotFoundTimer);
+        lastAutoOpenedBarcode = '';
+        lastNotFoundPromptedBarcode = '';
         const input = document.getElementById('search-input');
         state.search = (input ? input.value : '').trim();
         document.getElementById('clear-search-btn').style.display = state.search ? 'inline-flex' : 'none';
         window.reloadProducts(true);
+        if (isSearchBarcodeCandidate(state.search)) {
+            lookupAndOpenByBarcode(state.search, { promptIfNotFound: true, syncCatalog: false });
+        }
     };
 
     window.clearSearch = function clearSearch() {
+        clearTimeout(searchAutoLookupTimer);
+        clearTimeout(searchAutoNotFoundTimer);
+        searchLookupSeq += 1;
+        lastAutoOpenedBarcode = '';
+        lastNotFoundPromptedBarcode = '';
         const input = document.getElementById('search-input');
         if (input) input.value = '';
         state.search = '';
@@ -1207,7 +1443,16 @@
                     <div class="spec-list">
                         <div class="spec-item">
                             <small>Brand</small>
-                            <strong>${escapeHtml(p.brand || '—')}</strong>
+                            ${(() => {
+                                const bLogo = getBrandLogoUrl(p.brand);
+                                if (!bLogo) return `<strong>${escapeHtml(p.brand || '—')}</strong>`;
+                                return `
+                                    <div class="detail-brand-row">
+                                        <img src="${escapeHtml(bLogo)}" alt="${escapeHtml(p.brand)}" class="detail-brand-logo" onclick="openDetailBrandLogoZoom()" title="Tap logo to zoom" onerror="this.style.display='none'" />
+                                        <strong>${escapeHtml(p.brand || '—')}</strong>
+                                    </div>
+                                `;
+                            })()}
                         </div>
                         <div class="spec-item">
                             <small>Category</small>
@@ -1511,6 +1756,9 @@
                 await loadAdminProductsList(document.getElementById('admin-prod-search')?.value || '');
                 renderAdminProductsRows();
             }
+            if (document.getElementById('taxonomy-detail-modal')?.classList.contains('open') && state.taxDetailState) {
+                window.openTaxonomyDetailModal(state.taxDetailState.kind, state.taxDetailState.name);
+            }
             window.closeModal('edit-modal');
             showToast(`Updated "${updatedProduct.name}"!`);
         } catch (err) {
@@ -1608,7 +1856,7 @@
         state.addImageJobId += 1;
         state.addImagePromise = null;
         state.barcodeExists = false;
-        document.getElementById('f-submit-btn').disabled = false;
+        setAddFormDuplicateLocked(false);
         const fPreview = document.getElementById('f-image-preview');
         if (fPreview) {
             fPreview.classList.remove('transparent-bg');
@@ -1629,52 +1877,90 @@
         }
 
         window.openModal('add-modal');
+        loadCategoriesFromDB();
         setTimeout(() => {
-            const target = prefillBarcode ? document.getElementById('f-name') : document.getElementById('f-barcode');
-            if (target) target.focus();
+            const target = (prefillBarcode && !state.barcodeExists) ? document.getElementById('f-name') : document.getElementById('f-barcode');
+            if (target && !target.disabled) target.focus();
         }, 120);
     };
 
+    function setAddFormDuplicateLocked(locked) {
+        const isLocked = Boolean(locked);
+        const form = document.getElementById('add-product-form');
+        const submitBtn = document.getElementById('f-submit-btn');
+        if (form) {
+            form.classList.toggle('is-dup-locked', isLocked);
+            const detailGroups = form.querySelectorAll('.form-grid > .form-group:not(:first-child)');
+            detailGroups.forEach((grp) => {
+                grp.querySelectorAll('input, select, textarea, button').forEach((el) => {
+                    el.disabled = isLocked;
+                });
+            });
+            if (isLocked && document.activeElement && form.contains(document.activeElement)) {
+                const barcodeEl = document.getElementById('f-barcode');
+                if (document.activeElement !== barcodeEl && !document.activeElement.closest('.form-group:first-child') && document.activeElement.id !== 'add-modal') {
+                    try { document.activeElement.blur(); } catch (e) {}
+                }
+            }
+        }
+        if (submitBtn) {
+            submitBtn.disabled = isLocked;
+        }
+    }
+
+    let barcodeCheckSeq = 0;
+
     window.debouncedBarcodeCheck = function debouncedBarcodeCheck(val) {
         clearTimeout(state.barcodeCheckTimer);
-        state.barcodeCheckTimer = setTimeout(() => {
-            const clean = String(val || '').trim();
-            if (clean.length >= 8) {
-                window.checkBarcodeAvailability(clean);
-            } else {
-                const box = document.getElementById('f-barcode-status');
+        state.barcodeExists = false;
+        setAddFormDuplicateLocked(false);
+        const cleanImmediate = String(val || '').trim();
+        if (cleanImmediate.length < 3) {
+            barcodeCheckSeq += 1;
+            const box = document.getElementById('f-barcode-status');
+            if (box) {
                 box.className = 'barcode-status-box';
                 box.textContent = '';
-                state.barcodeExists = false;
-                document.getElementById('f-submit-btn').disabled = false;
             }
-        }, 380);
+            return;
+        }
+        state.barcodeCheckTimer = setTimeout(() => {
+            const clean = String(val || '').trim();
+            if (clean.length >= 3) {
+                window.checkBarcodeAvailability(clean);
+            }
+        }, 280);
     };
 
     window.checkBarcodeAvailability = async function checkBarcodeAvailability(rawCode) {
         const box = document.getElementById('f-barcode-status');
-        const submitBtn = document.getElementById('f-submit-btn');
         const check = validateBarcode(rawCode);
+        const seq = ++barcodeCheckSeq;
 
         if (!check.valid) {
             box.className = 'barcode-status-box err';
             box.textContent = check.message;
             state.barcodeExists = false;
+            setAddFormDuplicateLocked(false);
             return false;
         }
 
         try {
             const { data } = await supaFetch(`/rest/v1/sl_products?barcode=eq.${encodeURIComponent(check.barcode)}&select=barcode,name,brand,size&limit=1`);
+            const curVal = validateBarcode(document.getElementById('f-barcode')?.value || '').barcode;
+            if (seq !== barcodeCheckSeq && curVal !== check.barcode) {
+                return false;
+            }
             if (Array.isArray(data) && data.length > 0) {
                 const existing = data[0];
                 state.barcodeExists = true;
-                submitBtn.disabled = true;
+                setAddFormDuplicateLocked(true);
                 box.className = 'barcode-status-box warn';
                 box.textContent = `Already exists: "${existing.name}" (${existing.brand || 'No brand'}). Duplicates blocked.`;
                 return false;
             }
             state.barcodeExists = false;
-            submitBtn.disabled = false;
+            setAddFormDuplicateLocked(false);
             box.className = 'barcode-status-box ok';
             box.textContent = `Available! ${check.barcode}${check.isSL ? ' (SL 479)' : ''} — Ready to add.`;
             return true;
@@ -1699,7 +1985,7 @@
         }
     }
 
-    function openImageZoom({ src, title = 'Photo Preview', subtitle = '', isTransparent = false, badge = 'Full Preview' }) {
+    const openImageZoom = window.openImageZoom = function openImageZoom({ src, title = 'Photo Preview', subtitle = '', isTransparent = false, badge = 'Full Preview', isBrandLogo = false }) {
         if (!src) return;
         const stage = document.getElementById('zoom-stage');
         const titleEl = document.getElementById('zoom-modal-title');
@@ -1707,16 +1993,18 @@
         const badgeEl = document.getElementById('zoom-modal-badge');
         if (!stage) return;
 
+        const hasAlphaBackdrop = Boolean(isTransparent) && !/\.(jpe?g)(\?|$)/i.test(src);
         if (titleEl) titleEl.textContent = title;
         if (subEl) subEl.textContent = subtitle;
         if (badgeEl) {
             badgeEl.textContent = badge;
-            badgeEl.className = isTransparent ? 'badge badge-sl' : 'badge badge-source';
+            badgeEl.className = hasAlphaBackdrop ? 'badge badge-sl' : 'badge badge-source';
         }
-        stage.classList.toggle('transparent-bg', Boolean(isTransparent));
+        stage.classList.toggle('transparent-bg', hasAlphaBackdrop);
+        stage.classList.toggle('zoom-brand-stage', Boolean(isBrandLogo));
         stage.innerHTML = `<img src="${escapeHtml(src)}" alt="${escapeHtml(title)}" />`;
         window.openModal('image-zoom-modal');
-    }
+    };
 
     window.handleDropzonePreviewClick = function handleDropzonePreviewClick(event, mode = 'add') {
         const isEdit = mode === 'edit';
@@ -1759,6 +2047,20 @@
         });
     };
 
+    window.openDetailBrandLogoZoom = function openDetailBrandLogoZoom() {
+        const p = state.selectedProduct;
+        const bLogo = getBrandLogoUrl(p?.brand);
+        if (!p || !bLogo) return;
+        openImageZoom({
+            src: bLogo,
+            title: p.brand || 'Brand Logo',
+            subtitle: 'Official Brand Logo',
+            isTransparent: true,
+            badge: 'Brand Logo',
+            isBrandLogo: true
+        });
+    };
+
     window.openDetailBarcodeZoom = function openDetailBarcodeZoom() {
         const p = state.selectedProduct;
         if (!p || !p.barcode) return;
@@ -1775,7 +2077,7 @@
             badgeEl.textContent = `${rendered.format} • Scannable`;
             badgeEl.className = 'badge badge-verified';
         }
-        stage.classList.remove('transparent-bg');
+        stage.classList.remove('transparent-bg', 'zoom-brand-stage');
         stage.innerHTML = `
             <div class="zoom-barcode-sheet">
                 ${rendered.svg}
@@ -2891,7 +3193,7 @@
         const cfg = getConfig();
         const objectPath = `${barcode}_${Date.now()}.${ext}`;
         const uploadUrl = `${cfg.SUPABASE_URL}/storage/v1/object/${cfg.STORAGE_BUCKET}/${objectPath}`;
-        const mime = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
+        const mime = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : ext === 'svg' ? 'image/svg+xml' : 'image/jpeg';
 
         const resp = await fetch(uploadUrl, {
             method: 'POST',
@@ -2934,8 +3236,10 @@
             // Re-verify barcode does not exist before uploading any image
             const { data: preCheck } = await supaFetch(`/rest/v1/sl_products?barcode=eq.${encodeURIComponent(check.barcode)}&select=barcode,name&limit=1`);
             if (Array.isArray(preCheck) && preCheck.length > 0) {
+                state.barcodeExists = true;
+                setAddFormDuplicateLocked(true);
                 showToast(`Duplicate blocked: "${preCheck[0].name}" already exists.`, 'warn');
-                window.checkBarcodeAvailability(check.barcode);
+                await window.checkBarcodeAvailability(check.barcode);
                 return;
             }
 
@@ -3002,7 +3306,10 @@
             }
 
             if (res && res.duplicate) {
+                state.barcodeExists = true;
+                setAddFormDuplicateLocked(true);
                 showToast(`Duplicate skipped: "${res.product?.name || check.barcode}" already registered.`, 'warn');
+                await window.checkBarcodeAvailability(check.barcode);
             } else if (res && res.ok) {
                 showToast(`Added "${payload.p_name}" to SL Product Facts!`);
                 window.closeModal('add-modal');
@@ -3013,7 +3320,7 @@
         } catch (err) {
             showToast(`Save failed: ${err.message}`, 'error');
         } finally {
-            btn.disabled = false;
+            btn.disabled = Boolean(state.barcodeExists);
             btn.textContent = 'Save Product';
         }
     };
@@ -3157,14 +3464,23 @@
                         input.value = clean;
                         window.checkBarcodeAvailability(clean);
                     }
+                    showToast(`Scanned barcode: ${clean}`);
                 } else {
                     const sInput = document.getElementById('search-input');
                     if (sInput) {
+                        clearTimeout(searchAutoLookupTimer);
+                        clearTimeout(searchAutoNotFoundTimer);
+                        lastAutoOpenedBarcode = '';
+                        lastNotFoundPromptedBarcode = '';
                         sInput.value = clean;
-                        window.handleSearchSubmit();
+                        state.search = clean;
+                        const clearBtn = document.getElementById('clear-search-btn');
+                        if (clearBtn) clearBtn.style.display = 'inline-flex';
+                        window.reloadProducts(true);
+                        lookupAndOpenByBarcode(clean, { promptIfNotFound: true, syncCatalog: false });
                     }
+                    showToast(`Scanned barcode: ${clean}`);
                 }
-                showToast(`Scanned barcode: ${clean}`);
             };
 
             try {
@@ -3611,8 +3927,32 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         return { allowed: true, mode: 'public' };
     }
 
+    function canUserEditBrand() {
+        if (hasAdminService('brand_manage')) return { allowed: true, mode: 'admin' };
+        const cfg = state.siteConfig || DEFAULT_SITE_CONFIG;
+        if (cfg.allow_brand_edit === false) {
+            return { allowed: false, reason: 'disabled', message: 'Brand editing is currently disabled by administrator.' };
+        }
+        const aud = cfg.brand_edit_audience || 'admin_only';
+        if (aud === 'admin_only') {
+            return { allowed: false, reason: 'admin_only', message: 'Brand editing is currently restricted to Admin users only.' };
+        }
+        if (aud === 'logged_in' && !state.userSession) {
+            return { allowed: false, reason: 'login_required', message: 'Please sign in to edit brands & logos.' };
+        }
+        if (aud === 'guest_only' && state.userSession) {
+            return { allowed: false, reason: 'guest_only', message: 'Brand editing is currently enabled for unlogged guest users only.' };
+        }
+        return { allowed: true, mode: 'public' };
+    }
+
     let pendingConfirmResolver = null;
     function showCustomConfirm({ title = 'Confirm Action', message = 'Are you sure?', confirmText = 'Confirm', danger = true } = {}) {
+        if (pendingConfirmResolver) {
+            const prevFn = pendingConfirmResolver;
+            pendingConfirmResolver = null;
+            prevFn(false);
+        }
         const modal = document.getElementById('sl-confirm-modal');
         const tEl = document.getElementById('sl-confirm-title');
         const mEl = document.getElementById('sl-confirm-msg');
@@ -3707,6 +4047,13 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                     state.adminProductsCache[admIdx] = res.product;
                     if (isAdminPanelPageOpen() && state.adminPanelTab === 'products') renderAdminProductsRows();
                 }
+                if (document.getElementById('taxonomy-detail-modal')?.classList.contains('open') && state.taxDetailState) {
+                    const tIdx = state.taxDetailState.products.findIndex((x) => String(x.barcode) === String(p.barcode));
+                    if (tIdx !== -1) {
+                        state.taxDetailState.products[tIdx] = res.product;
+                        renderTaxonomyDetailModalContent();
+                    }
+                }
                 renderProductDetailModal(res.product);
                 renderProducts();
                 showToast(nextState ? `Marked "${p.name}" as Verified` : `Removed Verified badge from "${p.name}"`);
@@ -3743,6 +4090,10 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                 state.products = state.products.filter((x) => String(x.barcode) !== String(p.barcode));
                 state.adminProductsCache = (state.adminProductsCache || []).filter((x) => String(x.barcode) !== String(p.barcode));
                 if (isAdminPanelPageOpen() && state.adminPanelTab === 'products') renderAdminProductsRows();
+                if (document.getElementById('taxonomy-detail-modal')?.classList.contains('open') && state.taxDetailState) {
+                    state.taxDetailState.products = state.taxDetailState.products.filter((x) => String(x.barcode) !== String(p.barcode));
+                    renderTaxonomyDetailModalContent();
+                }
                 window.closeModal('detail-modal');
                 renderProducts();
                 loadStats();
@@ -4169,6 +4520,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             label.textContent = 'Sign In';
             btn.title = 'Sign In';
         }
+        updateDirectoryActionButtons();
     }
 
     function renderAuthModalView() {
@@ -4268,8 +4620,201 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             return;
         }
         brandTapTimer = setTimeout(() => { brandTapCount = 0; }, 2200);
+        if (document.body.classList.contains('brands-page-active')) {
+            window.closeBrandsPage();
+            return;
+        }
         window.scrollTo({ top: 0, behavior: 'smooth' });
     };
+
+    // ================= PUBLIC BRANDS DIRECTORY PAGE =================
+    window.openBrandsPage = async function openBrandsPage() {
+        if (isAdminPanelPageOpen()) window.closeAdminPanelPage();
+        const page = document.getElementById('brands-page-view');
+        if (page) page.style.display = 'block';
+        document.body.classList.add('brands-page-active');
+        document.getElementById('nav-brands-btn')?.classList.add('active');
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        renderBrandsPageGrid();
+        await loadCategoriesFromDB();
+        renderBrandsPageGrid();
+    };
+
+    window.closeBrandsPage = function closeBrandsPage() {
+        document.body.classList.remove('brands-page-active');
+        const page = document.getElementById('brands-page-view');
+        if (page) page.style.display = 'none';
+        document.getElementById('nav-brands-btn')?.classList.remove('active');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+
+    window.toggleBrandsPage = function toggleBrandsPage() {
+        if (document.body.classList.contains('brands-page-active')) {
+            window.closeBrandsPage();
+        } else {
+            window.openBrandsPage();
+        }
+    };
+
+    window.switchDirectoryTab = function switchDirectoryTab(tab) {
+        state.directoryTab = tab === 'categories' ? 'categories' : 'brands';
+        state.brandsPageFilter = 'all';
+        const sEl = document.getElementById('brands-page-search');
+        if (sEl) sEl.value = '';
+        renderBrandsPageGrid();
+    };
+
+    window.setBrandsPageFilter = function setBrandsPageFilter(filter, btnEl) {
+        state.brandsPageFilter = filter || 'all';
+        document.querySelectorAll('#brands-filter-pills .pill').forEach((el) => el.classList.remove('active'));
+        if (btnEl) btnEl.classList.add('active');
+        renderBrandsPageGrid();
+    };
+
+    window.onBrandsPageFilterChange = function onBrandsPageFilterChange() {
+        renderBrandsPageGrid();
+    };
+
+    function updateDirectoryActionButtons() {
+        const addBrandBtn = document.getElementById('dir-add-brand-btn');
+        const addCatBtn = document.getElementById('dir-add-category-btn');
+        if (addBrandBtn) addBrandBtn.style.display = hasAdminService('brand_manage') ? 'inline-flex' : 'none';
+        if (addCatBtn) addCatBtn.style.display = hasAdminService('category_manage') ? 'inline-flex' : 'none';
+    }
+
+    function renderBrandsPageGrid() {
+        const grid = document.getElementById('brands-page-grid');
+        const pill = document.getElementById('brands-page-count-pill');
+        if (!grid) return;
+
+        updateDirectoryActionButtons();
+
+        const isCats = state.directoryTab === 'categories';
+        const brandsTabBtn = document.getElementById('dir-tab-brands');
+        const catsTabBtn = document.getElementById('dir-tab-categories');
+        const allBrands = state.brands || [];
+        const allCats = state.categories || [];
+        if (brandsTabBtn) {
+            brandsTabBtn.classList.toggle('active', !isCats);
+            brandsTabBtn.textContent = `Brands (${allBrands.length})`;
+        }
+        if (catsTabBtn) {
+            catsTabBtn.classList.toggle('active', isCats);
+            catsTabBtn.textContent = `Categories (${allCats.length})`;
+        }
+
+        const titleEl = document.getElementById('brands-page-title');
+        const subEl = document.getElementById('brands-page-sub');
+        const searchEl = document.getElementById('brands-page-search');
+        const pillsWrap = document.getElementById('brands-filter-pills');
+
+        if (titleEl) titleEl.textContent = isCats ? 'Explore Product Categories' : 'Explore Product Brands';
+        if (subEl) {
+            subEl.textContent = isCats
+                ? 'Tap any category below to view category details and browse every assigned product in SL Product Facts.'
+                : 'Tap any brand below to view official brand details and browse every assigned product in SL Product Facts.';
+        }
+        if (searchEl) {
+            searchEl.placeholder = isCats ? 'Search categories by name or pill...' : 'Search brands by name...';
+        }
+
+        const filterMode = state.brandsPageFilter || 'all';
+        if (pillsWrap) {
+            if (isCats) {
+                pillsWrap.innerHTML = `
+                    <button type="button" class="pill ${filterMode === 'all' ? 'active' : ''}" data-bfilter="all" onclick="setBrandsPageFilter('all', this)">All Categories</button>
+                    <button type="button" class="pill ${filterMode === 'in_use' ? 'active' : ''}" data-bfilter="in_use" onclick="setBrandsPageFilter('in_use', this)">With Products</button>
+                `;
+            } else {
+                pillsWrap.innerHTML = `
+                    <button type="button" class="pill ${filterMode === 'all' ? 'active' : ''}" data-bfilter="all" onclick="setBrandsPageFilter('all', this)">All Brands</button>
+                    <button type="button" class="pill ${filterMode === 'in_use' ? 'active' : ''}" data-bfilter="in_use" onclick="setBrandsPageFilter('in_use', this)">With Products</button>
+                    <button type="button" class="pill ${filterMode === 'has_logo' ? 'active' : ''}" data-bfilter="has_logo" onclick="setBrandsPageFilter('has_logo', this)">With Logo</button>
+                `;
+            }
+        }
+
+        const q = String(searchEl?.value || '').trim().toLowerCase();
+
+        if (isCats) {
+            const counts = state.taxonomyCounts?.categories || {};
+            const filteredCats = allCats.filter((name) => {
+                const shortLbl = state.categoryShortLabels[name] || '';
+                if (q && !name.toLowerCase().includes(q) && !shortLbl.toLowerCase().includes(q)) return false;
+                const cnt = counts[name.toLowerCase()] || 0;
+                if (filterMode === 'in_use' && cnt === 0) return false;
+                return true;
+            });
+
+            if (pill) pill.textContent = `${allCats.length} Categories Registered`;
+
+            if (!filteredCats.length) {
+                grid.innerHTML = `
+                    <div class="empty-state" style="grid-column: 1 / -1;">
+                        <h3>No Categories Found</h3>
+                        <p>${q ? `No categories matched "${escapeHtml(q)}".` : 'No categories match this filter.'}</p>
+                    </div>
+                `;
+                return;
+            }
+
+            grid.innerHTML = filteredCats.map((name, animIdx) => {
+                const origIdx = allCats.indexOf(name);
+                const cnt = counts[name.toLowerCase()] || 0;
+                const shortLbl = state.categoryShortLabels[name] || '';
+                const initial = escapeHtml(name.charAt(0).toUpperCase());
+                return `
+                    <article class="brand-showcase-card" style="animation-delay:${Math.min(animIdx, 12) * 20}ms" onclick="openTaxonomyDetailModal('category', ${origIdx})" role="button" tabindex="0" onkeydown="if(event.key==='Enter')openTaxonomyDetailModal('category', ${origIdx})" title="Click to view ${escapeHtml(name)} products">
+                        <div class="brand-showcase-logo brand-showcase-logo-empty tax-cat-showcase-icon">${initial}</div>
+                        <div class="brand-showcase-name">${escapeHtml(name)}</div>
+                        <div class="admin-tax-card-meta">
+                            <span class="count-pill ${cnt === 0 ? 'zero' : ''}">${cnt} product${cnt === 1 ? '' : 's'}</span>
+                            ${shortLbl && shortLbl !== name ? `<span class="badge badge-source">${escapeHtml(shortLbl)}</span>` : ''}
+                        </div>
+                    </article>
+                `;
+            }).join('');
+            return;
+        }
+
+        const counts = state.taxonomyCounts?.brands || {};
+        const filtered = allBrands.filter((name) => {
+            if (q && !name.toLowerCase().includes(q)) return false;
+            const cnt = counts[name.toLowerCase()] || 0;
+            const logoUrl = getBrandLogoUrl(name);
+            if (filterMode === 'in_use' && cnt === 0) return false;
+            if (filterMode === 'has_logo' && !logoUrl) return false;
+            return true;
+        });
+
+        if (pill) pill.textContent = `${allBrands.length} Brands Registered`;
+
+        if (!filtered.length) {
+            grid.innerHTML = `
+                <div class="empty-state" style="grid-column: 1 / -1;">
+                    <h3>No Brands Found</h3>
+                    <p>${q ? `No brands matched "${escapeHtml(q)}".` : 'No brands match this filter.'}</p>
+                </div>
+            `;
+            return;
+        }
+
+        grid.innerHTML = filtered.map((name, animIdx) => {
+            const origIdx = allBrands.indexOf(name);
+            const cnt = counts[name.toLowerCase()] || 0;
+            const logoUrl = getBrandLogoUrl(name);
+            return `
+                <article class="brand-showcase-card" style="animation-delay:${Math.min(animIdx, 12) * 20}ms" onclick="openTaxonomyDetailModal('brand', ${origIdx})" role="button" tabindex="0" onkeydown="if(event.key==='Enter')openTaxonomyDetailModal('brand', ${origIdx})" title="Click to view ${escapeHtml(name)} products">
+                    ${logoUrl
+                        ? `<div class="brand-showcase-logo"><img src="${escapeHtml(logoUrl)}" alt="${escapeHtml(name)}" loading="lazy" onerror="this.parentElement.innerHTML='${escapeHtml(name.charAt(0).toUpperCase())}'" /></div>`
+                        : `<div class="brand-showcase-logo brand-showcase-logo-empty">${escapeHtml(name.charAt(0).toUpperCase())}</div>`
+                    }
+                    <div class="brand-showcase-name">${escapeHtml(name)}</div>
+                    <span class="count-pill ${cnt === 0 ? 'zero' : ''}">${cnt} product${cnt === 1 ? '' : 's'}</span>
+                </article>
+            `;
+        }).join('');
+    }
 
     function bindSecretAdminTrigger() {
         const mark = document.getElementById('secret-admin-trigger');
@@ -4544,14 +5089,15 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         populateBrandSelect(document.getElementById('f-brand')?.value || '', 'f-brand');
         populateBrandSelect(document.getElementById('e-brand')?.value || '', 'e-brand');
 
-        const canAddCat = hasAdminService('category_manage') || state.siteConfig.allow_inline_category_add !== false;
-        const canAddBrand = hasAdminService('brand_manage') || state.siteConfig.allow_inline_brand_add !== false;
+        const canAddCat = hasAdminService('category_manage');
+        const canAddBrand = hasAdminService('brand_manage');
         document.querySelectorAll('button[onclick*="toggleNewCategoryInput(true"]').forEach((b) => {
             b.style.display = canAddCat ? 'inline-flex' : 'none';
         });
         document.querySelectorAll('button[onclick*="toggleNewBrandInput(true"]').forEach((b) => {
             b.style.display = canAddBrand ? 'inline-flex' : 'none';
         });
+        updateDirectoryActionButtons();
     }
 
     // ================= FULL MULTI-TAB ADMIN WEB PAGE CONTROLLER =================
@@ -4570,6 +5116,9 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         if (!state.adminSession?.token) {
             openSecretAdminGate();
             return;
+        }
+        if (document.body.classList.contains('brands-page-active')) {
+            window.closeBrandsPage();
         }
         const adm = state.adminSession.admin || {};
         const ident = document.getElementById('admin-shell-identity');
@@ -4689,6 +5238,13 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                             </div>
                             <button type="button" class="btn btn-ghost btn-compact" onclick="switchAdminPanelTab('access')">Configure</button>
                         </div>
+                        <div class="admin-row-card">
+                            <div class="admin-row-main">
+                                <div class="admin-row-title">Brand Edit &amp; Logos <span class="badge ${c.allow_brand_edit !== false ? 'badge-verified' : 'badge-source'}">${c.allow_brand_edit !== false ? 'ON' : 'OFF'}</span></div>
+                                <div class="admin-row-sub">Enabled for: <strong>${escapeHtml(audLabel(c.brand_edit_audience || 'admin_only'))}</strong></div>
+                            </div>
+                            <button type="button" class="btn btn-ghost btn-compact" onclick="switchAdminPanelTab('access')">Configure</button>
+                        </div>
                     </div>
                 </div>
 
@@ -4763,7 +5319,30 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                     </div>
 
                     <div class="admin-card-box">
-                        <h4>3. Inline Taxonomy &amp; Reports</h4>
+                        <h4>3. Brand Edit &amp; Logo Controls</h4>
+                        <label class="admin-switch-row" for="cfg-allow-brand-edit" style="margin-bottom:12px;">
+                            <span>
+                                <strong>Enable Brand Edit / Logo</strong>
+                                <small>Allow renaming brands and uploading/removing brand logos (Admins with Brand access can always edit)</small>
+                            </span>
+                            <span class="sl-switch">
+                                <input type="checkbox" id="cfg-allow-brand-edit" ${c.allow_brand_edit !== false ? 'checked' : ''} />
+                                <span class="sl-switch-slider"></span>
+                            </span>
+                        </label>
+                        <div class="form-group">
+                            <label for="cfg-brand-edit-audience">Who can Edit Brands &amp; Logos?</label>
+                            <select id="cfg-brand-edit-audience" class="form-control">
+                                <option value="all" ${c.brand_edit_audience === 'all' ? 'selected' : ''}>Both (Login Users + New / Unlogged Users)</option>
+                                <option value="logged_in" ${c.brand_edit_audience === 'logged_in' ? 'selected' : ''}>Logged-in Users Only</option>
+                                <option value="guest_only" ${c.brand_edit_audience === 'guest_only' ? 'selected' : ''}>New / Unlogged Users Only (Guests)</option>
+                                <option value="admin_only" ${(c.brand_edit_audience || 'admin_only') === 'admin_only' ? 'selected' : ''}>Admin Users Only</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="admin-card-box">
+                        <h4>4. Inline Taxonomy &amp; Reports</h4>
                         <div class="admin-list-stack">
                             <label class="admin-switch-row" for="cfg-inline-cat">
                                 <span>
@@ -4817,6 +5396,8 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                 product_add_audience: document.getElementById('cfg-add-audience')?.value || 'all',
                 allow_product_edit: Boolean(document.getElementById('cfg-allow-edit')?.checked),
                 product_edit_audience: document.getElementById('cfg-edit-audience')?.value || 'all',
+                allow_brand_edit: Boolean(document.getElementById('cfg-allow-brand-edit')?.checked),
+                brand_edit_audience: document.getElementById('cfg-brand-edit-audience')?.value || 'admin_only',
                 allow_inline_category_add: Boolean(document.getElementById('cfg-inline-cat')?.checked),
                 allow_inline_brand_add: Boolean(document.getElementById('cfg-inline-brand')?.checked),
                 require_login_for_report: Boolean(document.getElementById('cfg-login-report')?.checked)
@@ -4848,7 +5429,80 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         applySiteConfigToDOM(false);
     }
 
-    // ================= CATEGORIES & BRANDS MANAGER (WITH PROTECTED DELETE) =================
+    // ================= CATEGORIES & BRANDS MANAGER (WITH PROTECTED DELETE & SEARCH) =================
+    function renderAdminTaxonomyRows() {
+        const box = document.getElementById('admin-taxonomy-list');
+        if (!box) return;
+        const isCats = state.adminTaxSubTab === 'categories';
+        const items = isCats ? state.categories : state.brands;
+        const countsMap = isCats ? state.taxonomyCounts.categories : state.taxonomyCounts.brands;
+        const q = String(state.adminTaxSearch || '').trim().toLowerCase();
+
+        const filtered = items
+            .map((name, idx) => ({ name, idx }))
+            .filter(({ name }) => {
+                if (!q) return true;
+                const shortLbl = isCats ? (state.categoryShortLabels[name] || '') : '';
+                return name.toLowerCase().includes(q) || shortLbl.toLowerCase().includes(q);
+            });
+
+        const clearBtn = document.getElementById('admin-tax-search-clear');
+        if (clearBtn) clearBtn.style.display = q ? 'inline-flex' : 'none';
+
+        if (!filtered.length) {
+            box.innerHTML = `<div class="admin-card-box" style="grid-column: 1 / -1; text-align:center; color:var(--text-muted); padding:24px;">No ${isCats ? 'categories' : 'brands'} matched "<strong>${escapeHtml(state.adminTaxSearch)}</strong>".</div>`;
+            return;
+        }
+
+        box.className = 'brands-page-grid admin-tax-catalog-grid';
+        box.innerHTML = filtered.map(({ name, idx }, animIdx) => {
+            const cnt = countsMap[name.toLowerCase()] || 0;
+            const shortLbl = isCats ? (state.categoryShortLabels[name] || '') : '';
+            const logoUrl = !isCats ? getBrandLogoUrl(name) : '';
+            const kind = isCats ? 'category' : 'brand';
+            const initial = escapeHtml(name.charAt(0).toUpperCase());
+            const visual = !isCats
+                ? (logoUrl
+                    ? `<div class="brand-showcase-logo"><img src="${escapeHtml(logoUrl)}" alt="${escapeHtml(name)}" loading="lazy" onerror="this.parentElement.innerHTML='${initial}'" /></div>`
+                    : `<div class="brand-showcase-logo brand-showcase-logo-empty">${initial}</div>`)
+                : `<div class="brand-showcase-logo brand-showcase-logo-empty tax-cat-showcase-icon">${initial}</div>`;
+
+            return `
+                <article class="brand-showcase-card admin-tax-catalog-card" style="animation-delay:${Math.min(animIdx, 12) * 20}ms" onclick="openTaxonomyDetailModal('${kind}', ${idx})" role="button" tabindex="0" onkeydown="if(event.key==='Enter')openTaxonomyDetailModal('${kind}', ${idx})" title="Click to view ${kind} details &amp; assigned products">
+                    ${visual}
+                    <div class="brand-showcase-name">${escapeHtml(name)}</div>
+                    <div class="admin-tax-card-meta">
+                        <span class="count-pill ${cnt === 0 ? 'zero' : ''}">${cnt} product${cnt === 1 ? '' : 's'}</span>
+                        ${shortLbl && shortLbl !== name ? `<span class="badge badge-source">Pill: ${escapeHtml(shortLbl)}</span>` : ''}
+                    </div>
+                    <div class="admin-tax-card-actions">
+                        <button type="button" class="btn btn-ghost btn-compact" onclick="event.stopPropagation(); openTaxonomyModal('${kind}', 'edit', ${idx})">${!isCats ? 'Edit / Logo' : 'Edit'}</button>
+                        <button type="button" class="btn ${cnt > 0 ? 'btn-ghost' : 'btn-danger-soft'} btn-compact"
+                            ${cnt > 0 ? 'title="Cannot delete: assigned to products"' : ''}
+                            onclick="event.stopPropagation(); deleteTaxonomyItem('${kind}', ${idx}, ${cnt})">
+                            ${cnt > 0 ? '🔒 In Use' : 'Delete'}
+                        </button>
+                    </div>
+                </article>
+            `;
+        }).join('');
+    }
+
+    window.onAdminTaxonomySearch = function onAdminTaxonomySearch(val) {
+        state.adminTaxSearch = val || '';
+        renderAdminTaxonomyRows();
+    };
+
+    window.clearAdminTaxonomySearch = function clearAdminTaxonomySearch() {
+        state.adminTaxSearch = '';
+        const inp = document.getElementById('admin-tax-search');
+        if (inp) {
+            inp.value = '';
+            inp.focus();
+        }
+        renderAdminTaxonomyRows();
+    };
+
     async function renderAdminTaxonomyPane(pane) {
         await loadCategoriesFromDB();
         const canCat = hasAdminService('category_manage');
@@ -4857,8 +5511,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         if (canCat && !canBrand) state.adminTaxSubTab = 'categories';
 
         const isCats = state.adminTaxSubTab === 'categories';
-        const items = isCats ? state.categories : state.brands;
-        const countsMap = isCats ? state.taxonomyCounts.categories : state.taxonomyCounts.brands;
+        const curSearch = state.adminTaxSearch || '';
 
         pane.innerHTML = `
             <div class="admin-pane-enter">
@@ -4877,48 +5530,431 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                     ${canBrand ? `<button type="button" class="admin-subtab-btn ${!isCats ? 'active' : ''}" onclick="switchAdminTaxSubTab('brands')">Brands (${state.brands.length})</button>` : ''}
                 </div>
 
-                <div class="admin-list-stack">
-                    ${items.map((name) => {
-                        const cnt = countsMap[name.toLowerCase()] || 0;
-                        const shortLbl = isCats ? (state.categoryShortLabels[name] || '') : '';
-                        const kind = isCats ? 'category' : 'brand';
-                        return `
-                            <div class="admin-row-card">
-                                <div class="admin-row-main">
-                                    <div class="admin-row-title">
-                                        <span>${escapeHtml(name)}</span>
-                                        <span class="count-pill ${cnt === 0 ? 'zero' : ''}">${cnt} product${cnt === 1 ? '' : 's'}</span>
-                                        ${shortLbl && shortLbl !== name ? `<span class="badge badge-source">Pill: ${escapeHtml(shortLbl)}</span>` : ''}
-                                    </div>
-                                </div>
-                                <div class="admin-row-actions">
-                                    <button type="button" class="btn btn-ghost btn-compact" onclick="openTaxonomyModal('${kind}', 'edit', '${escapeHtml(name).replace(/'/g, "\\'")}')">Edit</button>
-                                    <button type="button" class="btn ${cnt > 0 ? 'btn-ghost' : 'btn-danger-soft'} btn-compact"
-                                        ${cnt > 0 ? 'title="Cannot delete: assigned to products"' : ''}
-                                        onclick="deleteTaxonomyItem('${kind}', '${escapeHtml(name).replace(/'/g, "\\'")}', ${cnt})">
-                                        ${cnt > 0 ? '🔒 In Use' : 'Delete'}
-                                    </button>
-                                </div>
-                            </div>
-                        `;
-                    }).join('')}
+                <div style="display:flex; gap:8px; align-items:center; margin-bottom:14px;">
+                    <div class="auth-input-icon-wrap" style="flex:1;">
+                        <span class="auth-field-icon" aria-hidden="true">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                        </span>
+                        <input type="text" id="admin-tax-search" class="form-control auth-control" value="${escapeHtml(curSearch)}" placeholder="${isCats ? 'Search categories by name or short pill...' : 'Search brands by name...'}" oninput="onAdminTaxonomySearch(this.value)" />
+                    </div>
+                    <button type="button" id="admin-tax-search-clear" class="btn btn-ghost btn-compact" style="display:${curSearch ? 'inline-flex' : 'none'};" onclick="clearAdminTaxonomySearch()">Clear</button>
                 </div>
+
+                <div id="admin-taxonomy-list" class="brands-page-grid admin-tax-catalog-grid"></div>
             </div>
         `;
+        renderAdminTaxonomyRows();
     }
 
     window.switchAdminTaxSubTab = function switchAdminTaxSubTab(sub) {
         state.adminTaxSubTab = sub;
+        state.adminTaxSearch = '';
         renderAdminTaxonomyPane(document.getElementById('admin-main-pane'));
     };
 
-    window.openTaxonomyModal = function openTaxonomyModal(kind, mode, oldName) {
+    function resolveTaxonomyNameArg(kind, nameOrIdx) {
+        if (typeof nameOrIdx === 'number' && Number.isInteger(nameOrIdx)) {
+            const list = kind === 'category' ? state.categories : state.brands;
+            return list[nameOrIdx] || '';
+        }
+        return String(nameOrIdx || '');
+    }
+
+    window.openTaxDetailLogoZoom = function openTaxDetailLogoZoom() {
+        const td = state.taxDetailState;
+        if (!td || td.kind !== 'brand' || !td.name) return;
+        const logoUrl = getBrandLogoUrl(td.name);
+        if (!logoUrl) return;
+        const count = Array.isArray(td.products) ? td.products.length : 0;
+        openImageZoom({
+            src: logoUrl,
+            title: td.name,
+            subtitle: `Official Brand Logo • ${count} Assigned Product${count === 1 ? '' : 's'}`,
+            isTransparent: true,
+            badge: 'Brand Logo',
+            isBrandLogo: true
+        });
+    };
+
+    function renderTaxonomyDetailModalContent() {
+        const td = state.taxDetailState;
+        if (!td) return;
+        const { kind, name, products, loading, query } = td;
+        const isBrand = kind === 'brand';
+        const logoUrl = isBrand ? getBrandLogoUrl(name) : '';
+        const brandPerm = isBrand ? canUserEditBrand() : null;
+        const canEdit = isBrand
+            ? (brandPerm.allowed || brandPerm.reason === 'login_required')
+            : hasAdminService('category_manage');
+        const verifiedCount = products.filter((p) => Boolean(p.verified)).length;
+        const crossSet = new Set(
+            products.map((p) => String(isBrand ? (p.category || '') : (p.brand || '')).trim()).filter(Boolean)
+        );
+
+        const titleEl = document.getElementById('tax-detail-title');
+        if (titleEl) titleEl.textContent = `${isBrand ? 'Brand' : 'Category'} — ${name}`;
+
+        const heroEl = document.getElementById('tax-detail-hero');
+        if (heroEl) {
+            const visual = isBrand
+                ? (logoUrl
+                    ? `<div class="tax-detail-logo-lg" onclick="openTaxDetailLogoZoom()" title="Tap logo to zoom"><img src="${escapeHtml(logoUrl)}" alt="${escapeHtml(name)}" /></div>`
+                    : `<div class="tax-detail-logo-lg tax-detail-logo-empty">${escapeHtml(name.charAt(0).toUpperCase())}</div>`)
+                : `<div class="tax-detail-logo-lg tax-detail-logo-empty" style="color:var(--accent-emerald-bright);">${escapeHtml(name.charAt(0).toUpperCase())}</div>`;
+
+            heroEl.innerHTML = `
+                <div class="tax-detail-hero-main">
+                    ${visual}
+                    <div style="min-width:0; flex:1;">
+                        <div style="font-size:1.12rem; font-weight:800; color:var(--text-primary);">${escapeHtml(name)}</div>
+                        <div class="tax-detail-kpis">
+                            <span class="count-pill ${products.length === 0 ? 'zero' : ''}">${products.length} Assigned Product${products.length === 1 ? '' : 's'}</span>
+                            <span class="badge badge-verified">${verifiedCount} Verified</span>
+                            <span class="badge badge-source">${crossSet.size} ${isBrand ? 'Categor' + (crossSet.size === 1 ? 'y' : 'ies') : 'Brand' + (crossSet.size === 1 ? '' : 's')}</span>
+                        </div>
+                    </div>
+                </div>
+                ${canEdit ? `<button type="button" class="btn btn-ghost btn-compact" onclick="openTaxonomyModal('${kind}', 'edit', '${escapeHtml(name).replace(/'/g, "\\'")}')" title="${(isBrand && brandPerm?.reason === 'login_required') ? 'Sign in to edit brands & logos' : ''}">${isBrand ? 'Edit / Logo' : 'Edit'}</button>` : ''}
+            `;
+        }
+
+        const listEl = document.getElementById('tax-detail-products-list');
+        const footEl = document.getElementById('tax-detail-footer-meta');
+        if (!listEl) return;
+
+        if (loading) {
+            listEl.innerHTML = '<div class="admin-card-box" style="text-align:center; color:var(--text-secondary);">Loading assigned products...</div>';
+            if (footEl) footEl.textContent = 'Loading...';
+            return;
+        }
+
+        const q = String(query || '').trim().toLowerCase();
+        const filtered = products.filter((p) => {
+            if (!q) return true;
+            return (
+                String(p.name || '').toLowerCase().includes(q) ||
+                String(p.barcode || '').toLowerCase().includes(q) ||
+                String(p.category || '').toLowerCase().includes(q) ||
+                String(p.brand || '').toLowerCase().includes(q)
+            );
+        });
+
+        if (footEl) {
+            footEl.textContent = q
+                ? `Showing ${filtered.length} of ${products.length} products`
+                : `${products.length} product${products.length === 1 ? '' : 's'} assigned`;
+        }
+
+        if (!filtered.length) {
+            listEl.innerHTML = `
+                <div class="admin-card-box" style="text-align:center; color:var(--text-muted); padding:28px 16px;">
+                    ${products.length === 0
+                        ? `No products are currently assigned to <strong>${escapeHtml(name)}</strong>.`
+                        : `No assigned products matched "<strong>${escapeHtml(query)}</strong>".`
+                    }
+                </div>
+            `;
+            return;
+        }
+
+        listEl.innerHTML = filtered.map((p) => {
+            const origIdx = products.indexOf(p);
+            const thumb = safeImageUrl(p.image_url);
+            const mrpStr = p.mrp ? ` • Rs. ${Number(p.mrp).toFixed(2)}` : '';
+            const sizeStr = p.size ? ` • ${p.size}` : '';
+            return `
+                <div class="admin-row-card admin-prod-row-clickable" onclick="openTaxonomyDetailProduct(${origIdx})" role="button" tabindex="0" title="Click to view product details">
+                    <div class="admin-prod-row-info">
+                        <div class="admin-prod-thumb">
+                            ${thumb
+                                ? `<img src="${escapeHtml(thumb)}" alt="" loading="lazy" />`
+                                : '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>'
+                            }
+                        </div>
+                        <div class="admin-row-main">
+                            <div class="admin-row-title">
+                                <span>${escapeHtml(p.name)}</span>
+                                ${p.verified ? '<span class="badge badge-verified">✓ Verified</span>' : ''}
+                            </div>
+                            <div class="admin-row-sub">
+                                <code>${escapeHtml(p.barcode)}</code> &bull; ${escapeHtml(isBrand ? (p.category || 'General') : (p.brand || 'No Brand'))}${escapeHtml(sizeStr)}${escapeHtml(mrpStr)}
+                            </div>
+                        </div>
+                    </div>
+                    <div class="admin-row-actions">
+                        <span class="badge badge-source">View &rarr;</span>
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    window.openTaxonomyDetailModal = async function openTaxonomyDetailModal(kind, nameOrIdx) {
+        const name = resolveTaxonomyNameArg(kind, nameOrIdx);
+        if (!name) return;
+
+        state.taxDetailState = {
+            kind,
+            name,
+            products: [],
+            loading: true,
+            query: ''
+        };
+        const searchEl = document.getElementById('tax-detail-search');
+        if (searchEl) {
+            searchEl.value = '';
+            searchEl.placeholder = `Search products in ${name}...`;
+        }
+        renderTaxonomyDetailModalContent();
+        window.openModal('taxonomy-detail-modal');
+
+        try {
+            const col = kind === 'brand' ? 'brand' : 'category';
+            const cleanFilter = name.replace(/[(),*]/g, '');
+            const params = new URLSearchParams();
+            params.set('select', 'barcode,name,brand,category,size,unit,description,image_url,mrp,country,source,verified,created_at');
+            params.set(col, `ilike.*${cleanFilter}*`);
+            params.set('order', 'name.asc');
+            params.set('limit', '500');
+            const { data } = await supaFetch(`/rest/v1/sl_products?${params.toString()}`, { method: 'GET', useAnon: true });
+            const targetLower = name.trim().toLowerCase();
+            const exact = (Array.isArray(data) ? data : []).filter((row) =>
+                String(row && row[col] || '').trim().toLowerCase() === targetLower
+            );
+            if (state.taxDetailState && state.taxDetailState.name === name && state.taxDetailState.kind === kind) {
+                state.taxDetailState.products = exact;
+                state.taxDetailState.loading = false;
+                renderTaxonomyDetailModalContent();
+            }
+        } catch (err) {
+            if (state.taxDetailState && state.taxDetailState.name === name) {
+                state.taxDetailState.loading = false;
+                renderTaxonomyDetailModalContent();
+                showToast(`Could not load products: ${err.message}`, 'error');
+            }
+        }
+    };
+
+    window.filterTaxonomyDetailProducts = function filterTaxonomyDetailProducts(val) {
+        if (!state.taxDetailState) return;
+        state.taxDetailState.query = val || '';
+        renderTaxonomyDetailModalContent();
+    };
+
+    window.openTaxonomyDetailProduct = function openTaxonomyDetailProduct(idx) {
+        const p = state.taxDetailState?.products?.[idx];
+        if (!p) return;
+        renderProductDetailModal(p);
+        window.openModal('detail-modal');
+    };
+
+    function updateBrandLogoButtons({ hasImage, canUndo }) {
+        const aiBtn = document.getElementById('tax-ai-bg-btn');
+        const undoBtn = document.getElementById('tax-undo-bg-btn');
+        const clrBtn = document.getElementById('tax-brand-logo-clear');
+        const showAi = state.siteConfig.show_ai_bg !== false;
+        if (aiBtn) aiBtn.style.display = (hasImage && showAi) ? 'inline-flex' : 'none';
+        if (undoBtn) undoBtn.style.display = canUndo ? 'inline-flex' : 'none';
+        if (clrBtn) clrBtn.style.display = hasImage ? 'inline-flex' : 'none';
+    }
+
+    function setBrandLogoPreviewUI(src, metaText = '', canUndo = false) {
+        const prevEl = document.getElementById('tax-brand-logo-preview');
+        const metaEl = document.getElementById('tax-brand-logo-meta');
+        const cleanSrc = safeBrandLogoUrl(src) || (String(src || '').startsWith('blob:') ? src : '');
+        if (prevEl) {
+            if (cleanSrc) {
+                prevEl.innerHTML = `<img src="${escapeHtml(cleanSrc)}" alt="Brand Logo" />`;
+                prevEl.classList.add('has-photo');
+            } else {
+                prevEl.innerHTML = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color:var(--text-muted)"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>';
+                prevEl.classList.remove('has-photo');
+            }
+        }
+        if (metaEl && metaText) metaEl.textContent = metaText;
+        updateBrandLogoButtons({ hasImage: Boolean(cleanSrc), canUndo });
+    }
+
+    window.handleBrandLogoSelected = async function handleBrandLogoSelected(input) {
+        const file = input && input.files && input.files[0];
+        if (!file) return;
+        const metaEl = document.getElementById('tax-brand-logo-meta');
+        if (metaEl) metaEl.textContent = 'Processing logo...';
+        try {
+            const isSvg = /\.svg$/i.test(file.name || '') || file.type === 'image/svg+xml';
+            let blob, ext, kbLabel;
+            if (isSvg) {
+                if (file.size > 400 * 1024) throw new Error('SVG logo must be under 400 KB.');
+                const text = await file.text();
+                if (!/<svg[\s>]/i.test(text)) throw new Error('Invalid SVG file.');
+                const svgBlob = new Blob([text], { type: 'image/svg+xml' });
+                const tempUrl = URL.createObjectURL(svgBlob);
+                try {
+                    const comp = await compressImageSource(tempUrl, 360, 360, 0.92, true);
+                    blob = comp.blob;
+                    ext = comp.ext;
+                } finally {
+                    URL.revokeObjectURL(tempUrl);
+                }
+            } else {
+                const comp = await compressImageSource(file, 360, 360, 0.9, true);
+                blob = comp.blob;
+                ext = comp.ext;
+            }
+            if (state.brandLogoPreviewUrl && state.brandLogoPreviewUrl.startsWith('blob:')) {
+                try { URL.revokeObjectURL(state.brandLogoPreviewUrl); } catch (e) {}
+            }
+            const objUrl = URL.createObjectURL(blob);
+            state.brandLogoBlob = blob;
+            state.brandLogoExt = ext;
+            state.brandLogoPreviewUrl = objUrl;
+            state.brandLogoOrigBlob = blob;
+            state.brandLogoOrigExt = ext;
+            state.brandLogoOrigUrl = objUrl;
+            const urlInp = document.getElementById('tax-brand-logo-url');
+            if (urlInp) urlInp.value = '';
+            kbLabel = `Ready: ${(blob.size / 1024).toFixed(1)} KB ${ext.toUpperCase()}`;
+            setBrandLogoPreviewUI(objUrl, kbLabel, false);
+        } catch (err) {
+            setBrandLogoPreviewUI('', 'PNG, SVG, WebP, JPG • Auto-optimized', false);
+            showToast(`Logo error: ${err.message}`, 'error');
+        } finally {
+            if (input) input.value = '';
+        }
+    };
+
+    window.removeBrandLogoBackground = async function removeBrandLogoBackground() {
+        const btn = document.getElementById('tax-ai-bg-btn');
+        const btnTxt = document.getElementById('tax-ai-bg-text');
+        const urlVal = safeBrandLogoUrl(document.getElementById('tax-brand-logo-url')?.value || '');
+        const sourceInput = state.brandLogoBlob || state.brandLogoOrigUrl || urlVal;
+
+        if (!sourceInput) {
+            showToast('Please upload or choose a brand logo first.', 'warn');
+            return;
+        }
+        if (btn) btn.disabled = true;
+        if (btnTxt) btnTxt.innerHTML = '<span style="display:inline-block; animation:aiSpin 0.8s linear infinite;">&#10022;</span> Removing...';
+
+        try {
+            const result = await removeImageBackgroundAI(sourceInput);
+            const comp = await compressImageSource(result.dataUrl, 360, 360, 0.9, true);
+            const objUrl = URL.createObjectURL(comp.blob);
+            state.brandLogoBlob = comp.blob;
+            state.brandLogoExt = comp.ext;
+            state.brandLogoPreviewUrl = objUrl;
+            const urlInp = document.getElementById('tax-brand-logo-url');
+            if (urlInp) urlInp.value = '';
+            const kb = (comp.blob.size / 1024).toFixed(1);
+            setBrandLogoPreviewUI(objUrl, `BG Removed (${result.engine}): ${kb} KB ${comp.ext.toUpperCase()}`, true);
+            showToast(`Logo background removed using ${result.engine}!`);
+        } catch (err) {
+            showToast(`BG removal failed: ${err.message}`, 'error');
+        } finally {
+            if (btn) btn.disabled = false;
+            if (btnTxt) btnTxt.innerHTML = '&#10022; Remove BG';
+        }
+    };
+
+    window.restoreOriginalBrandLogo = function restoreOriginalBrandLogo() {
+        state.brandLogoBlob = state.brandLogoOrigBlob || null;
+        state.brandLogoExt = state.brandLogoOrigExt || 'webp';
+        const src = state.brandLogoOrigUrl || '';
+        state.brandLogoPreviewUrl = src;
+        const urlInp = document.getElementById('tax-brand-logo-url');
+        if (urlInp) urlInp.value = (!state.brandLogoOrigBlob && safeBrandLogoUrl(src)) ? safeBrandLogoUrl(src) : '';
+        setBrandLogoPreviewUI(src, src ? 'Restored original brand logo' : 'PNG, SVG, WebP, JPG • Auto-optimized', false);
+        showToast('Restored original brand logo.');
+    };
+
+    window.syncBrandLogoUrlPreview = function syncBrandLogoUrlPreview(val) {
+        state.brandLogoBlob = null;
+        state.brandLogoOrigBlob = null;
+        const clean = safeBrandLogoUrl(val);
+        state.brandLogoOrigUrl = clean;
+        setBrandLogoPreviewUI(clean, clean ? 'Using provided logo URL' : 'PNG, SVG, WebP, JPG • Auto-optimized', false);
+    };
+
+    window.clearBrandLogoInput = function clearBrandLogoInput() {
+        state.brandLogoBlob = null;
+        state.brandLogoOrigBlob = null;
+        state.brandLogoOrigUrl = '';
+        if (state.brandLogoPreviewUrl && state.brandLogoPreviewUrl.startsWith('blob:')) {
+            try { URL.revokeObjectURL(state.brandLogoPreviewUrl); } catch (e) {}
+        }
+        state.brandLogoPreviewUrl = '';
+        const urlInp = document.getElementById('tax-brand-logo-url');
+        if (urlInp) urlInp.value = '';
+        const fileInp = document.getElementById('tax-brand-logo-file');
+        if (fileInp) fileInp.value = '';
+        setBrandLogoPreviewUI('', 'Logo removed — Save to apply', false);
+    };
+
+    window.handleBrandLogoPreviewClick = function handleBrandLogoPreviewClick(event) {
+        const imgEl = document.querySelector('#tax-brand-logo-preview img');
+        if (!imgEl || !imgEl.getAttribute('src')) {
+            document.getElementById('tax-brand-logo-file')?.click();
+            return;
+        }
+        if (event) { event.preventDefault(); event.stopPropagation(); }
+        openImageZoom({
+            src: imgEl.getAttribute('src'),
+            title: document.getElementById('tax-name')?.value.trim() || 'Brand Logo Preview',
+            subtitle: document.getElementById('tax-brand-logo-meta')?.textContent || '',
+            isTransparent: true,
+            badge: 'Brand Logo',
+            isBrandLogo: true
+        });
+    };
+
+    window.openTaxonomyModal = function openTaxonomyModal(kind, mode, oldNameOrIdx) {
+        if (mode === 'add') {
+            const canAdd = kind === 'category' ? hasAdminService('category_manage') : hasAdminService('brand_manage');
+            if (!canAdd) {
+                showToast(`Only users granted "${kind === 'category' ? 'Manage Categories' : 'Manage Brands'}" access by Super Admin can add new ${kind === 'category' ? 'categories' : 'brands'}.`, 'warn');
+                return;
+            }
+        }
+        if (kind === 'brand' && mode === 'edit') {
+            const perm = canUserEditBrand();
+            if (!perm.allowed) {
+                if (perm.reason === 'login_required') {
+                    showToast(perm.message, 'warn');
+                    window.openAuthModal('login');
+                } else {
+                    showToast(perm.message, 'warn');
+                }
+                return;
+            }
+        }
+        const oldName = resolveTaxonomyNameArg(kind, oldNameOrIdx);
         document.getElementById('tax-kind').value = kind;
         document.getElementById('tax-mode').value = mode;
         document.getElementById('tax-old-name').value = oldName || '';
         document.getElementById('tax-name').value = oldName || '';
         document.getElementById('tax-short').value = (kind === 'category' && oldName) ? (state.categoryShortLabels[oldName] || '') : '';
         document.getElementById('tax-short-group').style.display = kind === 'category' ? 'flex' : 'none';
+
+        const logoGroup = document.getElementById('tax-brand-logo-group');
+        const isBrand = kind === 'brand';
+        if (logoGroup) logoGroup.style.display = isBrand ? 'flex' : 'none';
+        state.brandLogoBlob = null;
+        state.brandLogoOrigBlob = null;
+        if (state.brandLogoPreviewUrl && state.brandLogoPreviewUrl.startsWith('blob:')) {
+            try { URL.revokeObjectURL(state.brandLogoPreviewUrl); } catch (e) {}
+        }
+        state.brandLogoPreviewUrl = '';
+        state.brandLogoOrigUrl = '';
+        const fileInp = document.getElementById('tax-brand-logo-file');
+        if (fileInp) fileInp.value = '';
+        if (isBrand) {
+            const existingLogo = oldName ? getBrandLogoUrl(oldName) : '';
+            state.brandLogoOrigUrl = existingLogo;
+            const urlInp = document.getElementById('tax-brand-logo-url');
+            if (urlInp) urlInp.value = existingLogo;
+            setBrandLogoPreviewUI(existingLogo, existingLogo ? 'Current official brand logo' : 'PNG, SVG, WebP, JPG • Auto-optimized', false);
+        }
+
         document.getElementById('tax-modal-title').textContent = `${mode === 'edit' ? 'Edit' : 'Add'} ${kind === 'category' ? 'Category' : 'Brand'}`;
         document.getElementById('tax-name-label').textContent = `${kind === 'category' ? 'Category' : 'Brand'} Name *`;
         window.openModal('taxonomy-edit-modal');
@@ -4937,51 +5973,118 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         btn.textContent = 'Saving...';
 
         try {
+            let brandLogoUrl = '';
+            if (kind === 'brand') {
+                if (state.brandLogoBlob) {
+                    const slug = newName.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'logo';
+                    brandLogoUrl = await uploadProductImage(`brand_${slug}`, state.brandLogoBlob, state.brandLogoExt);
+                } else {
+                    brandLogoUrl = safeBrandLogoUrl(document.getElementById('tax-brand-logo-url')?.value || '');
+                }
+            }
+
             let rpcName = '';
-            let body = { p_token: state.adminSession.token };
-            if (kind === 'category' && mode === 'add') {
-                rpcName = 'admin_create_category';
-                body.p_name = newName;
-                body.p_short_label = shortLbl;
-            } else if (kind === 'category' && mode === 'edit') {
-                rpcName = 'admin_rename_category';
+            let body = {};
+            const useAdminTaxRpc = Boolean(
+                state.adminSession?.token &&
+                (kind === 'category' ? hasAdminService('category_manage') : hasAdminService('brand_manage'))
+            );
+
+            if (useAdminTaxRpc) {
+                body.p_token = state.adminSession.token;
+                if (kind === 'category' && mode === 'add') {
+                    rpcName = 'admin_create_category';
+                    body.p_name = newName;
+                    body.p_short_label = shortLbl;
+                } else if (kind === 'category' && mode === 'edit') {
+                    rpcName = 'admin_rename_category';
+                    body.p_old_name = oldName;
+                    body.p_new_name = newName;
+                    body.p_short_label = shortLbl;
+                } else if (kind === 'brand' && mode === 'add') {
+                    rpcName = 'admin_create_brand';
+                    body.p_name = newName;
+                    body.p_logo_url = brandLogoUrl;
+                } else {
+                    rpcName = 'admin_rename_brand';
+                    body.p_old_name = oldName;
+                    body.p_new_name = newName;
+                    body.p_logo_url = brandLogoUrl;
+                }
+            } else if (kind === 'brand' && mode === 'edit') {
+                rpcName = 'public_update_brand';
                 body.p_old_name = oldName;
                 body.p_new_name = newName;
-                body.p_short_label = shortLbl;
-            } else if (kind === 'brand' && mode === 'add') {
-                rpcName = 'admin_create_brand';
-                body.p_name = newName;
+                body.p_logo_url = brandLogoUrl;
+                body.p_user_token = state.userSession?.user_token || null;
             } else {
-                rpcName = 'admin_rename_brand';
-                body.p_old_name = oldName;
-                body.p_new_name = newName;
+                throw new Error('Administrator permission is required for this action.');
             }
 
             const { data: res } = await supaFetch(`/rest/v1/rpc/${rpcName}`, {
                 method: 'POST',
-                useAnon: true,
+                useAnon: useAdminTaxRpc,
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(body)
             });
 
             if (res && res.ok) {
+                const lsKey = kind === 'category' ? LS_CATS_KEY : LS_BRANDS_KEY;
+                const savedLocal = getSavedCustomList(lsKey);
+                if (savedLocal.length > 0) {
+                    const filteredLocal = mode === 'edit' && oldName
+                        ? savedLocal.filter((x) => String(x || '').trim().toLowerCase() !== oldName.trim().toLowerCase())
+                        : savedLocal;
+                    if (newName && !filteredLocal.some((x) => String(x || '').trim().toLowerCase() === newName.trim().toLowerCase())) {
+                        filteredLocal.push(newName);
+                    }
+                    localStorage.setItem(lsKey, JSON.stringify(filteredLocal));
+                }
+                if (kind === 'brand') {
+                    if (mode === 'edit' && oldName && oldName.toLowerCase() !== newName.toLowerCase()) {
+                        delete state.brandLogos[oldName.toLowerCase()];
+                    }
+                    state.brandLogos[newName.toLowerCase()] = brandLogoUrl || '';
+                }
                 window.closeModal('taxonomy-edit-modal');
                 await loadCategoriesFromDB();
+                if (mode === 'add') {
+                    if (kind === 'brand') {
+                        populateBrandSelect(newName, 'f-brand');
+                    } else {
+                        populateCategorySelect(newName, 'f-category');
+                    }
+                }
+                try { localStorage.setItem('SL_FACTS_TAXONOMY_SYNC_PING', String(Date.now())); } catch (e) {}
                 window.reloadProducts(true);
-                renderAdminTaxonomyPane(document.getElementById('admin-main-pane'));
+                if (isAdminPanelPageOpen() && state.adminPanelTab === 'taxonomy') {
+                    renderAdminTaxonomyPane(document.getElementById('admin-main-pane'));
+                }
+                if (document.body.classList.contains('brands-page-active')) {
+                    renderBrandsPageGrid();
+                }
+                if (document.getElementById('taxonomy-detail-modal')?.classList.contains('open') && state.taxDetailState?.kind === kind) {
+                    window.openTaxonomyDetailModal(kind, newName);
+                }
                 showToast(`${kind === 'category' ? 'Category' : 'Brand'} saved successfully!`);
             } else {
                 throw new Error((res && res.message) || 'Save failed');
             }
         } catch (err) {
-            showToast(err.message, 'error');
+            const msg = String(err.message || '');
+            if (msg.includes('admin_create_brand') || msg.includes('admin_rename_brand') || msg.includes('public_update_brand')) {
+                showToast('Please run the updated sl-product-facts/supabase-admin-auth.sql in Supabase SQL Editor to enable Brand access rules.', 'warn');
+            } else {
+                showToast(msg, 'error');
+            }
         } finally {
             btn.disabled = false;
             btn.textContent = 'Save';
         }
     };
 
-    window.deleteTaxonomyItem = async function deleteTaxonomyItem(kind, name, knownCount = 0) {
+    window.deleteTaxonomyItem = async function deleteTaxonomyItem(kind, nameOrIdx, knownCount = 0) {
+        const name = resolveTaxonomyNameArg(kind, nameOrIdx);
         if (knownCount > 0) {
             showToast(`Cannot delete "${name}": ${knownCount} product(s) are assigned to this ${kind}.`, 'warn');
             return;
@@ -6057,6 +7160,11 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         await verifyAdminSessionOnBoot();
         renderAuthNavbarButton();
         applySiteConfigToDOM(false);
+        window.addEventListener('storage', (ev) => {
+            if (ev && ev.key === 'SL_FACTS_TAXONOMY_SYNC_PING') {
+                loadCategoriesFromDB();
+            }
+        });
         window.refreshAll();
     });
 })();

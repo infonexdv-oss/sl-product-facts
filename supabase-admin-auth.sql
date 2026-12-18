@@ -67,8 +67,48 @@ CREATE TABLE IF NOT EXISTS public.sl_categories (
 CREATE TABLE IF NOT EXISTS public.sl_brands (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     name text NOT NULL UNIQUE,
+    logo_url text NOT NULL DEFAULT '',
     created_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE public.sl_brands ADD COLUMN IF NOT EXISTS logo_url text NOT NULL DEFAULT '';
+
+-- Deduplicate any case-variant rows in sl_categories and sl_brands before adding case-insensitive unique indexes
+DO $$
+BEGIN
+    WITH ranked_cats AS (
+        SELECT id,
+               btrim(name) AS clean_name,
+               first_value(id) OVER (PARTITION BY lower(btrim(name)) ORDER BY (btrim(short_label) <> '') DESC, created_at ASC, id ASC) AS keep_id
+        FROM public.sl_categories
+    )
+    DELETE FROM public.sl_categories c
+    USING ranked_cats r
+    WHERE c.id = r.id AND r.id <> r.keep_id;
+
+    WITH ranked_brands AS (
+        SELECT id,
+               first_value(id) OVER (PARTITION BY lower(btrim(name)) ORDER BY (logo_url LIKE 'https://%') DESC, (btrim(logo_url) <> '') DESC, created_at ASC, id ASC) AS keep_id,
+               first_value(NULLIF(btrim(logo_url), '')) OVER (PARTITION BY lower(btrim(name)) ORDER BY (logo_url LIKE 'https://%') DESC, (btrim(logo_url) <> '') DESC, created_at ASC, id ASC) AS best_logo
+        FROM public.sl_brands
+    )
+    UPDATE public.sl_brands b
+    SET logo_url = COALESCE(NULLIF(btrim(b.logo_url), ''), r.best_logo, '')
+    FROM ranked_brands r
+    WHERE b.id = r.keep_id AND b.id = r.id;
+
+    WITH ranked_brands AS (
+        SELECT id,
+               first_value(id) OVER (PARTITION BY lower(btrim(name)) ORDER BY (logo_url LIKE 'https://%') DESC, (btrim(logo_url) <> '') DESC, created_at ASC, id ASC) AS keep_id
+        FROM public.sl_brands
+    )
+    DELETE FROM public.sl_brands b
+    USING ranked_brands r
+    WHERE b.id = r.id AND r.id <> r.keep_id;
+END $$;
+
+CREATE UNIQUE INDEX IF NOT EXISTS sl_categories_name_lower_uidx ON public.sl_categories (lower(btrim(name)));
+CREATE UNIQUE INDEX IF NOT EXISTS sl_brands_name_lower_uidx ON public.sl_brands (lower(btrim(name)));
 
 -- Seed default categories + existing categories from sl_products
 INSERT INTO public.sl_categories (name, short_label, sort_order)
@@ -90,13 +130,14 @@ VALUES
     ('Stationery', 'Stationery', 150),
     ('Electronics', 'Electronics', 160),
     ('General', 'General', 170)
-ON CONFLICT (name) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 INSERT INTO public.sl_categories (name, short_label, sort_order)
-SELECT DISTINCT btrim(category), btrim(category), 200
-FROM public.sl_products
-WHERE NULLIF(btrim(category), '') IS NOT NULL
-ON CONFLICT (name) DO NOTHING;
+SELECT DISTINCT btrim(p.category), btrim(p.category), 200
+FROM public.sl_products p
+WHERE NULLIF(btrim(p.category), '') IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM public.sl_categories c WHERE lower(btrim(c.name)) = lower(btrim(p.category)))
+ON CONFLICT DO NOTHING;
 
 -- Seed default brands + existing brands from sl_products
 INSERT INTO public.sl_brands (name)
@@ -106,13 +147,58 @@ VALUES
     ('Elephant House'), ('Kotmale'), ('Highland'), ('Ambewela'), ('Astra'),
     ('Sunlight'), ('Lifebuoy'), ('Signal'), ('Clogard'), ('Lux'),
     ('Sunsilk'), ('Dettol'), ('Harpic'), ('Coca-Cola'), ('Pepsi'), ('Sprite')
-ON CONFLICT (name) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 INSERT INTO public.sl_brands (name)
-SELECT DISTINCT btrim(brand)
-FROM public.sl_products
-WHERE NULLIF(btrim(brand), '') IS NOT NULL
-ON CONFLICT (name) DO NOTHING;
+SELECT DISTINCT btrim(p.brand)
+FROM public.sl_products p
+WHERE NULLIF(btrim(p.brand), '') IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM public.sl_brands b WHERE lower(btrim(b.name)) = lower(btrim(p.brand)))
+ON CONFLICT DO NOTHING;
+
+-- Seed built-in official brand logo paths where logo_url is still blank
+UPDATE public.sl_brands b
+SET logo_url = v.logo_url
+FROM (VALUES
+    ('Anchor', 'brand-logos/anchor.png'),
+    ('Astra', 'brand-logos/astra.png'),
+    ('Bagrrys', 'brand-logos/bagrrys.png'),
+    ('Catch', 'brand-logos/catch.png'),
+    ('CBL', 'brand-logos/cbl.png'),
+    ('Clogard', 'brand-logos/clogard.png'),
+    ('Coca-Cola', 'brand-logos/coca-cola.png'),
+    ('Delmage', 'brand-logos/delmage.png'),
+    ('Dettol', 'brand-logos/dettol.png'),
+    ('Edinborough', 'brand-logos/edinborough.png'),
+    ('Elephant House', 'brand-logos/elephant-house.png'),
+    ('Heyleys', 'brand-logos/heyleys.webp'),
+    ('Highland', 'brand-logos/highland.png'),
+    ('Janet', 'brand-logos/janet.png'),
+    ('Kotmale', 'brand-logos/kotmale.png'),
+    ('Lifebuoy', 'brand-logos/lifebuoy.jpg'),
+    ('Maggi', 'brand-logos/maggi.png'),
+    ('Maliban', 'brand-logos/maliban.png'),
+    ('Marmite', 'brand-logos/marmite.png'),
+    ('MD', 'brand-logos/md.png'),
+    ('Milo', 'brand-logos/milo.webp'),
+    ('Munchee', 'brand-logos/munchee.png'),
+    ('Nescafe', 'brand-logos/nescafe.png'),
+    ('Nestle', 'brand-logos/nestle.jpg'),
+    ('Pepsi', 'brand-logos/pepsi.png'),
+    ('Prima', 'brand-logos/prima.svg'),
+    ('Pure Dale', 'brand-logos/pure-dale.png'),
+    ('Renuka', 'brand-logos/renuka.svg'),
+    ('Rich Life', 'brand-logos/rich-life.svg'),
+    ('Ruhunu Products', 'brand-logos/ruhunu-products.png'),
+    ('Signal', 'brand-logos/signal.png'),
+    ('Sprite', 'brand-logos/sprite.png'),
+    ('Sunshine', 'brand-logos/sunshine.png'),
+    ('Unilever', 'brand-logos/unilever.png'),
+    ('Watawala', 'brand-logos/watawala.png'),
+    ('Wijaya Products', 'brand-logos/wijaya-products.png')
+) AS v(brand_name, logo_url)
+WHERE lower(b.name) = lower(v.brand_name)
+  AND (b.logo_url IS NULL OR btrim(b.logo_url) = '');
 
 -- 3. Public Site Config Table (Customization & Access Rules — safe for public SELECT)
 CREATE TABLE IF NOT EXISTS public.sl_site_config (
@@ -129,6 +215,8 @@ VALUES (
         'product_add_audience', 'all',
         'allow_product_edit', true,
         'product_edit_audience', 'all',
+        'allow_brand_edit', true,
+        'brand_edit_audience', 'admin_only',
         'allow_inline_category_add', true,
         'allow_inline_brand_add', true,
         'require_login_for_report', false,
@@ -1287,12 +1375,14 @@ BEGIN
         RETURN jsonb_build_object('ok', false, 'message', 'Original product not found.');
     END IF;
 
-    -- Keep managed taxonomy synced
-    IF NULLIF(v_updated.category, '') IS NOT NULL THEN
-        INSERT INTO public.sl_categories (name, short_label) VALUES (v_updated.category, v_updated.category) ON CONFLICT (name) DO NOTHING;
+    -- Keep managed taxonomy synced (case-insensitive guard avoids creating duplicate-case rows)
+    IF NULLIF(v_updated.category, '') IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM public.sl_categories WHERE lower(btrim(name)) = lower(btrim(v_updated.category))) THEN
+        INSERT INTO public.sl_categories (name, short_label) VALUES (v_updated.category, v_updated.category) ON CONFLICT DO NOTHING;
     END IF;
-    IF NULLIF(v_updated.brand, '') IS NOT NULL THEN
-        INSERT INTO public.sl_brands (name) VALUES (v_updated.brand) ON CONFLICT (name) DO NOTHING;
+    IF NULLIF(v_updated.brand, '') IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM public.sl_brands WHERE lower(btrim(name)) = lower(btrim(v_updated.brand))) THEN
+        INSERT INTO public.sl_brands (name) VALUES (v_updated.brand) ON CONFLICT DO NOTHING;
     END IF;
 
     RETURN jsonb_build_object('ok', true, 'product', to_jsonb(v_updated));
@@ -1368,9 +1458,10 @@ SET search_path = public, extensions
 AS $$
 DECLARE
     v_admin public.sl_admin_users;
-    v_old text := btrim(coalesce(p_old_name, ''));
+    v_old text := regexp_replace(btrim(coalesce(p_old_name, '')), '\s+', ' ', 'g');
     v_new text := regexp_replace(btrim(coalesce(p_new_name, '')), '\s+', ' ', 'g');
     v_short text := regexp_replace(btrim(coalesce(p_short_label, '')), '\s+', ' ', 'g');
+    v_target_id uuid;
     v_affected integer := 0;
 BEGIN
     v_admin := public._verify_admin_session(p_token, 'category_manage');
@@ -1378,24 +1469,35 @@ BEGIN
         RETURN jsonb_build_object('ok', false, 'message', 'Category name must be at least 2 characters.');
     END IF;
 
-    IF lower(v_old) <> lower(v_new) AND EXISTS (SELECT 1 FROM public.sl_categories WHERE lower(name) = lower(v_new)) THEN
+    IF lower(v_old) <> lower(v_new) AND EXISTS (SELECT 1 FROM public.sl_categories WHERE lower(btrim(name)) = lower(v_new)) THEN
         RETURN jsonb_build_object('ok', false, 'message', 'Another category named "' || v_new || '" already exists.');
     END IF;
 
-    UPDATE public.sl_categories
-    SET name = left(v_new, 80),
-        short_label = COALESCE(NULLIF(left(v_short, 40), ''), left(v_new, 80))
-    WHERE lower(name) = lower(v_old);
+    SELECT id INTO v_target_id
+    FROM public.sl_categories
+    WHERE lower(btrim(name)) = lower(v_old)
+    ORDER BY (name = v_old) DESC, (btrim(short_label) <> '') DESC, created_at ASC, id ASC
+    LIMIT 1;
 
-    IF NOT FOUND THEN
+    IF v_target_id IS NOT NULL THEN
+        DELETE FROM public.sl_categories
+        WHERE lower(btrim(name)) = lower(v_old)
+          AND id <> v_target_id;
+
+        UPDATE public.sl_categories
+        SET name = left(v_new, 80),
+            short_label = COALESCE(NULLIF(left(v_short, 40), ''), left(v_new, 80))
+        WHERE id = v_target_id;
+    ELSE
         INSERT INTO public.sl_categories (name, short_label)
         VALUES (left(v_new, 80), COALESCE(NULLIF(left(v_short, 40), ''), left(v_new, 80)))
-        ON CONFLICT (name) DO NOTHING;
+        ON CONFLICT DO NOTHING;
     END IF;
 
     UPDATE public.sl_products
     SET category = left(v_new, 80), updated_at = now()
-    WHERE lower(btrim(category)) = lower(v_old);
+    WHERE lower(btrim(category)) = lower(v_old)
+      AND category IS DISTINCT FROM left(v_new, 80);
     GET DIAGNOSTICS v_affected = ROW_COUNT;
 
     RETURN jsonb_build_object('ok', true, 'updated_products', v_affected, 'name', left(v_new, 80));
@@ -1436,10 +1538,12 @@ BEGIN
 END;
 $$;
 
--- 13. Brand Management RPCs (Strictly Block Delete if >= 1 Product Assigned)
+-- 13. Brand Management RPCs (With Logo Upload URL & Protected Delete)
+DROP FUNCTION IF EXISTS public.admin_create_brand(text, text);
 CREATE OR REPLACE FUNCTION public.admin_create_brand(
     p_token text,
-    p_name text
+    p_name text,
+    p_logo_url text DEFAULT ''
 )
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -1449,6 +1553,7 @@ AS $$
 DECLARE
     v_admin public.sl_admin_users;
     v_name text := regexp_replace(btrim(coalesce(p_name, '')), '\s+', ' ', 'g');
+    v_logo text := left(btrim(coalesce(p_logo_url, '')), 600);
     v_row public.sl_brands;
 BEGIN
     v_admin := public._verify_admin_session(p_token, 'brand_manage');
@@ -1458,15 +1563,17 @@ BEGIN
     IF EXISTS (SELECT 1 FROM public.sl_brands WHERE lower(name) = lower(v_name)) THEN
         RETURN jsonb_build_object('ok', false, 'message', 'Brand "' || v_name || '" already exists.');
     END IF;
-    INSERT INTO public.sl_brands (name) VALUES (left(v_name, 100)) RETURNING * INTO v_row;
+    INSERT INTO public.sl_brands (name, logo_url) VALUES (left(v_name, 100), v_logo) RETURNING * INTO v_row;
     RETURN jsonb_build_object('ok', true, 'brand', to_jsonb(v_row));
 END;
 $$;
 
+DROP FUNCTION IF EXISTS public.admin_rename_brand(text, text, text);
 CREATE OR REPLACE FUNCTION public.admin_rename_brand(
     p_token text,
     p_old_name text,
-    p_new_name text
+    p_new_name text,
+    p_logo_url text DEFAULT NULL
 )
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -1475,8 +1582,11 @@ SET search_path = public, extensions
 AS $$
 DECLARE
     v_admin public.sl_admin_users;
-    v_old text := btrim(coalesce(p_old_name, ''));
+    v_old text := regexp_replace(btrim(coalesce(p_old_name, '')), '\s+', ' ', 'g');
     v_new text := regexp_replace(btrim(coalesce(p_new_name, '')), '\s+', ' ', 'g');
+    v_logo text := CASE WHEN p_logo_url IS NULL THEN NULL ELSE left(btrim(p_logo_url), 600) END;
+    v_target_id uuid;
+    v_best_logo text := '';
     v_affected integer := 0;
 BEGIN
     v_admin := public._verify_admin_session(p_token, 'brand_manage');
@@ -1484,19 +1594,42 @@ BEGIN
         RETURN jsonb_build_object('ok', false, 'message', 'Brand name must be at least 2 characters.');
     END IF;
 
-    IF lower(v_old) <> lower(v_new) AND EXISTS (SELECT 1 FROM public.sl_brands WHERE lower(name) = lower(v_new)) THEN
+    IF lower(v_old) <> lower(v_new) AND EXISTS (SELECT 1 FROM public.sl_brands WHERE lower(btrim(name)) = lower(v_new)) THEN
         RETURN jsonb_build_object('ok', false, 'message', 'Another brand named "' || v_new || '" already exists.');
     END IF;
 
-    UPDATE public.sl_brands SET name = left(v_new, 100) WHERE lower(name) = lower(v_old);
-    IF NOT FOUND THEN
-        INSERT INTO public.sl_brands (name) VALUES (left(v_new, 100)) ON CONFLICT (name) DO NOTHING;
+    SELECT id INTO v_target_id
+    FROM public.sl_brands
+    WHERE lower(btrim(name)) = lower(v_old)
+    ORDER BY (logo_url LIKE 'https://%') DESC, (btrim(logo_url) <> '') DESC, (name = v_old) DESC, created_at ASC, id ASC
+    LIMIT 1;
+
+    IF v_target_id IS NOT NULL THEN
+        SELECT coalesce(max(NULLIF(btrim(logo_url), '')), '') INTO v_best_logo
+        FROM public.sl_brands
+        WHERE lower(btrim(name)) = lower(v_old);
+
+        DELETE FROM public.sl_brands
+        WHERE lower(btrim(name)) = lower(v_old)
+          AND id <> v_target_id;
+
+        UPDATE public.sl_brands
+        SET name = left(v_new, 100),
+            logo_url = COALESCE(v_logo, NULLIF(btrim(logo_url), ''), v_best_logo, '')
+        WHERE id = v_target_id;
+    ELSE
+        INSERT INTO public.sl_brands (name, logo_url)
+        VALUES (left(v_new, 100), coalesce(v_logo, ''))
+        ON CONFLICT DO NOTHING;
     END IF;
 
-    UPDATE public.sl_products
-    SET brand = left(v_new, 100), updated_at = now()
-    WHERE lower(btrim(brand)) = lower(v_old);
-    GET DIAGNOSTICS v_affected = ROW_COUNT;
+    IF v_old IS DISTINCT FROM left(v_new, 100) THEN
+        UPDATE public.sl_products
+        SET brand = left(v_new, 100), updated_at = now()
+        WHERE lower(btrim(brand)) = lower(v_old)
+          AND brand IS DISTINCT FROM left(v_new, 100);
+        GET DIAGNOSTICS v_affected = ROW_COUNT;
+    END IF;
 
     RETURN jsonb_build_object('ok', true, 'updated_products', v_affected, 'name', left(v_new, 100));
 END;
@@ -1533,6 +1666,100 @@ BEGIN
 
     DELETE FROM public.sl_brands WHERE lower(name) = lower(v_name);
     RETURN jsonb_build_object('ok', true, 'message', format('Brand "%s" deleted.', v_name));
+END;
+$$;
+
+-- 13b. Public / Logged-in Brand Edit RPC (Enforces Super Admin's Brand Edit Access Rules)
+DROP FUNCTION IF EXISTS public.public_update_brand(text, text, text, text);
+CREATE OR REPLACE FUNCTION public.public_update_brand(
+    p_old_name text,
+    p_new_name text,
+    p_logo_url text DEFAULT NULL,
+    p_user_token text DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+    v_old text := regexp_replace(btrim(coalesce(p_old_name, '')), '\s+', ' ', 'g');
+    v_new text := regexp_replace(btrim(coalesce(p_new_name, '')), '\s+', ' ', 'g');
+    v_logo text := CASE WHEN p_logo_url IS NULL THEN NULL ELSE left(btrim(p_logo_url), 600) END;
+    v_cfg jsonb;
+    v_allow_edit boolean;
+    v_audience text;
+    v_is_logged_in boolean := false;
+    v_target_id uuid;
+    v_best_logo text := '';
+    v_affected integer := 0;
+BEGIN
+    SELECT config INTO v_cfg FROM public.sl_site_config WHERE id = 'main';
+    v_allow_edit := coalesce((v_cfg ->> 'allow_brand_edit')::boolean, true);
+    v_audience := coalesce(v_cfg ->> 'brand_edit_audience', 'admin_only');
+    v_is_logged_in := (auth.uid() IS NOT NULL) OR EXISTS (
+        SELECT 1 FROM public.sl_website_sessions s
+        JOIN public.sl_website_users u ON u.id = s.user_id
+        WHERE s.token = btrim(coalesce(p_user_token, ''))
+          AND s.expires_at > now()
+          AND u.is_active = true
+    );
+
+    IF NOT v_allow_edit THEN
+        RETURN jsonb_build_object('ok', false, 'error', 'BRAND_EDIT_DISABLED', 'message', 'Brand editing is currently disabled by administrator.');
+    END IF;
+    IF v_audience = 'admin_only' THEN
+        RETURN jsonb_build_object('ok', false, 'error', 'ADMIN_ONLY', 'message', 'Brand editing is currently restricted to Admin users only.');
+    END IF;
+    IF v_audience = 'logged_in' AND NOT v_is_logged_in THEN
+        RETURN jsonb_build_object('ok', false, 'error', 'LOGIN_REQUIRED', 'message', 'Please sign in to edit brands.');
+    END IF;
+    IF v_audience = 'guest_only' AND v_is_logged_in THEN
+        RETURN jsonb_build_object('ok', false, 'error', 'GUEST_ONLY', 'message', 'Brand editing is currently restricted to guest (unlogged) users.');
+    END IF;
+
+    IF char_length(v_new) < 2 THEN
+        RETURN jsonb_build_object('ok', false, 'message', 'Brand name must be at least 2 characters.');
+    END IF;
+
+    IF lower(v_old) <> lower(v_new) AND EXISTS (SELECT 1 FROM public.sl_brands WHERE lower(btrim(name)) = lower(v_new)) THEN
+        RETURN jsonb_build_object('ok', false, 'message', 'Another brand named "' || v_new || '" already exists.');
+    END IF;
+
+    SELECT id INTO v_target_id
+    FROM public.sl_brands
+    WHERE lower(btrim(name)) = lower(v_old)
+    ORDER BY (logo_url LIKE 'https://%') DESC, (btrim(logo_url) <> '') DESC, (name = v_old) DESC, created_at ASC, id ASC
+    LIMIT 1;
+
+    IF v_target_id IS NOT NULL THEN
+        SELECT coalesce(max(NULLIF(btrim(logo_url), '')), '') INTO v_best_logo
+        FROM public.sl_brands
+        WHERE lower(btrim(name)) = lower(v_old);
+
+        DELETE FROM public.sl_brands
+        WHERE lower(btrim(name)) = lower(v_old)
+          AND id <> v_target_id;
+
+        UPDATE public.sl_brands
+        SET name = left(v_new, 100),
+            logo_url = COALESCE(v_logo, NULLIF(btrim(logo_url), ''), v_best_logo, '')
+        WHERE id = v_target_id;
+    ELSE
+        INSERT INTO public.sl_brands (name, logo_url)
+        VALUES (left(v_new, 100), coalesce(v_logo, ''))
+        ON CONFLICT DO NOTHING;
+    END IF;
+
+    IF v_old IS DISTINCT FROM left(v_new, 100) THEN
+        UPDATE public.sl_products
+        SET brand = left(v_new, 100), updated_at = now()
+        WHERE lower(btrim(brand)) = lower(v_old)
+          AND brand IS DISTINCT FROM left(v_new, 100);
+        GET DIAGNOSTICS v_affected = ROW_COUNT;
+    END IF;
+
+    RETURN jsonb_build_object('ok', true, 'updated_products', v_affected, 'name', left(v_new, 100));
 END;
 $$;
 
@@ -1675,9 +1902,11 @@ BEGIN
     RETURNING * INTO v_inserted;
 
     IF FOUND THEN
-        INSERT INTO public.sl_categories (name, short_label) VALUES (v_cat, v_cat) ON CONFLICT (name) DO NOTHING;
-        IF v_brand <> '' THEN
-            INSERT INTO public.sl_brands (name) VALUES (v_brand) ON CONFLICT (name) DO NOTHING;
+        IF NOT EXISTS (SELECT 1 FROM public.sl_categories WHERE lower(btrim(name)) = lower(v_cat)) THEN
+            INSERT INTO public.sl_categories (name, short_label) VALUES (v_cat, v_cat) ON CONFLICT DO NOTHING;
+        END IF;
+        IF v_brand <> '' AND NOT EXISTS (SELECT 1 FROM public.sl_brands WHERE lower(btrim(name)) = lower(v_brand)) THEN
+            INSERT INTO public.sl_brands (name) VALUES (v_brand) ON CONFLICT DO NOTHING;
         END IF;
         RETURN jsonb_build_object('ok', true, 'inserted', true, 'duplicate', false, 'product', to_jsonb(v_inserted));
     END IF;
@@ -1774,9 +2003,11 @@ BEGIN
         RETURN jsonb_build_object('ok', false, 'error', 'NOT_FOUND', 'message', 'Product barcode not found in SL Product Facts.');
     END IF;
 
-    INSERT INTO public.sl_categories (name, short_label) VALUES (v_cat, v_cat) ON CONFLICT (name) DO NOTHING;
-    IF v_brand <> '' THEN
-        INSERT INTO public.sl_brands (name) VALUES (v_brand) ON CONFLICT (name) DO NOTHING;
+    IF NOT EXISTS (SELECT 1 FROM public.sl_categories WHERE lower(btrim(name)) = lower(v_cat)) THEN
+        INSERT INTO public.sl_categories (name, short_label) VALUES (v_cat, v_cat) ON CONFLICT DO NOTHING;
+    END IF;
+    IF v_brand <> '' AND NOT EXISTS (SELECT 1 FROM public.sl_brands WHERE lower(btrim(name)) = lower(v_brand)) THEN
+        INSERT INTO public.sl_brands (name) VALUES (v_brand) ON CONFLICT DO NOTHING;
     END IF;
 
     RETURN jsonb_build_object('ok', true, 'updated', true, 'product', to_jsonb(v_updated));
@@ -1840,9 +2071,11 @@ BEGIN
     )
     RETURNING * INTO v_inserted;
 
-    INSERT INTO public.sl_categories (name, short_label) VALUES (v_cat, v_cat) ON CONFLICT (name) DO NOTHING;
-    IF v_brand <> '' THEN
-        INSERT INTO public.sl_brands (name) VALUES (v_brand) ON CONFLICT (name) DO NOTHING;
+    IF NOT EXISTS (SELECT 1 FROM public.sl_categories WHERE lower(btrim(name)) = lower(v_cat)) THEN
+        INSERT INTO public.sl_categories (name, short_label) VALUES (v_cat, v_cat) ON CONFLICT DO NOTHING;
+    END IF;
+    IF v_brand <> '' AND NOT EXISTS (SELECT 1 FROM public.sl_brands WHERE lower(btrim(name)) = lower(v_brand)) THEN
+        INSERT INTO public.sl_brands (name) VALUES (v_brand) ON CONFLICT DO NOTHING;
     END IF;
 
     RETURN jsonb_build_object('ok', true, 'inserted', true, 'product', to_jsonb(v_inserted));
@@ -1871,8 +2104,9 @@ GRANT EXECUTE ON FUNCTION public.admin_toggle_product_verified(text, text, boole
 GRANT EXECUTE ON FUNCTION public.admin_create_category(text, text, text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_rename_category(text, text, text, text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_delete_category(text, text) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.admin_create_brand(text, text) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.admin_rename_brand(text, text, text) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_create_brand(text, text, text) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_rename_brand(text, text, text, text) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.public_update_brand(text, text, text, text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_delete_brand(text, text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_list_reports(text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_update_report_status(text, uuid, text) TO anon, authenticated;

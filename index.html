@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="styles.css?v=15" />
+    <link rel="stylesheet" href="styles.css?v=21" />
     <!-- Optional Camera Barcode Scanner (loads asynchronously; manual search works even offline/blocked) -->
     <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
 </head>
@@ -46,6 +46,11 @@
 
             <div class="nav-actions">
                 <div id="custom-nav-links" class="custom-nav-links"></div>
+                <button type="button" class="btn btn-ghost nav-brands-btn" id="nav-brands-btn" onclick="toggleBrandsPage()" title="Browse Verified Brands &amp; Categories Directory">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
+                    <span class="label-desktop">Brands &amp; Categories</span>
+                    <span class="label-mobile">Brands</span>
+                </button>
                 <button type="button" class="btn btn-ghost nav-api-btn" id="nav-api-btn" onclick="openApiModal()" title="1-Way POS Product Sync API Docs">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
                     <span class="label-desktop">1-Way API</span>
@@ -98,6 +103,7 @@
                     id="search-input"
                     placeholder="Search barcode, name, or brand..."
                     autocomplete="off"
+                    oninput="handleSearchInput(this.value)"
                 />
                 <div class="search-actions">
                     <button type="button" class="btn btn-ghost" id="clear-search-btn" onclick="clearSearch()" style="display:none; padding: 8px 11px;">Clear</button>
@@ -194,6 +200,57 @@
             </div>
         </footer>
     </main>
+
+    <!-- ================= PUBLIC BRANDS & CATEGORIES DIRECTORY PAGE ================= -->
+    <section id="brands-page-view" class="container brands-page-shell" style="display:none;" aria-label="Brands and Categories Directory">
+        <div class="brands-page-hero">
+            <div class="brands-page-head-row">
+                <div>
+                    <div class="hero-pill" style="margin-bottom:8px;">
+                        <span class="dot"></span>
+                        <span id="brands-page-count-pill">Retail Brands Registry</span>
+                    </div>
+                    <h1 id="brands-page-title" style="margin:0; font-size: clamp(1.5rem, 3vw, 2.2rem); letter-spacing:-0.02em;">Explore Product Brands</h1>
+                    <p id="brands-page-sub" style="margin:6px 0 0; color:var(--text-secondary); font-size:0.9rem;">
+                        Tap any brand below to view official brand details and browse every assigned product in SL Product Facts.
+                    </p>
+                </div>
+                <div class="brands-page-head-actions">
+                    <button type="button" class="btn btn-primary btn-compact" id="dir-add-brand-btn" style="display:none;" onclick="openTaxonomyModal('brand', 'add', '')">
+                        + Add Brand
+                    </button>
+                    <button type="button" class="btn btn-primary btn-compact" id="dir-add-category-btn" style="display:none;" onclick="openTaxonomyModal('category', 'add', '')">
+                        + Add Category
+                    </button>
+                    <button type="button" class="btn btn-ghost" onclick="closeBrandsPage()" title="Back to Products">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="15 18 9 12 15 6"/></svg>
+                        <span>Back to Products</span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="admin-subtabs" id="dir-tabs-bar" style="margin: 16px 0 0;">
+                <button type="button" class="admin-subtab-btn active" id="dir-tab-brands" onclick="switchDirectoryTab('brands')">Brands</button>
+                <button type="button" class="admin-subtab-btn" id="dir-tab-categories" onclick="switchDirectoryTab('categories')">Categories</button>
+            </div>
+
+            <div class="brands-page-toolbar">
+                <div class="auth-input-icon-wrap" style="flex:1; min-width:220px;">
+                    <span class="auth-field-icon" aria-hidden="true">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                    </span>
+                    <input type="text" id="brands-page-search" class="form-control auth-control" placeholder="Search brands by name..." oninput="onBrandsPageFilterChange()" />
+                </div>
+                <div class="brands-filter-pills" id="brands-filter-pills">
+                    <button type="button" class="pill active" data-bfilter="all" onclick="setBrandsPageFilter('all', this)">All Brands</button>
+                    <button type="button" class="pill" data-bfilter="in_use" onclick="setBrandsPageFilter('in_use', this)">With Products</button>
+                    <button type="button" class="pill" data-bfilter="has_logo" onclick="setBrandsPageFilter('has_logo', this)">With Logo</button>
+                </div>
+            </div>
+        </div>
+
+        <div id="brands-page-grid" class="brands-page-grid"></div>
+    </section>
 
     <!-- ================= ADD / CONTRIBUTE PRODUCT MODAL ================= -->
     <div id="add-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="add-modal-title">
@@ -953,6 +1010,27 @@
         </div>
     </div>
 
+    <!-- ================= TAXONOMY (BRAND / CATEGORY) DETAILS & PRODUCTS MODAL ================= -->
+    <div id="taxonomy-detail-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="tax-detail-title">
+        <div class="modal-card tax-detail-card">
+            <div class="modal-header">
+                <h2 id="tax-detail-title">Brand Details</h2>
+                <button type="button" class="btn btn-ghost btn-icon" onclick="closeModal('taxonomy-detail-modal')" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal-body tax-detail-body">
+                <div id="tax-detail-hero" class="tax-detail-hero"></div>
+                <div class="tax-detail-search-wrap">
+                    <input type="text" id="tax-detail-search" class="form-control" placeholder="Search assigned products by name, barcode, or category..." oninput="filterTaxonomyDetailProducts(this.value)" />
+                </div>
+                <div id="tax-detail-products-list" class="tax-detail-scroll admin-list-stack"></div>
+            </div>
+            <div class="modal-footer" style="justify-content: space-between; align-items: center;">
+                <span id="tax-detail-footer-meta" style="font-size:0.8rem; color:var(--text-secondary); font-weight:600;"></span>
+                <button type="button" class="btn btn-primary" onclick="closeModal('taxonomy-detail-modal')">Close</button>
+            </div>
+        </div>
+    </div>
+
     <!-- ================= TAXONOMY (CATEGORY / BRAND) EDIT MODAL ================= -->
     <div id="taxonomy-edit-modal" class="modal-backdrop" role="dialog" aria-modal="true">
         <div class="modal-card" style="max-width: 460px;">
@@ -973,6 +1051,30 @@
                         <div class="form-group" id="tax-short-group">
                             <label for="tax-short">Short Pill Label (Optional)</label>
                             <input type="text" id="tax-short" class="form-control" placeholder="e.g. Biscuits" maxlength="40" />
+                        </div>
+                        <div class="form-group" id="tax-brand-logo-group" style="display:none;">
+                            <label>Brand Logo (Optional)</label>
+                            <div class="dropzone brand-logo-dropzone">
+                                <div class="dropzone-pick">
+                                    <div class="dropzone-preview transparent-bg" id="tax-brand-logo-preview" style="width:60px; height:60px; cursor:pointer;" onclick="handleBrandLogoPreviewClick(event)" title="Tap to zoom or upload logo">
+                                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color:var(--text-muted)"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                                    </div>
+                                    <label class="dropzone-label-text" for="tax-brand-logo-file">
+                                        <div style="font-weight:700; font-size:0.86rem; color:var(--text-primary);">Upload Brand Logo</div>
+                                        <div id="tax-brand-logo-meta" style="font-size:0.74rem; color:var(--text-secondary); margin-top:2px;">PNG, SVG, WebP, JPG &bull; Auto-optimized</div>
+                                    </label>
+                                </div>
+                                <div class="dropzone-actions">
+                                    <label for="tax-brand-logo-file" class="btn btn-primary btn-compact" style="margin:0; cursor:pointer;">Choose File</label>
+                                    <button type="button" id="tax-ai-bg-btn" class="btn-ai-bg" style="display:none; padding: 7px 11px; font-size: 0.78rem;" onclick="removeBrandLogoBackground()" title="AI Remove Background">
+                                        <span id="tax-ai-bg-text">&#10022; Remove BG</span>
+                                    </button>
+                                    <button type="button" id="tax-undo-bg-btn" class="btn btn-ghost btn-compact" style="display:none;" onclick="restoreOriginalBrandLogo()" title="Restore Original">Undo</button>
+                                    <button type="button" id="tax-brand-logo-clear" class="btn btn-ghost btn-compact" style="display:none;" onclick="clearBrandLogoInput()">Remove</button>
+                                </div>
+                            </div>
+                            <input type="file" id="tax-brand-logo-file" accept="image/*,.svg,.webp,.png,.jpg,.jpeg,.heic,.heif" style="display:none;" onchange="handleBrandLogoSelected(this)" />
+                            <input type="text" id="tax-brand-logo-url" class="form-control" placeholder="Or paste official logo URL (https://...)" maxlength="600" style="margin-top:8px; font-size:0.8rem;" oninput="syncBrandLogoUrlPreview(this.value)" />
                         </div>
                     </div>
                 </div>
@@ -1033,7 +1135,7 @@
     </div>
 
     <!-- ================= CUSTOM CONFIRMATION MODAL ================= -->
-    <div id="sl-confirm-modal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div id="sl-confirm-modal" class="modal-backdrop" role="dialog" aria-modal="true" onclick="if (event.target === this) resolveCustomConfirm(false)">
         <div class="modal-card" style="max-width: 440px;">
             <div class="modal-header">
                 <h2 id="sl-confirm-title">Confirm Action</h2>
@@ -1072,6 +1174,6 @@
     <div class="toast-container" id="toast-container"></div>
 
     <script src="config.js?v=10"></script>
-    <script src="app.js?v=15"></script>
+    <script src="app.js?v=23"></script>
 </body>
 </html>

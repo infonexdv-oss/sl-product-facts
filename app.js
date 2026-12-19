@@ -402,15 +402,36 @@
         }
     }
 
+    const modalCloseTimers = new WeakMap();
+
     window.openModal = function openModal(id) {
         const el = document.getElementById(id);
-        if (el) el.classList.add('open');
+        if (!el) return;
+        const t = modalCloseTimers.get(el);
+        if (t) {
+            clearTimeout(t);
+            modalCloseTimers.delete(el);
+        }
+        el.classList.remove('closing');
+        el.classList.add('open');
         syncModalBodyLock();
     };
 
     window.closeModal = function closeModal(id) {
         const el = document.getElementById(id);
-        if (el) el.classList.remove('open');
+        if (!el) return;
+        if (el.id === 'popup-ad-modal' && el.classList.contains('open')) {
+            if (el.classList.contains('closing')) return;
+            el.classList.add('closing');
+            const t = setTimeout(() => {
+                el.classList.remove('open', 'closing');
+                modalCloseTimers.delete(el);
+                syncModalBodyLock();
+            }, 250);
+            modalCloseTimers.set(el, t);
+            return;
+        }
+        el.classList.remove('open', 'closing');
         syncModalBodyLock();
     };
 
@@ -422,11 +443,13 @@
                 closeActivePremiumSelect();
                 return;
             }
-            const openModals = document.querySelectorAll('.modal-backdrop.open');
+            const openModals = document.querySelectorAll('.modal-backdrop.open:not(.closing)');
             if (openModals.length > 0) {
                 const top = openModals[openModals.length - 1];
                 if (top.id === 'scanner-modal') {
                     window.closeScannerModal();
+                } else if (top.id) {
+                    window.closeModal(top.id);
                 } else {
                     top.classList.remove('open');
                     syncModalBodyLock();
@@ -5256,7 +5279,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             clearTimeout(state.popupAdTimer);
             state.popupAdTimer = null;
         }
-        const delayMs = Math.min(5000, Math.max(0, Number(ad.delay_ms) || 0));
+        const delayMs = Math.min(60000, Math.max(0, Number(ad.delay_ms) || 0));
         state.popupAdTimer = setTimeout(() => {
             state.popupAdTimer = null;
             if (state.popupAdShownThisLoad) return;
@@ -7111,6 +7134,13 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                                     <option value="450" ${(ad.delay_ms === undefined || Number(ad.delay_ms) === 450) ? 'selected' : ''}>Fast Smooth (0.45s)</option>
                                     <option value="1000" ${Number(ad.delay_ms) === 1000 ? 'selected' : ''}>1 Second</option>
                                     <option value="2000" ${Number(ad.delay_ms) === 2000 ? 'selected' : ''}>2 Seconds</option>
+                                    <option value="3000" ${Number(ad.delay_ms) === 3000 ? 'selected' : ''}>3 Seconds</option>
+                                    <option value="5000" ${Number(ad.delay_ms) === 5000 ? 'selected' : ''}>5 Seconds</option>
+                                    <option value="8000" ${Number(ad.delay_ms) === 8000 ? 'selected' : ''}>8 Seconds</option>
+                                    <option value="10000" ${Number(ad.delay_ms) === 10000 ? 'selected' : ''}>10 Seconds</option>
+                                    <option value="15000" ${Number(ad.delay_ms) === 15000 ? 'selected' : ''}>15 Seconds</option>
+                                    <option value="20000" ${Number(ad.delay_ms) === 20000 ? 'selected' : ''}>20 Seconds</option>
+                                    <option value="30000" ${Number(ad.delay_ms) === 30000 ? 'selected' : ''}>30 Seconds</option>
                                 </select>
                             </div>
                             <div class="form-group full">

@@ -4071,6 +4071,57 @@ body.admin-page-active #brands-page-view {
     z-index: 10050;
 }
 
+.popup-ad-backdrop.open {
+    animation: popupAdBackdropIn 0.32s ease both;
+}
+
+.popup-ad-backdrop.open .popup-ad-card {
+    animation: popupAdPopIn 0.38s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.popup-ad-backdrop.open .popup-ad-media-wrap img {
+    animation: popupAdFadeSlide 0.42s cubic-bezier(0.16, 1, 0.3, 1) 0.06s both;
+}
+
+.popup-ad-backdrop.open .popup-ad-content > * {
+    animation: popupAdFadeSlide 0.36s cubic-bezier(0.16, 1, 0.3, 1) 0.1s both;
+}
+
+.popup-ad-backdrop.closing {
+    pointer-events: none;
+    animation: popupAdBackdropOut 0.25s ease forwards !important;
+}
+
+.popup-ad-backdrop.closing .popup-ad-card {
+    animation: popupAdPopOut 0.25s cubic-bezier(0.4, 0, 1, 1) forwards !important;
+}
+
+@keyframes popupAdBackdropIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@keyframes popupAdBackdropOut {
+    from { opacity: 1; }
+    to { opacity: 0; }
+}
+
+@keyframes popupAdPopIn {
+    0% { opacity: 0; transform: scale(0.84) translateY(28px); }
+    70% { opacity: 1; transform: scale(1.015) translateY(-3px); }
+    100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+@keyframes popupAdPopOut {
+    0% { opacity: 1; transform: scale(1) translateY(0); }
+    100% { opacity: 0; transform: scale(0.86) translateY(22px); }
+}
+
+@keyframes popupAdFadeSlide {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
 .popup-ad-card {
     position: relative;
     width: 100%;

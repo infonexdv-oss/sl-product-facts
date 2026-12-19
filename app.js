@@ -5283,9 +5283,6 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         state.popupAdTimer = setTimeout(() => {
             state.popupAdTimer = null;
             if (state.popupAdShownThisLoad) return;
-            if (document.body.classList.contains('admin-page-active')) return;
-            if (document.body.classList.contains('brands-page-active')) return;
-            if (document.querySelector('.modal-backdrop.open')) return;
             if (renderAndOpenPopupAd(state.siteConfig.popup_ad)) {
                 state.popupAdShownThisLoad = true;
             }

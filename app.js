@@ -15,13 +15,17 @@
 
     const DEFAULT_SITE_CONFIG = {
         allow_product_add: true,
-        product_add_audience: 'all', // 'all' | 'logged_in' | 'guest_only'
+        product_add_audience: 'all', // 'all' | 'logged_in' | 'guest_only' | 'admin_only'
         allow_product_edit: true,
         product_edit_audience: 'all', // 'all' | 'logged_in' | 'guest_only' | 'admin_only'
+        allow_inline_category_add: true,
+        category_add_audience: 'all', // 'all' | 'logged_in' | 'guest_only' | 'admin_only'
+        allow_category_edit: true,
+        category_edit_audience: 'admin_only', // 'all' | 'logged_in' | 'guest_only' | 'admin_only'
+        allow_inline_brand_add: true,
+        brand_add_audience: 'all', // 'all' | 'logged_in' | 'guest_only' | 'admin_only'
         allow_brand_edit: true,
         brand_edit_audience: 'admin_only', // 'all' | 'logged_in' | 'guest_only' | 'admin_only'
-        allow_inline_category_add: false,
-        allow_inline_brand_add: false,
         require_login_for_report: false,
         site_name: 'SL Product Facts',
         brand_badge: '1-Way API',
@@ -52,14 +56,27 @@
         custom_units: ['Pcs', 'Pack', 'Bottle', 'Box', 'g', 'kg', 'ml', 'L']
     };
 
+    const LEGACY_SERVICE_ALIASES = {
+        category_add: 'category_manage',
+        category_edit: 'category_manage',
+        category_delete: 'category_manage',
+        brand_add: 'brand_manage',
+        brand_edit: 'brand_manage',
+        brand_delete: 'brand_manage'
+    };
+
     const ADMIN_SERVICES_META = [
         { key: 'product_add', label: 'Add Products', desc: 'Add products bypassing public locks' },
         { key: 'product_edit', label: 'Edit Products', desc: 'Modify product metadata & images' },
         { key: 'product_edit_barcode', label: 'Edit Barcode', desc: 'Unlock & rename product barcodes' },
         { key: 'product_delete', label: 'Delete Products', desc: 'Permanently remove catalog items' },
         { key: 'product_verify', label: 'Verify Products', desc: 'Toggle official ✓ Verified status' },
-        { key: 'category_manage', label: 'Manage Categories', desc: 'Create, rename & delete categories' },
-        { key: 'brand_manage', label: 'Manage Brands', desc: 'Create, rename & delete brands' },
+        { key: 'category_add', label: 'Add Categories', desc: 'Create new categories inline or in directory' },
+        { key: 'category_edit', label: 'Edit Categories', desc: 'Rename categories & short labels' },
+        { key: 'category_delete', label: 'Delete Categories', desc: 'Remove unused categories' },
+        { key: 'brand_add', label: 'Add Brands', desc: 'Register new brands inline or in directory' },
+        { key: 'brand_edit', label: 'Edit Brands & Logos', desc: 'Rename brands & upload/remove logos' },
+        { key: 'brand_delete', label: 'Delete Brands', desc: 'Remove unused brands' },
         { key: 'reports_manage', label: 'Manage Reports', desc: 'Review & resolve issue reports' },
         { key: 'access_controls', label: 'Access Rules', desc: 'Control Add/Edit ON/OFF & audience' },
         { key: 'site_customize', label: 'Website Customizer', desc: 'Branding, colors & custom blocks' },
@@ -424,14 +441,27 @@
     }
 
     function mergeSiteConfig(raw = {}) {
+        const src = raw || {};
         const merged = {
             ...DEFAULT_SITE_CONFIG,
-            ...(raw || {}),
+            ...src,
             announcement: {
                 ...DEFAULT_SITE_CONFIG.announcement,
-                ...((raw && raw.announcement) || {})
+                ...(src.announcement || {})
             }
         };
+        if (!src.category_add_audience) {
+            merged.category_add_audience = 'all';
+        }
+        if (!src.brand_add_audience) {
+            merged.brand_add_audience = 'all';
+        }
+        if (!src.category_edit_audience) {
+            merged.category_edit_audience = 'admin_only';
+        }
+        if (!src.brand_edit_audience) {
+            merged.brand_edit_audience = 'admin_only';
+        }
         if (!Array.isArray(merged.custom_sections)) merged.custom_sections = [];
         if (!Array.isArray(merged.custom_nav_links)) merged.custom_nav_links = [];
         if (!Array.isArray(merged.custom_units) || !merged.custom_units.length) {
@@ -795,7 +825,7 @@
     }
 
     function populateCategorySelect(selectedVal = 'Grocery', selectId = 'f-category') {
-        const canAdd = hasAdminService('category_manage');
+        const canAdd = canUserAddCategory().allowed;
         populateTaxonomySelect({
             list: state.categories,
             selectedVal,
@@ -808,7 +838,7 @@
     }
 
     function populateBrandSelect(selectedVal = '', selectId = 'f-brand') {
-        const canAdd = hasAdminService('brand_manage');
+        const canAdd = canUserAddBrand().allowed;
         populateTaxonomySelect({
             list: state.brands,
             selectedVal,
@@ -854,6 +884,23 @@
 
     function toggleNewTaxonomyInput(kind, show, prefix = 'f') {
         const isBrand = kind === 'brand';
+        if (show) {
+            const perm = isBrand ? canUserAddBrand() : canUserAddCategory();
+            if (!perm.allowed) {
+                if (perm.reason === 'login_required') {
+                    showToast(perm.message, 'warn');
+                    window.openAuthModal('login');
+                } else {
+                    showToast(perm.message, 'warn');
+                }
+                const sel = document.getElementById(`${prefix}-${kind}`);
+                if (sel && sel.value === '__ADD_NEW__') {
+                    sel.value = isBrand ? '' : 'Grocery';
+                    refreshPremiumSelect(sel);
+                }
+                return;
+            }
+        }
         const wrap = document.getElementById(`${prefix}-new-${kind}-wrap`);
         const input = document.getElementById(`${prefix}-new-${kind}-input`);
         if (!wrap) return;
@@ -872,9 +919,14 @@
 
     function confirmNewTaxonomy(kind, prefix = 'f') {
         const isBrand = kind === 'brand';
-        const allowed = isBrand ? hasAdminService('brand_manage') : hasAdminService('category_manage');
-        if (!allowed) {
-            showToast(`Only Super Admin authorized users can add new ${isBrand ? 'brands' : 'categories'}.`, 'warn');
+        const perm = isBrand ? canUserAddBrand() : canUserAddCategory();
+        if (!perm.allowed) {
+            if (perm.reason === 'login_required') {
+                showToast(perm.message, 'warn');
+                window.openAuthModal('login');
+            } else {
+                showToast(perm.message, 'warn');
+            }
             toggleNewTaxonomyInput(kind, false, prefix);
             return null;
         }
@@ -895,21 +947,35 @@
             localStorage.setItem(lsKey, JSON.stringify(custom));
             if (isBrand) mergeBrands([finalVal]);
             else mergeCategories([finalVal]);
-            if (state.adminSession?.token) {
-                const rpcName = isBrand ? 'admin_create_brand' : 'admin_create_category';
-                const body = isBrand
+
+            const useAdminTaxRpc = Boolean(
+                state.adminSession?.token &&
+                hasAdminService(isBrand ? 'brand_add' : 'category_add')
+            );
+            const rpcName = useAdminTaxRpc
+                ? (isBrand ? 'admin_create_brand' : 'admin_create_category')
+                : (isBrand ? 'public_create_brand' : 'public_create_category');
+            const body = useAdminTaxRpc
+                ? (isBrand
                     ? { p_token: state.adminSession.token, p_name: finalVal, p_logo_url: '' }
-                    : { p_token: state.adminSession.token, p_name: finalVal, p_short_label: finalVal };
-                supaFetch(`/rest/v1/rpc/${rpcName}`, {
-                    method: 'POST',
-                    useAnon: true,
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(body)
-                }).then(() => {
+                    : { p_token: state.adminSession.token, p_name: finalVal, p_short_label: finalVal })
+                : (isBrand
+                    ? { p_name: finalVal, p_logo_url: '', p_user_token: state.userSession?.user_token || null }
+                    : { p_name: finalVal, p_short_label: finalVal, p_user_token: state.userSession?.user_token || null });
+
+            supaFetch(`/rest/v1/rpc/${rpcName}`, {
+                method: 'POST',
+                useAnon: useAdminTaxRpc,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body)
+            }).then(({ data: rpcRes }) => {
+                if (rpcRes && rpcRes.ok === false && rpcRes.message) {
+                    showToast(rpcRes.message, 'warn');
+                } else {
                     loadCategoriesFromDB();
                     try { localStorage.setItem('SL_FACTS_TAXONOMY_SYNC_PING', String(Date.now())); } catch (e) {}
-                }).catch(() => {});
-            }
+                }
+            }).catch(() => {});
         }
         if (isBrand) populateBrandSelect(finalVal, `${prefix}-brand`);
         else populateCategorySelect(finalVal, `${prefix}-category`);
@@ -3861,11 +3927,23 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
     }, true);
 
     // ================= PERMISSIONS, AUTH (GOOGLE + ADMIN) & CUSTOMIZER =================
+    function adminUserHasServiceKey(adminObj, serviceKey) {
+        if (!adminObj) return false;
+        if (adminObj.is_super_admin) return true;
+        const sv = adminObj.services || {};
+        if (Object.prototype.hasOwnProperty.call(sv, serviceKey)) {
+            return Boolean(sv[serviceKey] === true);
+        }
+        const legacyKey = LEGACY_SERVICE_ALIASES[serviceKey];
+        if (legacyKey && Object.prototype.hasOwnProperty.call(sv, legacyKey)) {
+            return Boolean(sv[legacyKey] === true);
+        }
+        return false;
+    }
+
     function hasAdminService(serviceKey) {
         const adm = state.adminSession && state.adminSession.admin;
-        if (!adm) return false;
-        if (adm.is_super_admin) return true;
-        return Boolean(adm.services && adm.services[serviceKey] === true);
+        return adminUserHasServiceKey(adm, serviceKey);
     }
 
     function hasAnyWorkspaceService() {
@@ -3873,10 +3951,29 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         if (!adm) return false;
         if (adm.is_super_admin) return true;
         const workspaceKeys = [
-            'category_manage', 'brand_manage', 'reports_manage',
-            'access_controls', 'site_customize', 'manage_admins', 'admin_panel_access'
+            'category_add', 'category_edit', 'category_delete',
+            'brand_add', 'brand_edit', 'brand_delete',
+            'reports_manage', 'access_controls', 'site_customize', 'manage_admins', 'admin_panel_access'
         ];
-        return workspaceKeys.some((k) => Boolean(adm.services && adm.services[k] === true));
+        return workspaceKeys.some((k) => hasAdminService(k));
+    }
+
+    function evaluateAccessRule({ adminPermKey, enabled, audience, actionLabel, actionVerb }) {
+        if (hasAdminService(adminPermKey)) return { allowed: true, mode: 'admin' };
+        if (enabled === false) {
+            return { allowed: false, reason: 'disabled', message: `${actionLabel} is currently disabled by administrator.` };
+        }
+        const aud = audience || 'all';
+        if (aud === 'admin_only') {
+            return { allowed: false, reason: 'admin_only', message: `${actionLabel} is currently restricted to Admin users only.` };
+        }
+        if (aud === 'logged_in' && !state.userSession) {
+            return { allowed: false, reason: 'login_required', message: `Please sign in to ${actionVerb}.` };
+        }
+        if (aud === 'guest_only' && state.userSession) {
+            return { allowed: false, reason: 'guest_only', message: `${actionLabel} is currently enabled for unlogged guest users only.` };
+        }
+        return { allowed: true, mode: 'public' };
     }
 
     function canUserAddProductPublicOnly() {
@@ -3890,60 +3987,69 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
     }
 
     function canUserAddProduct() {
-        if (hasAdminService('product_add')) return { allowed: true, mode: 'admin' };
         const cfg = state.siteConfig || DEFAULT_SITE_CONFIG;
-        if (cfg.allow_product_add === false) {
-            return { allowed: false, reason: 'disabled', message: 'Adding new products is currently disabled by administrator.' };
-        }
-        const aud = cfg.product_add_audience || 'all';
-        if (aud === 'admin_only') {
-            return { allowed: false, reason: 'admin_only', message: 'Adding products is currently restricted to Admin users only.' };
-        }
-        if (aud === 'logged_in' && !state.userSession) {
-            return { allowed: false, reason: 'login_required', message: 'Please sign in to add products.' };
-        }
-        if (aud === 'guest_only' && state.userSession) {
-            return { allowed: false, reason: 'guest_only', message: 'Adding products is currently enabled for unlogged guest users only.' };
-        }
-        return { allowed: true, mode: 'public' };
+        return evaluateAccessRule({
+            adminPermKey: 'product_add',
+            enabled: cfg.allow_product_add !== false,
+            audience: cfg.product_add_audience || 'all',
+            actionLabel: 'Adding new products',
+            actionVerb: 'add products'
+        });
     }
 
     function canUserEditProduct() {
-        if (hasAdminService('product_edit')) return { allowed: true, mode: 'admin' };
         const cfg = state.siteConfig || DEFAULT_SITE_CONFIG;
-        if (cfg.allow_product_edit === false) {
-            return { allowed: false, reason: 'disabled', message: 'Product editing is currently disabled by administrator.' };
-        }
-        const aud = cfg.product_edit_audience || 'all';
-        if (aud === 'admin_only') {
-            return { allowed: false, reason: 'admin_only', message: 'Product editing is currently restricted to Admin users only.' };
-        }
-        if (aud === 'logged_in' && !state.userSession) {
-            return { allowed: false, reason: 'login_required', message: 'Please sign in to edit products.' };
-        }
-        if (aud === 'guest_only' && state.userSession) {
-            return { allowed: false, reason: 'guest_only', message: 'Product editing is currently enabled for unlogged guest users only.' };
-        }
-        return { allowed: true, mode: 'public' };
+        return evaluateAccessRule({
+            adminPermKey: 'product_edit',
+            enabled: cfg.allow_product_edit !== false,
+            audience: cfg.product_edit_audience || 'all',
+            actionLabel: 'Product editing',
+            actionVerb: 'edit products'
+        });
+    }
+
+    function canUserAddCategory() {
+        const cfg = state.siteConfig || DEFAULT_SITE_CONFIG;
+        return evaluateAccessRule({
+            adminPermKey: 'category_add',
+            enabled: cfg.allow_inline_category_add !== false,
+            audience: cfg.category_add_audience || 'all',
+            actionLabel: 'Adding new categories',
+            actionVerb: 'add categories'
+        });
+    }
+
+    function canUserEditCategory() {
+        const cfg = state.siteConfig || DEFAULT_SITE_CONFIG;
+        return evaluateAccessRule({
+            adminPermKey: 'category_edit',
+            enabled: cfg.allow_category_edit !== false,
+            audience: cfg.category_edit_audience || 'admin_only',
+            actionLabel: 'Category editing',
+            actionVerb: 'edit categories'
+        });
+    }
+
+    function canUserAddBrand() {
+        const cfg = state.siteConfig || DEFAULT_SITE_CONFIG;
+        return evaluateAccessRule({
+            adminPermKey: 'brand_add',
+            enabled: cfg.allow_inline_brand_add !== false,
+            audience: cfg.brand_add_audience || 'all',
+            actionLabel: 'Adding new brands',
+            actionVerb: 'add brands'
+        });
     }
 
     function canUserEditBrand() {
-        if (hasAdminService('brand_manage')) return { allowed: true, mode: 'admin' };
         const cfg = state.siteConfig || DEFAULT_SITE_CONFIG;
-        if (cfg.allow_brand_edit === false) {
-            return { allowed: false, reason: 'disabled', message: 'Brand editing is currently disabled by administrator.' };
-        }
-        const aud = cfg.brand_edit_audience || 'admin_only';
-        if (aud === 'admin_only') {
-            return { allowed: false, reason: 'admin_only', message: 'Brand editing is currently restricted to Admin users only.' };
-        }
-        if (aud === 'logged_in' && !state.userSession) {
-            return { allowed: false, reason: 'login_required', message: 'Please sign in to edit brands & logos.' };
-        }
-        if (aud === 'guest_only' && state.userSession) {
-            return { allowed: false, reason: 'guest_only', message: 'Brand editing is currently enabled for unlogged guest users only.' };
-        }
-        return { allowed: true, mode: 'public' };
+        return evaluateAccessRule({
+            adminPermKey: 'brand_edit',
+            enabled: cfg.allow_brand_edit !== false,
+            audience: cfg.brand_edit_audience || 'admin_only',
+            actionLabel: 'Brand editing',
+            actionVerb: 'edit brands & logos'
+        });
     }
 
     let pendingConfirmResolver = null;
@@ -4678,8 +4784,16 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
     function updateDirectoryActionButtons() {
         const addBrandBtn = document.getElementById('dir-add-brand-btn');
         const addCatBtn = document.getElementById('dir-add-category-btn');
-        if (addBrandBtn) addBrandBtn.style.display = hasAdminService('brand_manage') ? 'inline-flex' : 'none';
-        if (addCatBtn) addCatBtn.style.display = hasAdminService('category_manage') ? 'inline-flex' : 'none';
+        const brandPerm = canUserAddBrand();
+        const catPerm = canUserAddCategory();
+        if (addBrandBtn) {
+            addBrandBtn.style.display = brandPerm.allowed ? 'inline-flex' : 'none';
+            addBrandBtn.title = brandPerm.allowed ? 'Add Brand' : (brandPerm.message || '');
+        }
+        if (addCatBtn) {
+            addCatBtn.style.display = catPerm.allowed ? 'inline-flex' : 'none';
+            addCatBtn.title = catPerm.allowed ? 'Add Category' : (catPerm.message || '');
+        }
     }
 
     function renderBrandsPageGrid() {
@@ -5089,8 +5203,8 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         populateBrandSelect(document.getElementById('f-brand')?.value || '', 'f-brand');
         populateBrandSelect(document.getElementById('e-brand')?.value || '', 'e-brand');
 
-        const canAddCat = hasAdminService('category_manage');
-        const canAddBrand = hasAdminService('brand_manage');
+        const canAddCat = canUserAddCategory().allowed;
+        const canAddBrand = canUserAddBrand().allowed;
         document.querySelectorAll('button[onclick*="toggleNewCategoryInput(true"]').forEach((b) => {
             b.style.display = canAddCat ? 'inline-flex' : 'none';
         });
@@ -5151,7 +5265,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         const allTabs = [
             { key: 'overview', label: 'Overview', show: isSuper || hasAdminService('admin_panel_access') },
             { key: 'access', label: 'Access Rules', show: isSuper || hasAdminService('access_controls') },
-            { key: 'taxonomy', label: 'Categories & Brands', show: isSuper || hasAdminService('category_manage') || hasAdminService('brand_manage') },
+            { key: 'taxonomy', label: 'Categories & Brands', show: isSuper || hasAdminService('category_add') || hasAdminService('category_edit') || hasAdminService('category_delete') || hasAdminService('brand_add') || hasAdminService('brand_edit') || hasAdminService('brand_delete') },
             { key: 'products', label: 'Products & Reports', show: isSuper || hasAdminService('product_edit') || hasAdminService('product_delete') || hasAdminService('product_verify') || hasAdminService('reports_manage') },
             { key: 'customizer', label: 'Site Customizer', show: isSuper || hasAdminService('site_customize') },
             { key: 'admins', label: 'Admin Users', show: isSuper || hasAdminService('manage_admins') },
@@ -5240,6 +5354,27 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                         </div>
                         <div class="admin-row-card">
                             <div class="admin-row-main">
+                                <div class="admin-row-title">Category Add (+ New &amp; Directory) <span class="badge ${c.allow_inline_category_add !== false ? 'badge-verified' : 'badge-source'}">${c.allow_inline_category_add !== false ? 'ON' : 'OFF'}</span></div>
+                                <div class="admin-row-sub">Enabled for: <strong>${escapeHtml(audLabel(c.category_add_audience || 'all'))}</strong></div>
+                            </div>
+                            <button type="button" class="btn btn-ghost btn-compact" onclick="switchAdminPanelTab('access')">Configure</button>
+                        </div>
+                        <div class="admin-row-card">
+                            <div class="admin-row-main">
+                                <div class="admin-row-title">Category Edit <span class="badge ${c.allow_category_edit !== false ? 'badge-verified' : 'badge-source'}">${c.allow_category_edit !== false ? 'ON' : 'OFF'}</span></div>
+                                <div class="admin-row-sub">Enabled for: <strong>${escapeHtml(audLabel(c.category_edit_audience || 'admin_only'))}</strong></div>
+                            </div>
+                            <button type="button" class="btn btn-ghost btn-compact" onclick="switchAdminPanelTab('access')">Configure</button>
+                        </div>
+                        <div class="admin-row-card">
+                            <div class="admin-row-main">
+                                <div class="admin-row-title">Brand Add (+ New &amp; Directory) <span class="badge ${c.allow_inline_brand_add !== false ? 'badge-verified' : 'badge-source'}">${c.allow_inline_brand_add !== false ? 'ON' : 'OFF'}</span></div>
+                                <div class="admin-row-sub">Enabled for: <strong>${escapeHtml(audLabel(c.brand_add_audience || 'all'))}</strong></div>
+                            </div>
+                            <button type="button" class="btn btn-ghost btn-compact" onclick="switchAdminPanelTab('access')">Configure</button>
+                        </div>
+                        <div class="admin-row-card">
+                            <div class="admin-row-main">
                                 <div class="admin-row-title">Brand Edit &amp; Logos <span class="badge ${c.allow_brand_edit !== false ? 'badge-verified' : 'badge-source'}">${c.allow_brand_edit !== false ? 'ON' : 'OFF'}</span></div>
                                 <div class="admin-row-sub">Enabled for: <strong>${escapeHtml(audLabel(c.brand_edit_audience || 'admin_only'))}</strong></div>
                             </div>
@@ -5319,11 +5454,74 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                     </div>
 
                     <div class="admin-card-box">
-                        <h4>3. Brand Edit &amp; Logo Controls</h4>
+                        <h4>3. Category Add &amp; Edit Controls</h4>
+                        <label class="admin-switch-row" for="cfg-inline-cat" style="margin-bottom:12px;">
+                            <span>
+                                <strong>Enable Category Add</strong>
+                                <small>Shows "+ New" in Add/Edit Product and "+ Add Category" in Directory</small>
+                            </span>
+                            <span class="sl-switch">
+                                <input type="checkbox" id="cfg-inline-cat" ${c.allow_inline_category_add !== false ? 'checked' : ''} />
+                                <span class="sl-switch-slider"></span>
+                            </span>
+                        </label>
+                        <div class="form-group" style="margin-bottom:14px;">
+                            <label for="cfg-cat-add-audience">Who can Add Categories?</label>
+                            <select id="cfg-cat-add-audience" class="form-control">
+                                <option value="all" ${(c.category_add_audience || 'all') === 'all' ? 'selected' : ''}>Both (Login Users + New / Unlogged Users)</option>
+                                <option value="logged_in" ${c.category_add_audience === 'logged_in' ? 'selected' : ''}>Logged-in Users Only</option>
+                                <option value="guest_only" ${c.category_add_audience === 'guest_only' ? 'selected' : ''}>New / Unlogged Users Only (Guests)</option>
+                                <option value="admin_only" ${c.category_add_audience === 'admin_only' ? 'selected' : ''}>Admin Users Only</option>
+                            </select>
+                        </div>
+
+                        <label class="admin-switch-row" for="cfg-allow-cat-edit" style="margin-bottom:12px;">
+                            <span>
+                                <strong>Enable Category Edit</strong>
+                                <small>Allow renaming categories and customizing short filter labels</small>
+                            </span>
+                            <span class="sl-switch">
+                                <input type="checkbox" id="cfg-allow-cat-edit" ${c.allow_category_edit !== false ? 'checked' : ''} />
+                                <span class="sl-switch-slider"></span>
+                            </span>
+                        </label>
+                        <div class="form-group">
+                            <label for="cfg-cat-edit-audience">Who can Edit Categories?</label>
+                            <select id="cfg-cat-edit-audience" class="form-control">
+                                <option value="all" ${c.category_edit_audience === 'all' ? 'selected' : ''}>Both (Login Users + New / Unlogged Users)</option>
+                                <option value="logged_in" ${c.category_edit_audience === 'logged_in' ? 'selected' : ''}>Logged-in Users Only</option>
+                                <option value="guest_only" ${c.category_edit_audience === 'guest_only' ? 'selected' : ''}>New / Unlogged Users Only (Guests)</option>
+                                <option value="admin_only" ${(c.category_edit_audience || 'admin_only') === 'admin_only' ? 'selected' : ''}>Admin Users Only</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="admin-card-box">
+                        <h4>4. Brand Add, Edit &amp; Logo Controls</h4>
+                        <label class="admin-switch-row" for="cfg-inline-brand" style="margin-bottom:12px;">
+                            <span>
+                                <strong>Enable Brand Add</strong>
+                                <small>Shows "+ New" in Add/Edit Product and "+ Add Brand" in Directory</small>
+                            </span>
+                            <span class="sl-switch">
+                                <input type="checkbox" id="cfg-inline-brand" ${c.allow_inline_brand_add !== false ? 'checked' : ''} />
+                                <span class="sl-switch-slider"></span>
+                            </span>
+                        </label>
+                        <div class="form-group" style="margin-bottom:14px;">
+                            <label for="cfg-brand-add-audience">Who can Add Brands?</label>
+                            <select id="cfg-brand-add-audience" class="form-control">
+                                <option value="all" ${(c.brand_add_audience || 'all') === 'all' ? 'selected' : ''}>Both (Login Users + New / Unlogged Users)</option>
+                                <option value="logged_in" ${c.brand_add_audience === 'logged_in' ? 'selected' : ''}>Logged-in Users Only</option>
+                                <option value="guest_only" ${c.brand_add_audience === 'guest_only' ? 'selected' : ''}>New / Unlogged Users Only (Guests)</option>
+                                <option value="admin_only" ${c.brand_add_audience === 'admin_only' ? 'selected' : ''}>Admin Users Only</option>
+                            </select>
+                        </div>
+
                         <label class="admin-switch-row" for="cfg-allow-brand-edit" style="margin-bottom:12px;">
                             <span>
                                 <strong>Enable Brand Edit / Logo</strong>
-                                <small>Allow renaming brands and uploading/removing brand logos (Admins with Brand access can always edit)</small>
+                                <small>Allow renaming brands and uploading/removing brand logos (Admins with Edit Brands access can always edit)</small>
                             </span>
                             <span class="sl-switch">
                                 <input type="checkbox" id="cfg-allow-brand-edit" ${c.allow_brand_edit !== false ? 'checked' : ''} />
@@ -5342,28 +5540,8 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                     </div>
 
                     <div class="admin-card-box">
-                        <h4>4. Inline Taxonomy &amp; Reports</h4>
+                        <h4>5. Issue Reports</h4>
                         <div class="admin-list-stack">
-                            <label class="admin-switch-row" for="cfg-inline-cat">
-                                <span>
-                                    <strong>Allow Users to Add New Categories</strong>
-                                    <small>Shows "+ New" category option in Add/Edit Product forms</small>
-                                </span>
-                                <span class="sl-switch">
-                                    <input type="checkbox" id="cfg-inline-cat" ${c.allow_inline_category_add !== false ? 'checked' : ''} />
-                                    <span class="sl-switch-slider"></span>
-                                </span>
-                            </label>
-                            <label class="admin-switch-row" for="cfg-inline-brand">
-                                <span>
-                                    <strong>Allow Users to Add New Brands</strong>
-                                    <small>Shows "+ New" brand option in Add/Edit Product forms</small>
-                                </span>
-                                <span class="sl-switch">
-                                    <input type="checkbox" id="cfg-inline-brand" ${c.allow_inline_brand_add !== false ? 'checked' : ''} />
-                                    <span class="sl-switch-slider"></span>
-                                </span>
-                            </label>
                             <label class="admin-switch-row" for="cfg-login-report">
                                 <span>
                                     <strong>Require Google Login for Issue Reports</strong>
@@ -5396,10 +5574,14 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                 product_add_audience: document.getElementById('cfg-add-audience')?.value || 'all',
                 allow_product_edit: Boolean(document.getElementById('cfg-allow-edit')?.checked),
                 product_edit_audience: document.getElementById('cfg-edit-audience')?.value || 'all',
+                allow_inline_category_add: Boolean(document.getElementById('cfg-inline-cat')?.checked),
+                category_add_audience: document.getElementById('cfg-cat-add-audience')?.value || 'all',
+                allow_category_edit: Boolean(document.getElementById('cfg-allow-cat-edit')?.checked),
+                category_edit_audience: document.getElementById('cfg-cat-edit-audience')?.value || 'admin_only',
+                allow_inline_brand_add: Boolean(document.getElementById('cfg-inline-brand')?.checked),
+                brand_add_audience: document.getElementById('cfg-brand-add-audience')?.value || 'all',
                 allow_brand_edit: Boolean(document.getElementById('cfg-allow-brand-edit')?.checked),
                 brand_edit_audience: document.getElementById('cfg-brand-edit-audience')?.value || 'admin_only',
-                allow_inline_category_add: Boolean(document.getElementById('cfg-inline-cat')?.checked),
-                allow_inline_brand_add: Boolean(document.getElementById('cfg-inline-brand')?.checked),
                 require_login_for_report: Boolean(document.getElementById('cfg-login-report')?.checked)
             };
             await saveSiteConfigPatch(patch);
@@ -5476,12 +5658,16 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                         ${shortLbl && shortLbl !== name ? `<span class="badge badge-source">Pill: ${escapeHtml(shortLbl)}</span>` : ''}
                     </div>
                     <div class="admin-tax-card-actions">
-                        <button type="button" class="btn btn-ghost btn-compact" onclick="event.stopPropagation(); openTaxonomyModal('${kind}', 'edit', ${idx})">${!isCats ? 'Edit / Logo' : 'Edit'}</button>
-                        <button type="button" class="btn ${cnt > 0 ? 'btn-ghost' : 'btn-danger-soft'} btn-compact"
-                            ${cnt > 0 ? 'title="Cannot delete: assigned to products"' : ''}
-                            onclick="event.stopPropagation(); deleteTaxonomyItem('${kind}', ${idx}, ${cnt})">
-                            ${cnt > 0 ? '🔒 In Use' : 'Delete'}
-                        </button>
+                        ${(isCats ? hasAdminService('category_edit') : hasAdminService('brand_edit'))
+                            ? `<button type="button" class="btn btn-ghost btn-compact" onclick="event.stopPropagation(); openTaxonomyModal('${kind}', 'edit', ${idx})">${!isCats ? 'Edit / Logo' : 'Edit'}</button>`
+                            : ''}
+                        ${(isCats ? hasAdminService('category_delete') : hasAdminService('brand_delete'))
+                            ? `<button type="button" class="btn ${cnt > 0 ? 'btn-ghost' : 'btn-danger-soft'} btn-compact"
+                                ${cnt > 0 ? 'title="Cannot delete: assigned to products"' : ''}
+                                onclick="event.stopPropagation(); deleteTaxonomyItem('${kind}', ${idx}, ${cnt})">
+                                ${cnt > 0 ? '🔒 In Use' : 'Delete'}
+                            </button>`
+                            : ''}
                     </div>
                 </article>
             `;
@@ -5505,12 +5691,13 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
 
     async function renderAdminTaxonomyPane(pane) {
         await loadCategoriesFromDB();
-        const canCat = hasAdminService('category_manage');
-        const canBrand = hasAdminService('brand_manage');
+        const canCat = hasAdminService('category_add') || hasAdminService('category_edit') || hasAdminService('category_delete');
+        const canBrand = hasAdminService('brand_add') || hasAdminService('brand_edit') || hasAdminService('brand_delete');
         if (!canCat && canBrand) state.adminTaxSubTab = 'brands';
         if (canCat && !canBrand) state.adminTaxSubTab = 'categories';
 
         const isCats = state.adminTaxSubTab === 'categories';
+        const canAddCur = isCats ? hasAdminService('category_add') : hasAdminService('brand_add');
         const curSearch = state.adminTaxSearch || '';
 
         pane.innerHTML = `
@@ -5520,9 +5707,9 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                         <h3>Categories &amp; Brands Manager</h3>
                         <p>Edit/rename or delete. Items with 1 or more assigned products are protected from deletion.</p>
                     </div>
-                    <button type="button" class="btn btn-primary btn-compact" onclick="openTaxonomyModal('${isCats ? 'category' : 'brand'}', 'add', '')">
+                    ${canAddCur ? `<button type="button" class="btn btn-primary btn-compact" onclick="openTaxonomyModal('${isCats ? 'category' : 'brand'}', 'add', '')">
                         + Add ${isCats ? 'Category' : 'Brand'}
-                    </button>
+                    </button>` : ''}
                 </div>
 
                 <div class="admin-subtabs">
@@ -5582,10 +5769,8 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         const { kind, name, products, loading, query } = td;
         const isBrand = kind === 'brand';
         const logoUrl = isBrand ? getBrandLogoUrl(name) : '';
-        const brandPerm = isBrand ? canUserEditBrand() : null;
-        const canEdit = isBrand
-            ? (brandPerm.allowed || brandPerm.reason === 'login_required')
-            : hasAdminService('category_manage');
+        const taxPerm = isBrand ? canUserEditBrand() : canUserEditCategory();
+        const canEdit = Boolean(taxPerm.allowed || taxPerm.reason === 'login_required');
         const verifiedCount = products.filter((p) => Boolean(p.verified)).length;
         const crossSet = new Set(
             products.map((p) => String(isBrand ? (p.category || '') : (p.brand || '')).trim()).filter(Boolean)
@@ -5614,7 +5799,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                         </div>
                     </div>
                 </div>
-                ${canEdit ? `<button type="button" class="btn btn-ghost btn-compact" onclick="openTaxonomyModal('${kind}', 'edit', '${escapeHtml(name).replace(/'/g, "\\'")}')" title="${(isBrand && brandPerm?.reason === 'login_required') ? 'Sign in to edit brands & logos' : ''}">${isBrand ? 'Edit / Logo' : 'Edit'}</button>` : ''}
+                ${canEdit ? `<button type="button" class="btn btn-ghost btn-compact" onclick="openTaxonomyModal('${kind}', 'edit', '${escapeHtml(name).replace(/'/g, "\\'")}')" title="${taxPerm?.reason === 'login_required' ? `Sign in to edit ${isBrand ? 'brands & logos' : 'categories'}` : ''}">${isBrand ? 'Edit / Logo' : 'Edit'}</button>` : ''}
             `;
         }
 
@@ -5908,24 +6093,17 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
     };
 
     window.openTaxonomyModal = function openTaxonomyModal(kind, mode, oldNameOrIdx) {
-        if (mode === 'add') {
-            const canAdd = kind === 'category' ? hasAdminService('category_manage') : hasAdminService('brand_manage');
-            if (!canAdd) {
-                showToast(`Only users granted "${kind === 'category' ? 'Manage Categories' : 'Manage Brands'}" access by Super Admin can add new ${kind === 'category' ? 'categories' : 'brands'}.`, 'warn');
-                return;
+        const perm = mode === 'add'
+            ? (kind === 'category' ? canUserAddCategory() : canUserAddBrand())
+            : (kind === 'category' ? canUserEditCategory() : canUserEditBrand());
+        if (!perm.allowed) {
+            if (perm.reason === 'login_required') {
+                showToast(perm.message, 'warn');
+                window.openAuthModal('login');
+            } else {
+                showToast(perm.message, 'warn');
             }
-        }
-        if (kind === 'brand' && mode === 'edit') {
-            const perm = canUserEditBrand();
-            if (!perm.allowed) {
-                if (perm.reason === 'login_required') {
-                    showToast(perm.message, 'warn');
-                    window.openAuthModal('login');
-                } else {
-                    showToast(perm.message, 'warn');
-                }
-                return;
-            }
+            return;
         }
         const oldName = resolveTaxonomyNameArg(kind, oldNameOrIdx);
         document.getElementById('tax-kind').value = kind;
@@ -5985,9 +6163,12 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
 
             let rpcName = '';
             let body = {};
+            const requiredAdminKey = kind === 'category'
+                ? (mode === 'add' ? 'category_add' : 'category_edit')
+                : (mode === 'add' ? 'brand_add' : 'brand_edit');
             const useAdminTaxRpc = Boolean(
                 state.adminSession?.token &&
-                (kind === 'category' ? hasAdminService('category_manage') : hasAdminService('brand_manage'))
+                hasAdminService(requiredAdminKey)
             );
 
             if (useAdminTaxRpc) {
@@ -6011,14 +6192,33 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                     body.p_new_name = newName;
                     body.p_logo_url = brandLogoUrl;
                 }
-            } else if (kind === 'brand' && mode === 'edit') {
-                rpcName = 'public_update_brand';
-                body.p_old_name = oldName;
-                body.p_new_name = newName;
-                body.p_logo_url = brandLogoUrl;
-                body.p_user_token = state.userSession?.user_token || null;
             } else {
-                throw new Error('Administrator permission is required for this action.');
+                const pubPerm = mode === 'add'
+                    ? (kind === 'category' ? canUserAddCategory() : canUserAddBrand())
+                    : (kind === 'category' ? canUserEditCategory() : canUserEditBrand());
+                if (!pubPerm.allowed) {
+                    throw new Error(pubPerm.message || 'Permission required for this action.');
+                }
+                body.p_user_token = state.userSession?.user_token || null;
+                if (kind === 'category' && mode === 'add') {
+                    rpcName = 'public_create_category';
+                    body.p_name = newName;
+                    body.p_short_label = shortLbl;
+                } else if (kind === 'category' && mode === 'edit') {
+                    rpcName = 'public_update_category';
+                    body.p_old_name = oldName;
+                    body.p_new_name = newName;
+                    body.p_short_label = shortLbl;
+                } else if (kind === 'brand' && mode === 'add') {
+                    rpcName = 'public_create_brand';
+                    body.p_name = newName;
+                    body.p_logo_url = brandLogoUrl;
+                } else {
+                    rpcName = 'public_update_brand';
+                    body.p_old_name = oldName;
+                    body.p_new_name = newName;
+                    body.p_logo_url = brandLogoUrl;
+                }
             }
 
             const { data: res } = await supaFetch(`/rest/v1/rpc/${rpcName}`, {
@@ -6072,8 +6272,15 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             }
         } catch (err) {
             const msg = String(err.message || '');
-            if (msg.includes('admin_create_brand') || msg.includes('admin_rename_brand') || msg.includes('public_update_brand')) {
-                showToast('Please run the updated sl-product-facts/supabase-admin-auth.sql in Supabase SQL Editor to enable Brand access rules.', 'warn');
+            if (
+                msg.includes('admin_create_brand') ||
+                msg.includes('admin_rename_brand') ||
+                msg.includes('public_update_brand') ||
+                msg.includes('public_create_brand') ||
+                msg.includes('public_create_category') ||
+                msg.includes('public_update_category')
+            ) {
+                showToast('Please run the updated sl-product-facts/supabase-admin-auth.sql in Supabase SQL Editor to enable full Category & Brand access rules.', 'warn');
             } else {
                 showToast(msg, 'error');
             }
@@ -6084,6 +6291,11 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
     };
 
     window.deleteTaxonomyItem = async function deleteTaxonomyItem(kind, nameOrIdx, knownCount = 0) {
+        const delKey = kind === 'category' ? 'category_delete' : 'brand_delete';
+        if (!hasAdminService(delKey)) {
+            showToast(`Only admins granted "Delete ${kind === 'category' ? 'Categories' : 'Brands'}" access can delete.`, 'warn');
+            return;
+        }
         const name = resolveTaxonomyNameArg(kind, nameOrIdx);
         if (knownCount > 0) {
             showToast(`Cannot delete "${name}": ${knownCount} product(s) are assigned to this ${kind}.`, 'warn');
@@ -6761,7 +6973,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
 
                 <div class="admin-list-stack">
                     ${users.map((u) => {
-                        const enabledServices = ADMIN_SERVICES_META.filter((s) => u.is_super_admin || (u.services && u.services[s.key]));
+                        const enabledServices = ADMIN_SERVICES_META.filter((s) => adminUserHasServiceKey(u, s.key));
                         const subBits = [
                             `<code>@${escapeHtml(u.username)}</code>`,
                             u.email ? escapeHtml(u.email) : '',
@@ -6872,7 +7084,9 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             const sv = (u && u.services) || {};
             const lockedSuper = Boolean(u && u.is_super_admin);
             grid.innerHTML = ADMIN_SERVICES_META.map((s) => {
-                const checked = lockedSuper || Boolean(sv[s.key]);
+                const legacyKey = LEGACY_SERVICE_ALIASES[s.key];
+                const hasExplicit = Object.prototype.hasOwnProperty.call(sv, s.key);
+                const checked = lockedSuper || Boolean(hasExplicit ? sv[s.key] : (legacyKey ? sv[legacyKey] : false));
                 return `
                     <label class="admin-service-tile" for="ausvc-${s.key}">
                         <span>
@@ -6891,7 +7105,10 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
     };
 
     window.applyAdminServicePreset = function applyAdminServicePreset(preset) {
-        const catalogKeys = new Set(['product_add', 'product_edit', 'product_edit_barcode', 'product_verify', 'category_manage', 'brand_manage', 'reports_manage']);
+        const catalogKeys = new Set([
+            'product_add', 'product_edit', 'product_edit_barcode', 'product_verify',
+            'category_add', 'category_edit', 'brand_add', 'brand_edit', 'reports_manage'
+        ]);
         document.querySelectorAll('#au-services-grid input[data-service-key]').forEach((cb) => {
             if (cb.disabled) return;
             const k = cb.dataset.serviceKey;

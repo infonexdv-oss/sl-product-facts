@@ -215,10 +215,14 @@ VALUES (
         'product_add_audience', 'all',
         'allow_product_edit', true,
         'product_edit_audience', 'all',
+        'allow_inline_category_add', true,
+        'category_add_audience', 'all',
+        'allow_category_edit', true,
+        'category_edit_audience', 'admin_only',
+        'allow_inline_brand_add', true,
+        'brand_add_audience', 'all',
         'allow_brand_edit', true,
         'brand_edit_audience', 'admin_only',
-        'allow_inline_category_add', true,
-        'allow_inline_brand_add', true,
         'require_login_for_report', false,
         'site_name', 'SL Product Facts',
         'brand_badge', '1-Way API',
@@ -300,8 +304,12 @@ VALUES (
         'product_edit_barcode', true,
         'product_delete', true,
         'product_verify', true,
-        'category_manage', true,
-        'brand_manage', true,
+        'category_add', true,
+        'category_edit', true,
+        'category_delete', true,
+        'brand_add', true,
+        'brand_edit', true,
+        'brand_delete', true,
         'reports_manage', true,
         'access_controls', true,
         'site_customize', true,
@@ -413,7 +421,17 @@ BEGIN
     END IF;
 
     IF p_required_service IS NOT NULL AND NOT v_admin.is_super_admin THEN
-        IF coalesce((v_admin.services ->> p_required_service)::boolean, false) IS NOT TRUE THEN
+        IF (
+            CASE
+                WHEN coalesce(v_admin.services, '{}'::jsonb) ? p_required_service
+                    THEN coalesce((v_admin.services ->> p_required_service)::boolean, false)
+                WHEN p_required_service IN ('category_add', 'category_edit', 'category_delete')
+                    THEN coalesce((v_admin.services ->> 'category_manage')::boolean, false)
+                WHEN p_required_service IN ('brand_add', 'brand_edit', 'brand_delete')
+                    THEN coalesce((v_admin.services ->> 'brand_manage')::boolean, false)
+                ELSE false
+            END
+        ) IS NOT TRUE THEN
             RAISE EXCEPTION 'FORBIDDEN: Service "%" is not enabled for this admin', p_required_service;
         END IF;
     END IF;
@@ -1431,7 +1449,7 @@ DECLARE
     v_short text := regexp_replace(btrim(coalesce(p_short_label, '')), '\s+', ' ', 'g');
     v_row public.sl_categories;
 BEGIN
-    v_admin := public._verify_admin_session(p_token, 'category_manage');
+    v_admin := public._verify_admin_session(p_token, 'category_add');
     IF char_length(v_name) < 2 THEN
         RETURN jsonb_build_object('ok', false, 'message', 'Category name must be at least 2 characters.');
     END IF;
@@ -1464,7 +1482,7 @@ DECLARE
     v_target_id uuid;
     v_affected integer := 0;
 BEGIN
-    v_admin := public._verify_admin_session(p_token, 'category_manage');
+    v_admin := public._verify_admin_session(p_token, 'category_edit');
     IF char_length(v_new) < 2 THEN
         RETURN jsonb_build_object('ok', false, 'message', 'Category name must be at least 2 characters.');
     END IF;
@@ -1518,7 +1536,7 @@ DECLARE
     v_name text := btrim(coalesce(p_name, ''));
     v_cnt integer := 0;
 BEGIN
-    v_admin := public._verify_admin_session(p_token, 'category_manage');
+    v_admin := public._verify_admin_session(p_token, 'category_delete');
 
     SELECT count(*)::integer INTO v_cnt
     FROM public.sl_products
@@ -1556,7 +1574,7 @@ DECLARE
     v_logo text := left(btrim(coalesce(p_logo_url, '')), 600);
     v_row public.sl_brands;
 BEGIN
-    v_admin := public._verify_admin_session(p_token, 'brand_manage');
+    v_admin := public._verify_admin_session(p_token, 'brand_add');
     IF char_length(v_name) < 2 THEN
         RETURN jsonb_build_object('ok', false, 'message', 'Brand name must be at least 2 characters.');
     END IF;
@@ -1589,7 +1607,7 @@ DECLARE
     v_best_logo text := '';
     v_affected integer := 0;
 BEGIN
-    v_admin := public._verify_admin_session(p_token, 'brand_manage');
+    v_admin := public._verify_admin_session(p_token, 'brand_edit');
     IF char_length(v_new) < 2 THEN
         RETURN jsonb_build_object('ok', false, 'message', 'Brand name must be at least 2 characters.');
     END IF;
@@ -1649,7 +1667,7 @@ DECLARE
     v_name text := btrim(coalesce(p_name, ''));
     v_cnt integer := 0;
 BEGIN
-    v_admin := public._verify_admin_session(p_token, 'brand_manage');
+    v_admin := public._verify_admin_session(p_token, 'brand_delete');
 
     SELECT count(*)::integer INTO v_cnt
     FROM public.sl_products
@@ -1760,6 +1778,212 @@ BEGIN
     END IF;
 
     RETURN jsonb_build_object('ok', true, 'updated_products', v_affected, 'name', left(v_new, 100));
+END;
+$$;
+
+-- Public Category Create/Edit & Brand Create (enforces sl_site_config access rules)
+CREATE OR REPLACE FUNCTION public.public_create_category(
+    p_name text,
+    p_short_label text DEFAULT '',
+    p_user_token text DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+    v_name text := regexp_replace(btrim(coalesce(p_name, '')), '\s+', ' ', 'g');
+    v_short text := regexp_replace(btrim(coalesce(p_short_label, '')), '\s+', ' ', 'g');
+    v_cfg jsonb;
+    v_allow boolean;
+    v_audience text;
+    v_is_logged_in boolean := false;
+    v_row public.sl_categories;
+BEGIN
+    SELECT config INTO v_cfg FROM public.sl_site_config WHERE id = 'main';
+    v_allow := coalesce((v_cfg ->> 'allow_inline_category_add')::boolean, true);
+    v_audience := coalesce(NULLIF(v_cfg ->> 'category_add_audience', ''), 'all');
+    v_is_logged_in := (auth.uid() IS NOT NULL) OR EXISTS (
+        SELECT 1 FROM public.sl_website_sessions s
+        JOIN public.sl_website_users u ON u.id = s.user_id
+        WHERE s.token = btrim(coalesce(p_user_token, ''))
+          AND s.expires_at > now()
+          AND u.is_active = true
+    );
+
+    IF NOT v_allow THEN
+        RETURN jsonb_build_object('ok', false, 'error', 'CATEGORY_ADD_DISABLED', 'message', 'Adding new categories is currently disabled by administrator.');
+    END IF;
+    IF v_audience = 'admin_only' THEN
+        RETURN jsonb_build_object('ok', false, 'error', 'ADMIN_ONLY', 'message', 'Adding new categories is currently restricted to Admin users only.');
+    END IF;
+    IF v_audience = 'logged_in' AND NOT v_is_logged_in THEN
+        RETURN jsonb_build_object('ok', false, 'error', 'LOGIN_REQUIRED', 'message', 'Please sign in to add categories.');
+    END IF;
+    IF v_audience = 'guest_only' AND v_is_logged_in THEN
+        RETURN jsonb_build_object('ok', false, 'error', 'GUEST_ONLY', 'message', 'Adding new categories is currently restricted to guest (unlogged) users.');
+    END IF;
+
+    IF char_length(v_name) < 2 THEN
+        RETURN jsonb_build_object('ok', false, 'message', 'Category name must be at least 2 characters.');
+    END IF;
+
+    SELECT * INTO v_row FROM public.sl_categories WHERE lower(btrim(name)) = lower(v_name) LIMIT 1;
+    IF FOUND THEN
+        RETURN jsonb_build_object('ok', true, 'existing', true, 'category', to_jsonb(v_row));
+    END IF;
+
+    INSERT INTO public.sl_categories (name, short_label)
+    VALUES (left(v_name, 80), COALESCE(NULLIF(left(v_short, 40), ''), left(v_name, 80)))
+    RETURNING * INTO v_row;
+
+    RETURN jsonb_build_object('ok', true, 'category', to_jsonb(v_row));
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.public_update_category(
+    p_old_name text,
+    p_new_name text,
+    p_short_label text DEFAULT '',
+    p_user_token text DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+    v_old text := regexp_replace(btrim(coalesce(p_old_name, '')), '\s+', ' ', 'g');
+    v_new text := regexp_replace(btrim(coalesce(p_new_name, '')), '\s+', ' ', 'g');
+    v_short text := regexp_replace(btrim(coalesce(p_short_label, '')), '\s+', ' ', 'g');
+    v_cfg jsonb;
+    v_allow_edit boolean;
+    v_audience text;
+    v_is_logged_in boolean := false;
+    v_target_id uuid;
+    v_affected integer := 0;
+BEGIN
+    SELECT config INTO v_cfg FROM public.sl_site_config WHERE id = 'main';
+    v_allow_edit := coalesce((v_cfg ->> 'allow_category_edit')::boolean, true);
+    v_audience := coalesce(NULLIF(v_cfg ->> 'category_edit_audience', ''), 'admin_only');
+    v_is_logged_in := (auth.uid() IS NOT NULL) OR EXISTS (
+        SELECT 1 FROM public.sl_website_sessions s
+        JOIN public.sl_website_users u ON u.id = s.user_id
+        WHERE s.token = btrim(coalesce(p_user_token, ''))
+          AND s.expires_at > now()
+          AND u.is_active = true
+    );
+
+    IF NOT v_allow_edit THEN
+        RETURN jsonb_build_object('ok', false, 'error', 'CATEGORY_EDIT_DISABLED', 'message', 'Category editing is currently disabled by administrator.');
+    END IF;
+    IF v_audience = 'admin_only' THEN
+        RETURN jsonb_build_object('ok', false, 'error', 'ADMIN_ONLY', 'message', 'Category editing is currently restricted to Admin users only.');
+    END IF;
+    IF v_audience = 'logged_in' AND NOT v_is_logged_in THEN
+        RETURN jsonb_build_object('ok', false, 'error', 'LOGIN_REQUIRED', 'message', 'Please sign in to edit categories.');
+    END IF;
+    IF v_audience = 'guest_only' AND v_is_logged_in THEN
+        RETURN jsonb_build_object('ok', false, 'error', 'GUEST_ONLY', 'message', 'Category editing is currently restricted to guest (unlogged) users.');
+    END IF;
+
+    IF char_length(v_new) < 2 THEN
+        RETURN jsonb_build_object('ok', false, 'message', 'Category name must be at least 2 characters.');
+    END IF;
+
+    IF lower(v_old) <> lower(v_new) AND EXISTS (SELECT 1 FROM public.sl_categories WHERE lower(btrim(name)) = lower(v_new)) THEN
+        RETURN jsonb_build_object('ok', false, 'message', 'Another category named "' || v_new || '" already exists.');
+    END IF;
+
+    SELECT id INTO v_target_id
+    FROM public.sl_categories
+    WHERE lower(btrim(name)) = lower(v_old)
+    ORDER BY (name = v_old) DESC, (btrim(short_label) <> '') DESC, created_at ASC, id ASC
+    LIMIT 1;
+
+    IF v_target_id IS NOT NULL THEN
+        DELETE FROM public.sl_categories
+        WHERE lower(btrim(name)) = lower(v_old)
+          AND id <> v_target_id;
+
+        UPDATE public.sl_categories
+        SET name = left(v_new, 80),
+            short_label = COALESCE(NULLIF(left(v_short, 40), ''), left(v_new, 80))
+        WHERE id = v_target_id;
+    ELSE
+        INSERT INTO public.sl_categories (name, short_label)
+        VALUES (left(v_new, 80), COALESCE(NULLIF(left(v_short, 40), ''), left(v_new, 80)))
+        ON CONFLICT DO NOTHING;
+    END IF;
+
+    UPDATE public.sl_products
+    SET category = left(v_new, 80), updated_at = now()
+    WHERE lower(btrim(category)) = lower(v_old)
+      AND category IS DISTINCT FROM left(v_new, 80);
+    GET DIAGNOSTICS v_affected = ROW_COUNT;
+
+    RETURN jsonb_build_object('ok', true, 'updated_products', v_affected, 'name', left(v_new, 80));
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.public_create_brand(
+    p_name text,
+    p_logo_url text DEFAULT '',
+    p_user_token text DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+    v_name text := regexp_replace(btrim(coalesce(p_name, '')), '\s+', ' ', 'g');
+    v_logo text := left(btrim(coalesce(p_logo_url, '')), 600);
+    v_cfg jsonb;
+    v_allow boolean;
+    v_audience text;
+    v_is_logged_in boolean := false;
+    v_row public.sl_brands;
+BEGIN
+    SELECT config INTO v_cfg FROM public.sl_site_config WHERE id = 'main';
+    v_allow := coalesce((v_cfg ->> 'allow_inline_brand_add')::boolean, true);
+    v_audience := coalesce(NULLIF(v_cfg ->> 'brand_add_audience', ''), 'all');
+    v_is_logged_in := (auth.uid() IS NOT NULL) OR EXISTS (
+        SELECT 1 FROM public.sl_website_sessions s
+        JOIN public.sl_website_users u ON u.id = s.user_id
+        WHERE s.token = btrim(coalesce(p_user_token, ''))
+          AND s.expires_at > now()
+          AND u.is_active = true
+    );
+
+    IF NOT v_allow THEN
+        RETURN jsonb_build_object('ok', false, 'error', 'BRAND_ADD_DISABLED', 'message', 'Adding new brands is currently disabled by administrator.');
+    END IF;
+    IF v_audience = 'admin_only' THEN
+        RETURN jsonb_build_object('ok', false, 'error', 'ADMIN_ONLY', 'message', 'Adding new brands is currently restricted to Admin users only.');
+    END IF;
+    IF v_audience = 'logged_in' AND NOT v_is_logged_in THEN
+        RETURN jsonb_build_object('ok', false, 'error', 'LOGIN_REQUIRED', 'message', 'Please sign in to add brands.');
+    END IF;
+    IF v_audience = 'guest_only' AND v_is_logged_in THEN
+        RETURN jsonb_build_object('ok', false, 'error', 'GUEST_ONLY', 'message', 'Adding new brands is currently restricted to guest (unlogged) users.');
+    END IF;
+
+    IF char_length(v_name) < 2 THEN
+        RETURN jsonb_build_object('ok', false, 'message', 'Brand name must be at least 2 characters.');
+    END IF;
+
+    SELECT * INTO v_row FROM public.sl_brands WHERE lower(btrim(name)) = lower(v_name) LIMIT 1;
+    IF FOUND THEN
+        RETURN jsonb_build_object('ok', true, 'existing', true, 'brand', to_jsonb(v_row));
+    END IF;
+
+    INSERT INTO public.sl_brands (name, logo_url)
+    VALUES (left(v_name, 100), v_logo)
+    RETURNING * INTO v_row;
+
+    RETURN jsonb_build_object('ok', true, 'brand', to_jsonb(v_row));
 END;
 $$;
 
@@ -2106,6 +2330,9 @@ GRANT EXECUTE ON FUNCTION public.admin_rename_category(text, text, text, text) T
 GRANT EXECUTE ON FUNCTION public.admin_delete_category(text, text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_create_brand(text, text, text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_rename_brand(text, text, text, text) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.public_create_category(text, text, text) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.public_update_category(text, text, text, text) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.public_create_brand(text, text, text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.public_update_brand(text, text, text, text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_delete_brand(text, text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_list_reports(text) TO anon, authenticated;

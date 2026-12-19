@@ -156,49 +156,7 @@ WHERE NULLIF(btrim(p.brand), '') IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM public.sl_brands b WHERE lower(btrim(b.name)) = lower(btrim(p.brand)))
 ON CONFLICT DO NOTHING;
 
--- Seed built-in official brand logo paths where logo_url is still blank
-UPDATE public.sl_brands b
-SET logo_url = v.logo_url
-FROM (VALUES
-    ('Anchor', 'brand-logos/anchor.png'),
-    ('Astra', 'brand-logos/astra.png'),
-    ('Bagrrys', 'brand-logos/bagrrys.png'),
-    ('Catch', 'brand-logos/catch.png'),
-    ('CBL', 'brand-logos/cbl.png'),
-    ('Clogard', 'brand-logos/clogard.png'),
-    ('Coca-Cola', 'brand-logos/coca-cola.png'),
-    ('Delmage', 'brand-logos/delmage.png'),
-    ('Dettol', 'brand-logos/dettol.png'),
-    ('Edinborough', 'brand-logos/edinborough.png'),
-    ('Elephant House', 'brand-logos/elephant-house.png'),
-    ('Heyleys', 'brand-logos/heyleys.webp'),
-    ('Highland', 'brand-logos/highland.png'),
-    ('Janet', 'brand-logos/janet.png'),
-    ('Kotmale', 'brand-logos/kotmale.png'),
-    ('Lifebuoy', 'brand-logos/lifebuoy.jpg'),
-    ('Maggi', 'brand-logos/maggi.png'),
-    ('Maliban', 'brand-logos/maliban.png'),
-    ('Marmite', 'brand-logos/marmite.png'),
-    ('MD', 'brand-logos/md.png'),
-    ('Milo', 'brand-logos/milo.webp'),
-    ('Munchee', 'brand-logos/munchee.png'),
-    ('Nescafe', 'brand-logos/nescafe.png'),
-    ('Nestle', 'brand-logos/nestle.jpg'),
-    ('Pepsi', 'brand-logos/pepsi.png'),
-    ('Prima', 'brand-logos/prima.svg'),
-    ('Pure Dale', 'brand-logos/pure-dale.png'),
-    ('Renuka', 'brand-logos/renuka.svg'),
-    ('Rich Life', 'brand-logos/rich-life.svg'),
-    ('Ruhunu Products', 'brand-logos/ruhunu-products.png'),
-    ('Signal', 'brand-logos/signal.png'),
-    ('Sprite', 'brand-logos/sprite.png'),
-    ('Sunshine', 'brand-logos/sunshine.png'),
-    ('Unilever', 'brand-logos/unilever.png'),
-    ('Watawala', 'brand-logos/watawala.png'),
-    ('Wijaya Products', 'brand-logos/wijaya-products.png')
-) AS v(brand_name, logo_url)
-WHERE lower(b.name) = lower(v.brand_name)
-  AND (b.logo_url IS NULL OR btrim(b.logo_url) = '');
+-- Built-in brand logo seeding skipped: brand logos are managed directly via the website in sl_brands.logo_url
 
 -- 3. Public Site Config Table (Customization & Access Rules — safe for public SELECT)
 CREATE TABLE IF NOT EXISTS public.sl_site_config (

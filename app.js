@@ -326,19 +326,12 @@
             const dbLogo = safeBrandLogoUrl(state.brandLogos[key]);
             if (dbLogo) return dbLogo;
         }
-        const directDefault = safeBrandLogoUrl(DEFAULT_BRAND_LOGOS[key] || '');
-        if (directDefault) return directDefault;
         const compactKey = key.replace(/[^a-z0-9]/g, '');
         if (compactKey) {
             for (const [k, v] of Object.entries(state.brandLogos || {})) {
                 if (k.replace(/[^a-z0-9]/g, '') === compactKey) {
                     const matchedDb = safeBrandLogoUrl(v);
                     if (matchedDb) return matchedDb;
-                }
-            }
-            for (const [k, v] of Object.entries(DEFAULT_BRAND_LOGOS)) {
-                if (k.replace(/[^a-z0-9]/g, '') === compactKey) {
-                    return safeBrandLogoUrl(v);
                 }
             }
         }
@@ -612,6 +605,7 @@
         };
 
         const resp = await fetch(`${cfg.SUPABASE_URL}${path}`, {
+            cache: options.cache || 'no-store',
             ...options,
             headers
         });
@@ -789,17 +783,29 @@
                 .catch(() => supaFetch('/rest/v1/sl_brands?select=name&order=name.asc&limit=500', { method: 'GET', useAnon: true }))
                 .then((bRes) => {
                     if (Array.isArray(bRes?.data)) {
-                        const quickLogos = { ...(state.brandLogos || {}) };
+                        const freshLogos = {};
                         bRes.data.forEach((b) => {
                             const cleanName = String(b?.name || '').trim().replace(/\s+/g, ' ');
                             if (!cleanName) return;
                             const safeL = safeBrandLogoUrl(b.logo_url);
-                            if (safeL) quickLogos[cleanName.toLowerCase()] = safeL;
+                            const k = cleanName.toLowerCase();
+                            if (!Object.prototype.hasOwnProperty.call(freshLogos, k) || (!freshLogos[k] && safeL)) {
+                                freshLogos[k] = safeL;
+                            }
                         });
-                        state.brandLogos = quickLogos;
-                        try { localStorage.setItem(LS_BRAND_LOGOS_KEY, JSON.stringify(quickLogos)); } catch (e) {}
+                        state.brandLogos = freshLogos;
+                        try { localStorage.setItem(LS_BRAND_LOGOS_KEY, JSON.stringify(freshLogos)); } catch (e) {}
                         if (Array.isArray(state.products) && state.products.length > 0) {
                             renderProductsGrid();
+                        }
+                        if (document.body.classList.contains('brands-page-active')) {
+                            renderBrandsPageGrid();
+                        }
+                        if (isAdminPanelPageOpen() && state.adminPanelTab === 'taxonomy') {
+                            renderAdminTaxonomyRows();
+                        }
+                        if (document.getElementById('taxonomy-detail-modal')?.classList.contains('open') && state.taxDetailState) {
+                            renderTaxonomyDetailModalContent();
                         }
                         if (document.getElementById('detail-modal')?.classList.contains('open') && state.selectedProduct) {
                             renderProductDetailModal(state.selectedProduct);
@@ -895,6 +901,12 @@
             }
             if (document.body.classList.contains('brands-page-active')) {
                 renderBrandsPageGrid();
+            }
+            if (isAdminPanelPageOpen() && state.adminPanelTab === 'taxonomy') {
+                renderAdminTaxonomyRows();
+            }
+            if (document.getElementById('taxonomy-detail-modal')?.classList.contains('open') && state.taxDetailState) {
+                renderTaxonomyDetailModalContent();
             }
             if (Array.isArray(state.products) && state.products.length > 0) {
                 renderProductsGrid();
@@ -5015,7 +5027,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             return `
                 <article class="brand-showcase-card" style="animation-delay:${Math.min(animIdx, 12) * 20}ms" onclick="openTaxonomyDetailModal('brand', ${origIdx})" role="button" tabindex="0" onkeydown="if(event.key==='Enter')openTaxonomyDetailModal('brand', ${origIdx})" title="Click to view ${escapeHtml(name)} products">
                     ${logoUrl
-                        ? `<div class="brand-showcase-logo"><img src="${escapeHtml(logoUrl)}" alt="${escapeHtml(name)}" loading="lazy" onerror="this.parentElement.innerHTML='${escapeHtml(name.charAt(0).toUpperCase())}'" /></div>`
+                        ? `<div class="brand-showcase-logo"><img src="${escapeHtml(logoUrl)}" alt="${escapeHtml(name)}" onerror="this.parentElement.innerHTML='${escapeHtml(name.charAt(0).toUpperCase())}'" /></div>`
                         : `<div class="brand-showcase-logo brand-showcase-logo-empty">${escapeHtml(name.charAt(0).toUpperCase())}</div>`
                     }
                     <div class="brand-showcase-name">${escapeHtml(name)}</div>
@@ -5862,7 +5874,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             const initial = escapeHtml(name.charAt(0).toUpperCase());
             const visual = !isCats
                 ? (logoUrl
-                    ? `<div class="brand-showcase-logo"><img src="${escapeHtml(logoUrl)}" alt="${escapeHtml(name)}" loading="lazy" onerror="this.parentElement.innerHTML='${initial}'" /></div>`
+                    ? `<div class="brand-showcase-logo"><img src="${escapeHtml(logoUrl)}" alt="${escapeHtml(name)}" onerror="this.parentElement.innerHTML='${initial}'" /></div>`
                     : `<div class="brand-showcase-logo brand-showcase-logo-empty">${initial}</div>`)
                 : `<div class="brand-showcase-logo brand-showcase-logo-empty tax-cat-showcase-icon">${initial}</div>`;
 
@@ -6064,6 +6076,10 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             const thumb = safeImageUrl(p.image_url);
             const mrpStr = p.mrp ? ` • Rs. ${Number(p.mrp).toFixed(2)}` : '';
             const sizeStr = p.size ? ` • ${p.size}` : '';
+            const rowBrandLogo = (!isBrand && p.brand) ? getBrandLogoUrl(p.brand) : '';
+            const brandInlineHtml = (!isBrand && p.brand)
+                ? `<span style="display:inline-flex; align-items:center; gap:5px; vertical-align:middle;">${rowBrandLogo ? `<img src="${escapeHtml(rowBrandLogo)}" alt="" class="brand-logo-inline" style="width:15px; height:15px;" onerror="this.style.display='none'" />` : ''}${escapeHtml(p.brand)}</span>`
+                : escapeHtml(isBrand ? (p.category || 'General') : 'No Brand');
             return `
                 <div class="admin-row-card admin-prod-row-clickable" onclick="openTaxonomyDetailProduct(${origIdx})" role="button" tabindex="0" title="Click to view product details">
                     <div class="admin-prod-row-info">
@@ -6079,7 +6095,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                                 ${p.verified ? '<span class="badge badge-verified">✓ Verified</span>' : ''}
                             </div>
                             <div class="admin-row-sub">
-                                <code>${escapeHtml(p.barcode)}</code> &bull; ${escapeHtml(isBrand ? (p.category || 'General') : (p.brand || 'No Brand'))}${escapeHtml(sizeStr)}${escapeHtml(mrpStr)}
+                                <code>${escapeHtml(p.barcode)}</code> &bull; ${brandInlineHtml}${escapeHtml(sizeStr)}${escapeHtml(mrpStr)}
                             </div>
                         </div>
                     </div>

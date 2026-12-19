@@ -12,6 +12,7 @@
     const LS_USER_SESSION_KEY = 'SL_FACTS_USER_SESSION';
     const LS_ADMIN_SESSION_KEY = 'SL_FACTS_ADMIN_SESSION';
     const LS_SITE_CONFIG_KEY = 'SL_FACTS_SITE_CONFIG_CACHE';
+    const LS_BRAND_LOGOS_KEY = 'SL_FACTS_BRAND_LOGOS_CACHE';
 
     const DEFAULT_SITE_CONFIG = {
         allow_product_add: true,
@@ -319,12 +320,29 @@
     }
 
     function getBrandLogoUrl(brandName) {
-        const key = String(brandName || '').trim().toLowerCase();
+        const key = String(brandName || '').trim().replace(/\s+/g, ' ').toLowerCase();
         if (!key) return '';
         if (Object.prototype.hasOwnProperty.call(state.brandLogos, key)) {
-            return safeBrandLogoUrl(state.brandLogos[key]);
+            const dbLogo = safeBrandLogoUrl(state.brandLogos[key]);
+            if (dbLogo) return dbLogo;
         }
-        return safeBrandLogoUrl(DEFAULT_BRAND_LOGOS[key] || '');
+        const directDefault = safeBrandLogoUrl(DEFAULT_BRAND_LOGOS[key] || '');
+        if (directDefault) return directDefault;
+        const compactKey = key.replace(/[^a-z0-9]/g, '');
+        if (compactKey) {
+            for (const [k, v] of Object.entries(state.brandLogos || {})) {
+                if (k.replace(/[^a-z0-9]/g, '') === compactKey) {
+                    const matchedDb = safeBrandLogoUrl(v);
+                    if (matchedDb) return matchedDb;
+                }
+            }
+            for (const [k, v] of Object.entries(DEFAULT_BRAND_LOGOS)) {
+                if (k.replace(/[^a-z0-9]/g, '') === compactKey) {
+                    return safeBrandLogoUrl(v);
+                }
+            }
+        }
+        return '';
     }
 
     function validateBarcode(raw) {
@@ -474,6 +492,15 @@
                 const parsed = JSON.parse(rawCfg);
                 if (parsed && typeof parsed === 'object') {
                     state.siteConfig = mergeSiteConfig(parsed);
+                }
+            }
+        } catch (e) {}
+        try {
+            const rawBL = localStorage.getItem(LS_BRAND_LOGOS_KEY);
+            if (rawBL) {
+                const parsedBL = JSON.parse(rawBL);
+                if (parsedBL && typeof parsedBL === 'object') {
+                    state.brandLogos = parsedBL;
                 }
             }
         } catch (e) {}
@@ -758,11 +785,32 @@
         const brandCounts = {};
 
         try {
+            const brandFetch = supaFetch('/rest/v1/sl_brands?select=name,logo_url&order=name.asc&limit=500', { method: 'GET', useAnon: true })
+                .catch(() => supaFetch('/rest/v1/sl_brands?select=name&order=name.asc&limit=500', { method: 'GET', useAnon: true }))
+                .then((bRes) => {
+                    if (Array.isArray(bRes?.data)) {
+                        const quickLogos = { ...(state.brandLogos || {}) };
+                        bRes.data.forEach((b) => {
+                            const cleanName = String(b?.name || '').trim().replace(/\s+/g, ' ');
+                            if (!cleanName) return;
+                            const safeL = safeBrandLogoUrl(b.logo_url);
+                            if (safeL) quickLogos[cleanName.toLowerCase()] = safeL;
+                        });
+                        state.brandLogos = quickLogos;
+                        try { localStorage.setItem(LS_BRAND_LOGOS_KEY, JSON.stringify(quickLogos)); } catch (e) {}
+                        if (Array.isArray(state.products) && state.products.length > 0) {
+                            renderProductsGrid();
+                        }
+                        if (document.getElementById('detail-modal')?.classList.contains('open') && state.selectedProduct) {
+                            renderProductDetailModal(state.selectedProduct);
+                        }
+                    }
+                    return bRes;
+                });
+
             const [catRes, brandRes, prodRes] = await Promise.allSettled([
                 supaFetch('/rest/v1/sl_categories?select=name,short_label,sort_order&order=sort_order.asc,name.asc&limit=500', { method: 'GET', useAnon: true }),
-                supaFetch('/rest/v1/sl_brands?select=name,logo_url&order=name.asc&limit=500', { method: 'GET', useAnon: true }).catch(() =>
-                    supaFetch('/rest/v1/sl_brands?select=name&order=name.asc&limit=500', { method: 'GET', useAnon: true })
-                ),
+                brandFetch,
                 supaFetch('/rest/v1/sl_products?select=category,brand&limit=5000', { method: 'GET', useAnon: true })
             ]);
 
@@ -808,6 +856,7 @@
 
             state.categoryShortLabels = shortMap;
             state.brandLogos = brandLogoMap;
+            try { localStorage.setItem(LS_BRAND_LOGOS_KEY, JSON.stringify(brandLogoMap)); } catch (e) {}
             state.taxonomyCounts = { categories: catCounts, brands: brandCounts };
 
             if (catRes.status === 'fulfilled' && Array.isArray(catRes.value?.data) && catRes.value.data.length > 0) {
@@ -846,6 +895,9 @@
             }
             if (document.body.classList.contains('brands-page-active')) {
                 renderBrandsPageGrid();
+            }
+            if (Array.isArray(state.products) && state.products.length > 0) {
+                renderProductsGrid();
             }
         } catch (e) {}
     }
@@ -1126,7 +1178,7 @@
                             <span class="product-brand">
                                 ${(() => {
                                     const bLogo = getBrandLogoUrl(p.brand);
-                                    return bLogo ? `<img src="${escapeHtml(bLogo)}" alt="" class="brand-logo-inline" loading="lazy" onerror="this.style.display='none'" />` : '';
+                                    return bLogo ? `<img src="${escapeHtml(bLogo)}" alt="" class="brand-logo-inline" onerror="this.style.display='none'" />` : '';
                                 })()}
                                 <span style="overflow:hidden; text-overflow:ellipsis;">${escapeHtml(p.brand || 'No Brand')}</span>
                             </span>
@@ -6410,6 +6462,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                         delete state.brandLogos[oldName.toLowerCase()];
                     }
                     state.brandLogos[newName.toLowerCase()] = brandLogoUrl || '';
+                    try { localStorage.setItem(LS_BRAND_LOGOS_KEY, JSON.stringify(state.brandLogos)); } catch (e) {}
                 }
                 window.closeModal('taxonomy-edit-modal');
                 await loadCategoriesFromDB();

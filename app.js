@@ -51,6 +51,17 @@
             cta_label: '',
             cta_url: ''
         },
+        popup_ad: {
+            enabled: false,
+            badge: 'SPECIAL OFFER',
+            title: '',
+            subtitle: '',
+            image_url: '',
+            cta_label: 'Visit Link',
+            cta_url: '',
+            delay_ms: 450,
+            open_in_new_tab: true
+        },
         custom_sections: [],
         custom_nav_links: [],
         custom_units: ['Pcs', 'Pack', 'Bottle', 'Box', 'g', 'kg', 'ml', 'L']
@@ -237,7 +248,12 @@
         websiteUsersCache: [],
         websiteUserSearch: '',
         adminReportsCache: [],
-        adminProductsCache: []
+        adminProductsCache: [],
+        popupAdShownThisLoad: false,
+        popupAdTimer: null,
+        popupAdPendingBlob: null,
+        popupAdPendingExt: 'webp',
+        popupAdPreviewUrl: ''
     };
 
     // ================= CONFIG & THEME HELPERS =================
@@ -448,6 +464,10 @@
             announcement: {
                 ...DEFAULT_SITE_CONFIG.announcement,
                 ...(src.announcement || {})
+            },
+            popup_ad: {
+                ...DEFAULT_SITE_CONFIG.popup_ad,
+                ...(src.popup_ad || {})
             }
         };
         if (!src.category_add_audience) {
@@ -5050,6 +5070,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                 state.siteConfig = mergeSiteConfig(data[0].config);
                 try { localStorage.setItem(LS_SITE_CONFIG_KEY, JSON.stringify(state.siteConfig)); } catch (e) {}
                 applySiteConfigToDOM(false);
+                schedulePopupAdOnLoad();
             }
         } catch (e) {}
     }
@@ -5142,6 +5163,119 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         populateUnitsSelects();
         updateAccessControlledUI();
     }
+
+    function isValidHttpUrl(rawUrl) {
+        return /^https?:\/\/.+/i.test(String(rawUrl || '').trim());
+    }
+
+    function renderAndOpenPopupAd(adConfig) {
+        const ad = adConfig || {};
+        const titleEl = document.getElementById('popup-ad-title');
+        const subEl = document.getElementById('popup-ad-subtitle');
+        const mediaWrap = document.getElementById('popup-ad-media-wrap');
+        const imgEl = document.getElementById('popup-ad-img');
+        const badgeOverlay = document.getElementById('popup-ad-badge-overlay');
+        const badgeInline = document.getElementById('popup-ad-badge-inline');
+        const ctaBtn = document.getElementById('popup-ad-cta-btn');
+        const ctaText = document.getElementById('popup-ad-cta-text');
+        const modalEl = document.getElementById('popup-ad-modal');
+        if (!modalEl) return false;
+
+        const cleanImg = safeImageUrl(ad.image_url);
+        const cleanTitle = String(ad.title || '').trim();
+        const cleanSub = String(ad.subtitle || '').trim();
+        const cleanBadge = String(ad.badge || '').trim();
+        const cleanUrl = isValidHttpUrl(ad.cta_url) ? String(ad.cta_url).trim() : '';
+        const cleanCtaLabel = String(ad.cta_label || '').trim() || (cleanUrl ? 'Visit Link' : '');
+        const newTab = ad.open_in_new_tab !== false;
+
+        if (!cleanImg && !cleanTitle && !cleanSub && !cleanUrl) {
+            return false;
+        }
+
+        if (mediaWrap && imgEl) {
+            if (cleanImg) {
+                imgEl.src = cleanImg;
+                imgEl.style.cursor = cleanUrl ? 'pointer' : 'default';
+                imgEl.onclick = cleanUrl ? () => {
+                    window.open(cleanUrl, newTab ? '_blank' : '_self', newTab ? 'noopener,noreferrer' : '');
+                    window.handlePopupAdCtaClick();
+                } : null;
+                mediaWrap.style.display = 'flex';
+            } else {
+                imgEl.src = '';
+                imgEl.onclick = null;
+                mediaWrap.style.display = 'none';
+            }
+        }
+
+        if (badgeOverlay && badgeInline) {
+            if (cleanBadge && cleanImg) {
+                badgeOverlay.textContent = cleanBadge;
+                badgeOverlay.style.display = 'inline-block';
+                badgeInline.style.display = 'none';
+            } else if (cleanBadge) {
+                badgeInline.textContent = cleanBadge;
+                badgeInline.style.display = 'inline-block';
+                badgeOverlay.style.display = 'none';
+            } else {
+                badgeOverlay.style.display = 'none';
+                badgeInline.style.display = 'none';
+            }
+        }
+
+        if (titleEl) {
+            titleEl.textContent = cleanTitle;
+            titleEl.style.display = cleanTitle ? 'block' : 'none';
+        }
+        if (subEl) {
+            subEl.textContent = cleanSub;
+            subEl.style.display = cleanSub ? 'block' : 'none';
+        }
+
+        if (ctaBtn && ctaText) {
+            if (cleanUrl) {
+                ctaBtn.href = cleanUrl;
+                ctaBtn.target = newTab ? '_blank' : '_self';
+                ctaBtn.rel = newTab ? 'noopener noreferrer' : '';
+                ctaText.textContent = cleanCtaLabel;
+                ctaBtn.style.display = 'inline-flex';
+            } else {
+                ctaBtn.style.display = 'none';
+            }
+        }
+
+        window.openModal('popup-ad-modal');
+        return true;
+    }
+
+    function schedulePopupAdOnLoad() {
+        const ad = (state.siteConfig && state.siteConfig.popup_ad) || {};
+        if (!ad.enabled || state.popupAdShownThisLoad) return;
+        if (state.popupAdTimer) {
+            clearTimeout(state.popupAdTimer);
+            state.popupAdTimer = null;
+        }
+        const delayMs = Math.min(5000, Math.max(0, Number(ad.delay_ms) || 0));
+        state.popupAdTimer = setTimeout(() => {
+            state.popupAdTimer = null;
+            if (state.popupAdShownThisLoad) return;
+            if (document.body.classList.contains('admin-page-active')) return;
+            if (document.body.classList.contains('brands-page-active')) return;
+            if (document.querySelector('.modal-backdrop.open')) return;
+            if (renderAndOpenPopupAd(state.siteConfig.popup_ad)) {
+                state.popupAdShownThisLoad = true;
+            }
+        }, delayMs);
+    }
+
+    window.closePopupAdModal = function closePopupAdModal() {
+        window.closeModal('popup-ad-modal');
+    };
+
+    window.handlePopupAdCtaClick = function handlePopupAdCtaClick() {
+        window.closeModal('popup-ad-modal');
+    };
 
     function populateUnitsSelects() {
         const units = (state.siteConfig && Array.isArray(state.siteConfig.custom_units) && state.siteConfig.custom_units.length)
@@ -5268,6 +5402,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             { key: 'taxonomy', label: 'Categories & Brands', show: isSuper || hasAdminService('category_add') || hasAdminService('category_edit') || hasAdminService('category_delete') || hasAdminService('brand_add') || hasAdminService('brand_edit') || hasAdminService('brand_delete') },
             { key: 'products', label: 'Products & Reports', show: isSuper || hasAdminService('product_edit') || hasAdminService('product_delete') || hasAdminService('product_verify') || hasAdminService('reports_manage') },
             { key: 'customizer', label: 'Site Customizer', show: isSuper || hasAdminService('site_customize') },
+            { key: 'popup_ad', label: 'Popup Ad', show: isSuper },
             { key: 'admins', label: 'Admin Users', show: isSuper || hasAdminService('manage_admins') },
             { key: 'security', label: 'Security & Logins', show: isSuper || (adm.has_password !== false && hasAdminService('admin_panel_access')) }
         ];
@@ -5305,6 +5440,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         if (tab === 'taxonomy') return renderAdminTaxonomyPane(pane);
         if (tab === 'products') return renderAdminProductsPane(pane);
         if (tab === 'customizer') return renderAdminCustomizerPane(pane);
+        if (tab === 'popup_ad') return renderAdminPopupAdPane(pane);
         if (tab === 'admins') return renderAdminUsersPane(pane);
         if (tab === 'security') return renderAdminSecurityPane(pane);
     }
@@ -5380,6 +5516,15 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                             </div>
                             <button type="button" class="btn btn-ghost btn-compact" onclick="switchAdminPanelTab('access')">Configure</button>
                         </div>
+                        ${state.adminSession?.admin?.is_super_admin ? `
+                            <div class="admin-row-card">
+                                <div class="admin-row-main">
+                                    <div class="admin-row-title">Startup Popup Ad Modal <span class="badge ${c.popup_ad?.enabled ? 'badge-verified' : 'badge-source'}">${c.popup_ad?.enabled ? 'ACTIVE' : 'OFF'}</span></div>
+                                    <div class="admin-row-sub">${escapeHtml(c.popup_ad?.title || (c.popup_ad?.image_url ? 'Image Ad Configured' : 'No popup ad configured yet'))}</div>
+                                </div>
+                                <button type="button" class="btn btn-ghost btn-compact" onclick="switchAdminPanelTab('popup_ad')">Configure</button>
+                            </div>
+                        ` : ''}
                     </div>
                 </div>
 
@@ -6895,6 +7040,230 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             showToast('Unit removed.');
         } catch (err) {
             showToast(err.message, 'error');
+        }
+    };
+
+    // ================= SUPER ADMIN POPUP AD STUDIO =================
+    function renderAdminPopupAdPane(pane) {
+        const ad = (state.siteConfig && state.siteConfig.popup_ad) || DEFAULT_SITE_CONFIG.popup_ad;
+        state.popupAdPendingBlob = null;
+        if (state.popupAdPreviewUrl && state.popupAdPreviewUrl.startsWith('blob:')) {
+            try { URL.revokeObjectURL(state.popupAdPreviewUrl); } catch (e) {}
+        }
+        state.popupAdPreviewUrl = safeImageUrl(ad.image_url);
+
+        pane.innerHTML = `
+            <div class="admin-pane-enter">
+                <div class="admin-section-head">
+                    <div>
+                        <h3>Website Popup Ad Studio</h3>
+                        <p>Display a promotional popup modal with a close button &amp; clickable web link every time visitors load or refresh the site.</p>
+                    </div>
+                    <button type="button" class="btn btn-ghost btn-compact" onclick="previewPopupAdFromForm()">Preview Popup Ad</button>
+                </div>
+
+                <form onsubmit="savePopupAdForm(event)" class="admin-list-stack">
+                    <div class="admin-card-box">
+                        <label class="admin-switch-row" for="ad-enabled">
+                            <span>
+                                <strong>Enable Popup Ad on Page Load / Refresh</strong>
+                                <small>Turn ON to show this popup modal when visitors open or refresh SL Product Facts</small>
+                            </span>
+                            <span class="sl-switch">
+                                <input type="checkbox" id="ad-enabled" ${ad.enabled ? 'checked' : ''} />
+                                <span class="sl-switch-slider"></span>
+                            </span>
+                        </label>
+                    </div>
+
+                    <div class="admin-card-box">
+                        <h4>Ad Banner / Poster Image (Optional)</h4>
+                        <div style="display:flex; flex-direction:column; gap:12px;">
+                            <div class="popup-ad-admin-thumb" id="ad-image-preview">
+                                ${state.popupAdPreviewUrl
+                                    ? `<img src="${escapeHtml(state.popupAdPreviewUrl)}" alt="Popup Ad Preview" />`
+                                    : '<span>No ad image selected (Upload or paste URL below)</span>'
+                                }
+                            </div>
+                            <div class="popup-ad-admin-upload-row">
+                                <label for="ad-image-file" class="btn btn-primary btn-compact" style="margin:0; cursor:pointer;">Upload Ad Image</label>
+                                <input type="file" id="ad-image-file" accept="image/*,.webp,.png,.jpg,.jpeg,.gif" style="display:none;" onchange="handlePopupAdImageSelected(this)" />
+                                <button type="button" id="ad-image-clear-btn" class="btn btn-danger-soft btn-compact" style="display:${state.popupAdPreviewUrl ? 'inline-flex' : 'none'};" onclick="clearPopupAdImage()">Remove Image</button>
+                            </div>
+                            <div class="form-group" style="margin:0;">
+                                <label for="ad-image-url">Or Paste Image URL</label>
+                                <input type="url" id="ad-image-url" class="form-control" placeholder="https://..." value="${escapeHtml(ad.image_url || '')}" oninput="syncPopupAdUrlPreview(this.value)" />
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="admin-card-box">
+                        <h4>Ad Copy &amp; Clickable Web Link</h4>
+                        <div class="form-grid">
+                            <div class="form-group">
+                                <label for="ad-badge">Badge Tag (Optional)</label>
+                                <input type="text" id="ad-badge" class="form-control" placeholder="e.g. SPECIAL OFFER, SPONSORED, NEW" maxlength="30" value="${escapeHtml(ad.badge || '')}" />
+                            </div>
+                            <div class="form-group">
+                                <label for="ad-delay">Show Delay After Refresh</label>
+                                <select id="ad-delay" class="form-control">
+                                    <option value="0" ${Number(ad.delay_ms) === 0 ? 'selected' : ''}>Instant (0s)</option>
+                                    <option value="450" ${(ad.delay_ms === undefined || Number(ad.delay_ms) === 450) ? 'selected' : ''}>Fast Smooth (0.45s)</option>
+                                    <option value="1000" ${Number(ad.delay_ms) === 1000 ? 'selected' : ''}>1 Second</option>
+                                    <option value="2000" ${Number(ad.delay_ms) === 2000 ? 'selected' : ''}>2 Seconds</option>
+                                </select>
+                            </div>
+                            <div class="form-group full">
+                                <label for="ad-title">Ad Headline / Title</label>
+                                <input type="text" id="ad-title" class="form-control" placeholder="e.g. Get Rupix PRO POS V4.1.6 for Your Shop!" maxlength="120" value="${escapeHtml(ad.title || '')}" />
+                            </div>
+                            <div class="form-group full">
+                                <label for="ad-subtitle">Ad Description / Details</label>
+                                <textarea id="ad-subtitle" class="form-control" rows="3" placeholder="Enter promotional message, discount details, or announcement..." maxlength="500">${escapeHtml(ad.subtitle || '')}</textarea>
+                            </div>
+                            <div class="form-group">
+                                <label for="ad-cta-label">Action Button Text</label>
+                                <input type="text" id="ad-cta-label" class="form-control" placeholder="e.g. Visit Website, Shop Now, Download" maxlength="40" value="${escapeHtml(ad.cta_label || '')}" />
+                            </div>
+                            <div class="form-group">
+                                <label for="ad-cta-url">Action Button Web Link (URL)</label>
+                                <input type="url" id="ad-cta-url" class="form-control" placeholder="https://example.com" maxlength="500" value="${escapeHtml(ad.cta_url || '')}" />
+                            </div>
+                        </div>
+                        <label class="admin-switch-row" for="ad-new-tab" style="margin-top:12px;">
+                            <span>
+                                <strong>Open Web Link in New Tab</strong>
+                                <small>Keeps SL Product Facts open in the background when visitors click the button</small>
+                            </span>
+                            <span class="sl-switch">
+                                <input type="checkbox" id="ad-new-tab" ${ad.open_in_new_tab !== false ? 'checked' : ''} />
+                                <span class="sl-switch-slider"></span>
+                            </span>
+                        </label>
+                    </div>
+
+                    <div class="popup-ad-admin-footer">
+                        <button type="button" class="btn btn-ghost" onclick="previewPopupAdFromForm()">Preview Popup Ad</button>
+                        <button type="submit" class="btn btn-primary" id="save-popup-ad-btn">Save &amp; Publish Popup Ad</button>
+                    </div>
+                </form>
+            </div>
+        `;
+        pane.querySelectorAll('select.form-control').forEach(initPremiumSelect);
+    }
+
+    window.handlePopupAdImageSelected = async function handlePopupAdImageSelected(inp) {
+        const file = inp?.files?.[0];
+        if (!file) return;
+        try {
+            const comp = await compressImageSource(file, 1080, 1080, 0.88, true);
+            state.popupAdPendingBlob = comp.blob;
+            state.popupAdPendingExt = comp.ext || 'webp';
+            if (state.popupAdPreviewUrl && state.popupAdPreviewUrl.startsWith('blob:')) {
+                try { URL.revokeObjectURL(state.popupAdPreviewUrl); } catch (e) {}
+            }
+            state.popupAdPreviewUrl = URL.createObjectURL(comp.blob);
+            const urlInp = document.getElementById('ad-image-url');
+            if (urlInp) urlInp.value = '';
+            updatePopupAdPreviewBox(state.popupAdPreviewUrl);
+            showToast('Ad image ready! Click Save & Publish to upload.');
+        } catch (err) {
+            showToast(`Could not process image: ${err.message}`, 'error');
+        }
+    };
+
+    window.syncPopupAdUrlPreview = function syncPopupAdUrlPreview(val) {
+        state.popupAdPendingBlob = null;
+        const clean = safeImageUrl(val);
+        state.popupAdPreviewUrl = clean;
+        updatePopupAdPreviewBox(clean);
+    };
+
+    window.clearPopupAdImage = function clearPopupAdImage() {
+        state.popupAdPendingBlob = null;
+        if (state.popupAdPreviewUrl && state.popupAdPreviewUrl.startsWith('blob:')) {
+            try { URL.revokeObjectURL(state.popupAdPreviewUrl); } catch (e) {}
+        }
+        state.popupAdPreviewUrl = '';
+        const fileInp = document.getElementById('ad-image-file');
+        const urlInp = document.getElementById('ad-image-url');
+        if (fileInp) fileInp.value = '';
+        if (urlInp) urlInp.value = '';
+        updatePopupAdPreviewBox('');
+    };
+
+    function updatePopupAdPreviewBox(src) {
+        const box = document.getElementById('ad-image-preview');
+        const clr = document.getElementById('ad-image-clear-btn');
+        if (box) {
+            box.innerHTML = src
+                ? `<img src="${escapeHtml(src)}" alt="Popup Ad Preview" />`
+                : '<span>No ad image selected (Upload or paste URL below)</span>';
+        }
+        if (clr) clr.style.display = src ? 'inline-flex' : 'none';
+    }
+
+    function readPopupAdFormDraft() {
+        return {
+            enabled: Boolean(document.getElementById('ad-enabled')?.checked),
+            badge: document.getElementById('ad-badge')?.value.trim() || '',
+            title: document.getElementById('ad-title')?.value.trim() || '',
+            subtitle: document.getElementById('ad-subtitle')?.value.trim() || '',
+            image_url: state.popupAdPreviewUrl || safeImageUrl(document.getElementById('ad-image-url')?.value || ''),
+            cta_label: document.getElementById('ad-cta-label')?.value.trim() || 'Visit Link',
+            cta_url: document.getElementById('ad-cta-url')?.value.trim() || '',
+            delay_ms: parseInt(document.getElementById('ad-delay')?.value || '450', 10) || 0,
+            open_in_new_tab: Boolean(document.getElementById('ad-new-tab')?.checked)
+        };
+    }
+
+    window.previewPopupAdFromForm = function previewPopupAdFromForm() {
+        const draft = readPopupAdFormDraft();
+        if (!renderAndOpenPopupAd(draft)) {
+            showToast('Add an Ad Image, Title, Description, or Web Link first to preview.', 'warn');
+        }
+    };
+
+    window.savePopupAdForm = async function savePopupAdForm(e) {
+        e.preventDefault();
+        if (!state.adminSession?.admin?.is_super_admin) {
+            showToast('Only Super Admin can configure website popup ads.', 'warn');
+            return;
+        }
+        const btn = document.getElementById('save-popup-ad-btn');
+        if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+        try {
+            let finalImageUrl = safeImageUrl(document.getElementById('ad-image-url')?.value || '');
+            if (state.popupAdPendingBlob) {
+                if (btn) btn.textContent = 'Uploading image...';
+                finalImageUrl = await uploadProductImage('popup_ad', state.popupAdPendingBlob, state.popupAdPendingExt);
+                state.popupAdPendingBlob = null;
+                state.popupAdPreviewUrl = finalImageUrl;
+                const urlInp = document.getElementById('ad-image-url');
+                if (urlInp) urlInp.value = finalImageUrl;
+            }
+            const ctaUrl = document.getElementById('ad-cta-url')?.value.trim() || '';
+            if (ctaUrl && !isValidHttpUrl(ctaUrl)) {
+                throw new Error('Action Button Web Link must start with https:// or http://');
+            }
+            const popupAdPayload = {
+                enabled: Boolean(document.getElementById('ad-enabled')?.checked),
+                badge: document.getElementById('ad-badge')?.value.trim() || '',
+                title: document.getElementById('ad-title')?.value.trim() || '',
+                subtitle: document.getElementById('ad-subtitle')?.value.trim() || '',
+                image_url: finalImageUrl,
+                cta_label: document.getElementById('ad-cta-label')?.value.trim() || 'Visit Link',
+                cta_url: ctaUrl,
+                delay_ms: parseInt(document.getElementById('ad-delay')?.value || '450', 10) || 0,
+                open_in_new_tab: Boolean(document.getElementById('ad-new-tab')?.checked)
+            };
+            await saveSiteConfigPatch({ popup_ad: popupAdPayload });
+            state.popupAdShownThisLoad = true;
+            showToast(popupAdPayload.enabled ? 'Popup Ad saved & enabled for site visitors!' : 'Popup Ad settings saved (currently OFF).');
+        } catch (err) {
+            showToast(`Save failed: ${err.message}`, 'error');
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = 'Save & Publish Popup Ad'; }
         }
     };
 

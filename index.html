@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="styles.css?v=21" />
+    <link rel="stylesheet" href="styles.css?v=23" />
     <!-- Optional Camera Barcode Scanner (loads asynchronously; manual search works even offline/blocked) -->
     <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
 </head>
@@ -1134,6 +1134,33 @@
         </div>
     </div>
 
+    <!-- ================= WEBSITE POPUP AD MODAL ================= -->
+    <div id="popup-ad-modal" class="modal-backdrop popup-ad-backdrop" role="dialog" aria-modal="true" aria-labelledby="popup-ad-title">
+        <div class="modal-card popup-ad-card">
+            <button type="button" class="popup-ad-close-btn" onclick="closePopupAdModal()" aria-label="Close Ad" title="Close">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+            <div class="popup-ad-scroll">
+                <div id="popup-ad-media-wrap" class="popup-ad-media-wrap" style="display:none;">
+                    <img id="popup-ad-img" src="" alt="Promotion" loading="eager" />
+                    <span id="popup-ad-badge-overlay" class="popup-ad-badge" style="display:none;"></span>
+                </div>
+                <div id="popup-ad-content" class="popup-ad-content">
+                    <span id="popup-ad-badge-inline" class="popup-ad-badge inline" style="display:none;"></span>
+                    <h2 id="popup-ad-title" class="popup-ad-title" style="display:none;"></h2>
+                    <p id="popup-ad-subtitle" class="popup-ad-subtitle" style="display:none;"></p>
+                    <div class="popup-ad-actions">
+                        <a id="popup-ad-cta-btn" class="btn btn-primary popup-ad-cta-btn" href="#" target="_blank" rel="noopener noreferrer" style="display:none;" onclick="handlePopupAdCtaClick()">
+                            <span id="popup-ad-cta-text">Visit Link</span>
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+                        </a>
+                        <button type="button" class="btn btn-ghost popup-ad-dismiss-btn" onclick="closePopupAdModal()">Close</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- ================= CUSTOM CONFIRMATION MODAL ================= -->
     <div id="sl-confirm-modal" class="modal-backdrop" role="dialog" aria-modal="true" onclick="if (event.target === this) resolveCustomConfirm(false)">
         <div class="modal-card" style="max-width: 440px;">
@@ -1174,6 +1201,6 @@
     <div class="toast-container" id="toast-container"></div>
 
     <script src="config.js?v=10"></script>
-    <script src="app.js?v=23"></script>
+    <script src="app.js?v=25"></script>
 </body>
 </html>

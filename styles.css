@@ -4056,3 +4056,260 @@ body.admin-page-active #brands-page-view {
         border-top: 1px solid var(--border-subtle);
     }
 }
+
+/* Website Popup Ad Modal & Admin Preview */
+.popup-ad-backdrop {
+    z-index: 10050;
+}
+
+.popup-ad-card {
+    position: relative;
+    width: 100%;
+    max-width: 470px;
+    max-height: 90dvh;
+    padding: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    border-radius: 22px;
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 26px 70px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(16, 185, 129, 0.14);
+}
+
+.popup-ad-scroll {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.popup-ad-admin-upload-row {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+.popup-ad-admin-footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.popup-ad-close-btn {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    z-index: 6;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    background: rgba(15, 23, 42, 0.78);
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    transition: transform 0.18s ease, background 0.18s ease;
+}
+
+.popup-ad-close-btn:hover {
+    transform: scale(1.08);
+    background: rgba(239, 68, 68, 0.92);
+}
+
+.popup-ad-media-wrap {
+    position: relative;
+    width: 100%;
+    background: rgba(2, 6, 23, 0.65);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    flex-shrink: 0;
+}
+
+[data-theme="light"] .popup-ad-media-wrap {
+    background: #f1f5f9;
+}
+
+.popup-ad-media-wrap img {
+    width: 100%;
+    height: auto;
+    max-height: min(350px, 46dvh);
+    object-fit: contain;
+    display: block;
+}
+
+.popup-ad-badge {
+    position: absolute;
+    top: 12px;
+    left: 12px;
+    z-index: 4;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 0.7rem;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    max-width: calc(100% - 70px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    background: var(--grad-brand);
+    color: #022c22;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+}
+
+.popup-ad-badge.inline {
+    position: static;
+    display: inline-block;
+    max-width: calc(100% - 44px);
+    margin-bottom: 10px;
+}
+
+.popup-ad-content {
+    padding: 20px 22px 22px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+}
+
+.popup-ad-title {
+    margin: 0;
+    font-size: 1.25rem;
+    font-weight: 800;
+    line-height: 1.28;
+    color: var(--text-primary);
+    padding-right: 34px;
+    word-break: break-word;
+}
+
+.popup-ad-subtitle {
+    margin: 0;
+    font-size: 0.92rem;
+    line-height: 1.55;
+    color: var(--text-secondary);
+    white-space: pre-line;
+    word-break: break-word;
+}
+
+.popup-ad-actions {
+    width: 100%;
+    display: flex;
+    gap: 10px;
+    margin-top: 8px;
+    align-items: center;
+}
+
+.popup-ad-cta-btn {
+    flex: 1;
+    justify-content: center;
+    text-decoration: none;
+    min-height: 44px;
+    font-weight: 700;
+}
+
+.popup-ad-dismiss-btn {
+    min-height: 44px;
+}
+
+.popup-ad-admin-thumb {
+    width: 100%;
+    max-width: 340px;
+    height: 168px;
+    border-radius: 14px;
+    border: 1px dashed var(--border-strong);
+    background: var(--bg-surface);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 10px;
+    overflow: hidden;
+    color: var(--text-muted);
+    font-size: 0.82rem;
+}
+
+.popup-ad-admin-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: block;
+}
+
+@media (max-width: 600px) {
+    .popup-ad-card {
+        max-width: calc(100vw - 20px);
+        max-height: 92dvh;
+        border-radius: 18px;
+    }
+
+    .popup-ad-close-btn {
+        top: 10px;
+        right: 10px;
+        width: 40px;
+        height: 40px;
+    }
+
+    .popup-ad-media-wrap img {
+        max-height: min(260px, 38dvh);
+    }
+
+    .popup-ad-content {
+        padding: 15px 15px 17px;
+        gap: 6px;
+    }
+
+    .popup-ad-title {
+        font-size: 1.08rem;
+        padding-right: 38px;
+    }
+
+    .popup-ad-subtitle {
+        font-size: 0.88rem;
+    }
+
+    .popup-ad-actions {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 8px;
+    }
+
+    .popup-ad-admin-thumb {
+        max-width: 100%;
+        height: clamp(138px, 36vw, 176px);
+    }
+
+    .popup-ad-admin-upload-row .btn,
+    .popup-ad-admin-footer .btn {
+        flex: 1 1 100%;
+        width: 100%;
+        justify-content: center;
+        min-height: 44px;
+    }
+
+    .popup-ad-admin-footer {
+        flex-direction: column-reverse;
+        align-items: stretch;
+    }
+}
+
+@media (max-height: 540px) {
+    .popup-ad-media-wrap img {
+        max-height: 155px;
+    }
+
+    .popup-ad-content {
+        padding: 12px 16px 14px;
+    }
+}

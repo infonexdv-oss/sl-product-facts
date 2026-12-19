@@ -248,6 +248,17 @@ VALUES (
             'cta_label', '',
             'cta_url', ''
         ),
+        'popup_ad', jsonb_build_object(
+            'enabled', false,
+            'badge', 'SPECIAL OFFER',
+            'title', '',
+            'subtitle', '',
+            'image_url', '',
+            'cta_label', 'Visit Link',
+            'cta_url', '',
+            'delay_ms', 450,
+            'open_in_new_tab', true
+        ),
         'custom_sections', '[]'::jsonb,
         'custom_nav_links', '[]'::jsonb,
         'custom_units', '["Pcs","Pack","Bottle","Box","g","kg","ml","L"]'::jsonb
@@ -1284,6 +1295,9 @@ DECLARE
     v_merged jsonb;
 BEGIN
     v_admin := public._verify_admin_session(p_token, NULL);
+    IF NOT v_admin.is_super_admin AND (coalesce(p_config, '{}'::jsonb) ? 'popup_ad') THEN
+        RETURN jsonb_build_object('ok', false, 'message', 'Only Super Admin can configure website popup ads.');
+    END IF;
     IF NOT v_admin.is_super_admin
        AND coalesce((v_admin.services ->> 'site_customize')::boolean, false) IS NOT TRUE
        AND coalesce((v_admin.services ->> 'access_controls')::boolean, false) IS NOT TRUE THEN

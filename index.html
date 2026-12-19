@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="styles.css?v=23" />
+    <link rel="stylesheet" href="styles.css?v=24" />
     <!-- Optional Camera Barcode Scanner (loads asynchronously; manual search works even offline/blocked) -->
     <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
 </head>
@@ -70,7 +70,7 @@
                     </span>
                     <span class="nav-auth-label" id="nav-auth-label">Sign In</span>
                 </button>
-                <button type="button" class="btn btn-primary nav-add-btn" id="nav-add-btn" onclick="openAddModal()">
+                <button type="button" class="btn btn-primary nav-add-btn" id="nav-add-btn" onclick="openAddModal()" title="Add Product" aria-label="Add Product">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
                     <span class="label-desktop">Add Product</span>
                     <span class="label-mobile">Add</span>

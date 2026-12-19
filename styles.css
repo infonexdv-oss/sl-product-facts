@@ -2020,21 +2020,27 @@ footer {
     .nav-actions {
         gap: 6px;
     }
-    .nav-actions .btn {
-        padding: 8px 10px;
-        font-size: 0.8rem;
-        border-radius: 10px;
-    }
+    .nav-actions .btn,
     .nav-actions .btn-icon {
         width: 36px;
         height: 36px;
         padding: 0;
+        gap: 0;
+        border-radius: 10px;
+        justify-content: center;
+    }
+    .nav-actions .btn svg {
+        width: 17px;
+        height: 17px;
     }
     .label-desktop {
         display: none;
     }
     .label-mobile {
         display: inline;
+    }
+    .nav-actions .label-mobile {
+        display: none;
     }
 
     /* Hero mobile */
@@ -2311,15 +2317,19 @@ footer {
         font-size: 0.9rem;
     }
     .nav-actions {
-        gap: 4px;
+        gap: 5px;
     }
-    .nav-actions .btn {
-        padding: 7px 8px;
-        font-size: 0.76rem;
+    .nav-actions .btn,
+    .nav-actions .btn-icon,
+    .nav-actions .nav-auth-btn {
+        width: 33px;
+        height: 33px;
+        padding: 0;
+        gap: 0;
     }
-    .nav-actions .btn-icon {
-        width: 32px;
-        height: 32px;
+    .nav-actions .btn svg {
+        width: 16px;
+        height: 16px;
     }
 }
 
@@ -3802,17 +3812,16 @@ body.admin-page-active #brands-page-view {
 
 @media (max-width: 420px) {
     .nav-actions {
-        gap: 4px;
+        gap: 5px;
     }
     .nav-actions .btn {
-        padding: 6px 8px;
-        font-size: 0.74rem;
-        gap: 4px;
+        padding: 0;
+        gap: 0;
     }
     .nav-brands-btn svg,
     .nav-workspace-btn svg {
-        width: 14px;
-        height: 14px;
+        width: 16px;
+        height: 16px;
     }
 }
 

@@ -765,6 +765,24 @@
         populateBrandSelect(document.getElementById('e-brand')?.value || '', 'e-brand');
     }
 
+    function refreshVisibleCatalogViews() {
+        if (Array.isArray(state.products) && state.products.length > 0) {
+            renderProducts();
+        }
+        if (document.body.classList.contains('brands-page-active')) {
+            renderBrandsPageGrid();
+        }
+        if (isAdminPanelPageOpen() && state.adminPanelTab === 'taxonomy') {
+            renderAdminTaxonomyRows();
+        }
+        if (document.getElementById('taxonomy-detail-modal')?.classList.contains('open') && state.taxDetailState) {
+            renderTaxonomyDetailModalContent();
+        }
+        if (document.getElementById('detail-modal')?.classList.contains('open') && state.selectedProduct) {
+            renderProductDetailModal(state.selectedProduct);
+        }
+    }
+
     async function loadCategoriesFromDB() {
         mergeCategories();
         mergeBrands();
@@ -795,21 +813,7 @@
                         });
                         state.brandLogos = freshLogos;
                         try { localStorage.setItem(LS_BRAND_LOGOS_KEY, JSON.stringify(freshLogos)); } catch (e) {}
-                        if (Array.isArray(state.products) && state.products.length > 0) {
-                            renderProductsGrid();
-                        }
-                        if (document.body.classList.contains('brands-page-active')) {
-                            renderBrandsPageGrid();
-                        }
-                        if (isAdminPanelPageOpen() && state.adminPanelTab === 'taxonomy') {
-                            renderAdminTaxonomyRows();
-                        }
-                        if (document.getElementById('taxonomy-detail-modal')?.classList.contains('open') && state.taxDetailState) {
-                            renderTaxonomyDetailModalContent();
-                        }
-                        if (document.getElementById('detail-modal')?.classList.contains('open') && state.selectedProduct) {
-                            renderProductDetailModal(state.selectedProduct);
-                        }
+                        refreshVisibleCatalogViews();
                     }
                     return bRes;
                 });
@@ -861,8 +865,10 @@
             }
 
             state.categoryShortLabels = shortMap;
-            state.brandLogos = brandLogoMap;
-            try { localStorage.setItem(LS_BRAND_LOGOS_KEY, JSON.stringify(brandLogoMap)); } catch (e) {}
+            if (brandRes.status === 'fulfilled' && Array.isArray(brandRes.value?.data)) {
+                state.brandLogos = brandLogoMap;
+                try { localStorage.setItem(LS_BRAND_LOGOS_KEY, JSON.stringify(brandLogoMap)); } catch (e) {}
+            }
             state.taxonomyCounts = { categories: catCounts, brands: brandCounts };
 
             if (catRes.status === 'fulfilled' && Array.isArray(catRes.value?.data) && catRes.value.data.length > 0) {
@@ -899,18 +905,7 @@
             } else {
                 mergeBrands(managedBrands);
             }
-            if (document.body.classList.contains('brands-page-active')) {
-                renderBrandsPageGrid();
-            }
-            if (isAdminPanelPageOpen() && state.adminPanelTab === 'taxonomy') {
-                renderAdminTaxonomyRows();
-            }
-            if (document.getElementById('taxonomy-detail-modal')?.classList.contains('open') && state.taxDetailState) {
-                renderTaxonomyDetailModalContent();
-            }
-            if (Array.isArray(state.products) && state.products.length > 0) {
-                renderProductsGrid();
-            }
+            refreshVisibleCatalogViews();
         } catch (e) {}
     }
 

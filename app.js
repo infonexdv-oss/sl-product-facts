@@ -5168,6 +5168,25 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         root.style.setProperty('--grad-brand', `linear-gradient(135deg, ${p.primary} 0%, ${p.secondary} 55%, ${p.tertiary} 100%)`);
     }
 
+    function renderStylishBrandName(el, rawText, isMobileCompact = false) {
+        if (!el) return;
+        const clean = String(rawText || 'SL Product Facts').trim().replace(/\s+/g, ' ');
+        let words = clean.split(' ').filter(Boolean);
+        if (isMobileCompact && words.length >= 3) {
+            words = [words[0], words[words.length - 1]];
+        }
+        if (words.length >= 3) {
+            const first = words[0];
+            const mid = words.slice(1, -1).join(' ');
+            const last = words[words.length - 1];
+            el.innerHTML = `<span class="brand-word-sl">${escapeHtml(first)}</span><span class="brand-word-mid">${escapeHtml(mid)}</span><span class="brand-word-facts">${escapeHtml(last)}</span>`;
+        } else if (words.length === 2) {
+            el.innerHTML = `<span class="brand-word-sl">${escapeHtml(words[0])}</span><span class="brand-word-facts">${escapeHtml(words[1])}</span>`;
+        } else {
+            el.innerHTML = `<span class="brand-word-facts">${escapeHtml(clean)}</span>`;
+        }
+    }
+
     function applySiteConfigToDOM(isBoot = false) {
         const c = state.siteConfig || DEFAULT_SITE_CONFIG;
         if (isBoot && !localStorage.getItem(LS_THEME_KEY)) {
@@ -5176,8 +5195,9 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         applyAccentColorTheme(c.accent_preset || 'emerald', c.custom_accent_hex);
 
         const setTxt = (id, val) => { const el = document.getElementById(id); if (el && val !== undefined) el.textContent = val; };
-        setTxt('site-brand-desktop', c.site_name || 'SL Product Facts');
-        setTxt('site-brand-mobile', (c.site_name || 'SL Facts').slice(0, 14));
+        const siteName = c.site_name || 'SL Product Facts';
+        renderStylishBrandName(document.getElementById('site-brand-desktop'), siteName, false);
+        renderStylishBrandName(document.getElementById('site-brand-mobile'), siteName, true);
         setTxt('site-brand-badge', c.brand_badge || '1-Way API');
         setTxt('site-brand-sub', c.brand_sub || 'SL Retail Barcode Registry');
         setTxt('site-hero-pill', c.hero_pill || DEFAULT_SITE_CONFIG.hero_pill);

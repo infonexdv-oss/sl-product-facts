@@ -13,7 +13,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&family=Outfit:wght@700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="styles.css?v=27" />
+    <link rel="stylesheet" href="styles.css?v=30" />
     <!-- Optional Camera Barcode Scanner (loads asynchronously; manual search works even offline/blocked) -->
     <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
 </head>
@@ -34,7 +34,6 @@
                     <div class="brand-title">
                         <span class="brand-name-text brand-wordmark label-desktop" id="site-brand-desktop"><span class="brand-word-sl">SL</span> <span class="brand-word-mid">Product</span> <span class="brand-word-facts">Facts</span></span>
                         <span class="brand-name-text brand-wordmark label-mobile" id="site-brand-mobile"><span class="brand-word-sl">SL</span> <span class="brand-word-facts">Facts</span></span>
-                        <span class="brand-badge" id="site-brand-badge">1-Way API</span>
                     </div>
                     <span class="brand-sub" id="site-brand-sub">SL Retail Barcode Registry</span>
                 </div>
@@ -49,7 +48,7 @@
                 </button>
                 <button type="button" class="btn btn-ghost nav-api-btn" id="nav-api-btn" onclick="openApiModal()" title="1-Way POS Product Sync API Docs">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
-                    <span class="label-desktop">1-Way API</span>
+                    <span class="label-desktop">API</span>
                     <span class="label-mobile">API</span>
                 </button>
                 <button type="button" class="btn btn-ghost btn-icon" id="theme-toggle-btn" onclick="toggleTheme()" title="Switch Light / Dark Theme" aria-label="Toggle Theme">
@@ -246,6 +245,67 @@
         </div>
 
         <div id="brands-page-grid" class="brands-page-grid"></div>
+    </section>
+
+    <!-- ================= USER PROFILE MAIN PAGE VIEW ================= -->
+    <section id="profile-page-view" class="container profile-page-shell" style="display:none;" aria-label="My Profile Dashboard">
+        <div class="profile-hero-card">
+            <div class="profile-hero-top">
+                <div class="profile-identity-row">
+                    <div class="profile-avatar-lg" id="profile-page-avatar" aria-hidden="true"></div>
+                    <div class="profile-identity-meta">
+                        <div class="profile-name-row">
+                            <h1 id="profile-page-name" class="profile-page-name">My Profile</h1>
+                            <span id="profile-page-role-badge" class="badge badge-verified" style="display:none;"></span>
+                        </div>
+                        <p id="profile-page-email" class="profile-page-email"></p>
+                    </div>
+                </div>
+                <div class="profile-actions-row">
+                    <button type="button" class="btn btn-primary btn-compact" id="profile-add-product-btn" onclick="openAddModal()">
+                        + Add Product
+                    </button>
+                    <button type="button" class="btn btn-ghost btn-compact" id="profile-admin-console-btn" style="display:none;" onclick="openAdminFromProfile()">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+                        <span>Manage Console</span>
+                    </button>
+                    <button type="button" class="btn btn-ghost btn-compact" id="profile-switch-google-btn" style="display:none;" onclick="signInWithGoogleAccount()">
+                        Switch Google Account
+                    </button>
+                    <button type="button" class="btn btn-danger-soft btn-compact" onclick="signOutFromProfile()">
+                        Sign Out
+                    </button>
+                    <button type="button" class="btn btn-ghost btn-compact" onclick="closeProfilePage()" title="Back to Catalog">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="15 18 9 12 15 6"/></svg>
+                        <span>Back</span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="profile-kpi-grid" id="profile-kpi-grid"></div>
+
+            <div class="profile-tabs-wrap">
+                <div class="profile-tabs-bar" id="profile-tabs-bar" role="tablist"></div>
+            </div>
+
+            <div class="profile-toolbar">
+                <div class="auth-input-icon-wrap" style="flex:1; min-width:200px;">
+                    <span class="auth-field-icon" aria-hidden="true">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                    </span>
+                    <input type="text" id="profile-search-input" class="form-control auth-control" placeholder="Search your uploaded products, categories, brands or requests..." oninput="onProfileSearchChange(this.value)" />
+                </div>
+                <div class="profile-toolbar-actions">
+                    <button type="button" class="btn btn-ghost btn-compact" id="profile-add-tax-btn" style="display:none;" onclick="openAddTaxonomyFromProfile()">+ Add</button>
+                    <button type="button" class="btn btn-ghost btn-compact" onclick="refreshProfilePageData()" title="Refresh Profile Activity">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                        <span>Refresh</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <div id="profile-tab-content"></div>
     </section>
 
     <!-- ================= ADD / CONTRIBUTE PRODUCT MODAL ================= -->
@@ -1197,6 +1257,6 @@
     <div class="toast-container" id="toast-container"></div>
 
     <script src="config.js?v=10"></script>
-    <script src="app.js?v=32"></script>
+    <script src="app.js?v=35"></script>
 </body>
 </html>

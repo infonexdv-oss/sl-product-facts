@@ -45,6 +45,8 @@
         show_scanner: true,
         show_ai_bg: true,
         show_report_btn: true,
+        show_added_info: true,
+        added_info_audience: 'all', // 'all' | 'logged_in' | 'guest_only' | 'admin_only'
         announcement: {
             enabled: false,
             text: '',
@@ -250,6 +252,10 @@
         websiteUserSearch: '',
         adminReportsCache: [],
         adminProductsCache: [],
+        profileTab: 'uploaded',
+        profileSearch: '',
+        profileLoading: false,
+        profileActivity: { products: [], categories: [], brands: [], requests: [] },
         popupAdShownThisLoad: false,
         popupAdTimer: null,
         popupAdPendingBlob: null,
@@ -302,6 +308,14 @@
             .replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;')
             .replace(/'/g, '&#39;');
+    }
+
+    function escapeAttr(str) {
+        const jsEscaped = String(str ?? '')
+            .replace(/\\/g, '\\\\')
+            .replace(/'/g, "\\'")
+            .replace(/\r|\n/g, ' ');
+        return escapeHtml(jsEscaped);
     }
 
     function safeImageUrl(url) {
@@ -525,6 +539,9 @@
         if (!src.brand_edit_audience) {
             merged.brand_edit_audience = 'admin_only';
         }
+        if (!src.added_info_audience) {
+            merged.added_info_audience = 'all';
+        }
         if (!Array.isArray(merged.custom_sections)) merged.custom_sections = [];
         if (!Array.isArray(merged.custom_nav_links)) merged.custom_nav_links = [];
         if (!Array.isArray(merged.custom_units) || !merged.custom_units.length) {
@@ -684,7 +701,7 @@
         state.sort = sortVal;
 
         const params = new URLSearchParams();
-        params.set('select', 'barcode,name,brand,category,size,unit,description,image_url,mrp,country,source,verified,created_at');
+        params.set('select', '*');
         params.set('order', state.sort);
         params.set('limit', String(cfg.PAGE_SIZE));
         params.set('offset', String(state.offset));
@@ -780,6 +797,9 @@
         }
         if (document.getElementById('detail-modal')?.classList.contains('open') && state.selectedProduct) {
             renderProductDetailModal(state.selectedProduct);
+        }
+        if (isProfilePageOpen()) {
+            renderProfilePage();
         }
     }
 
@@ -1111,6 +1131,9 @@
         loadStats();
         loadCategoriesFromDB();
         window.reloadProducts(true);
+        if (isProfilePageOpen() && !state.profileLoading) {
+            window.refreshProfilePageData();
+        }
     };
 
     function renderUnconfiguredState() {
@@ -1132,6 +1155,47 @@
                 <p>${escapeHtml(message)}</p>
                 <button type="button" class="btn btn-ghost" onclick="refreshAll()">Try Again</button>
             </div>
+        `;
+    }
+
+    function buildProductCardHtml(p, clickAttr) {
+        const img = safeImageUrl(p.image_url);
+        const isSL = String(p.barcode || '').startsWith('479');
+        const verifiedBadge = p.verified
+            ? `<span class="badge badge-verified">✓ Verified</span>`
+            : (String(p.source || '').toLowerCase().includes('pos') ? `<span class="badge badge-source">POS Sync</span>` : '');
+        const bLogo = getBrandLogoUrl(p.brand);
+        return `
+            <article class="product-card" onclick="${clickAttr}" tabindex="0" onkeydown="if(event.key==='Enter'){${clickAttr}}">
+                <div class="product-thumb">
+                    <div class="card-badges">
+                        <div>${isSL ? '<span class="badge badge-sl">🇱🇰 479 SL</span>' : ''}</div>
+                        <div>${verifiedBadge}</div>
+                    </div>
+                    ${img
+                        ? `<img src="${escapeHtml(img)}" alt="${escapeHtml(p.name)}" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" />
+                           <div class="product-placeholder" style="display:none;"><span>No Photo</span></div>`
+                        : `<div class="product-placeholder">
+                               <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+                               <span>No Photo</span>
+                           </div>`
+                    }
+                </div>
+                <div class="product-body">
+                    <div class="product-meta-top">
+                        <span class="product-brand">
+                            ${bLogo ? `<img src="${escapeHtml(bLogo)}" alt="" class="brand-logo-inline" onerror="this.style.display='none'" />` : ''}
+                            <span style="overflow:hidden; text-overflow:ellipsis;">${escapeHtml(p.brand || 'No Brand')}</span>
+                        </span>
+                        <span class="product-cat" title="${escapeHtml(p.category || 'General')}">${escapeHtml(getShortCategoryLabel(p.category || 'General'))}</span>
+                    </div>
+                    <h3 class="product-title">${escapeHtml(p.name)}</h3>
+                    <div class="product-footer">
+                        <span class="barcode-chip">${escapeHtml(p.barcode)}</span>
+                        <span class="size-chip">${escapeHtml(p.size || p.unit || 'Pcs')}</span>
+                    </div>
+                </div>
+            </article>
         `;
     }
 
@@ -1158,48 +1222,7 @@
             return;
         }
 
-        grid.innerHTML = state.products.map((p, idx) => {
-            const img = safeImageUrl(p.image_url);
-            const isSL = String(p.barcode || '').startsWith('479');
-            const verifiedBadge = p.verified
-                ? `<span class="badge badge-verified">✓ Verified</span>`
-                : (String(p.source || '').toLowerCase().includes('pos') ? `<span class="badge badge-source">POS Sync</span>` : '');
-            return `
-                <article class="product-card" onclick="openProductDetail(${idx})" tabindex="0" onkeydown="if(event.key==='Enter')openProductDetail(${idx})">
-                    <div class="product-thumb">
-                        <div class="card-badges">
-                            <div>${isSL ? '<span class="badge badge-sl">🇱🇰 479 SL</span>' : ''}</div>
-                            <div>${verifiedBadge}</div>
-                        </div>
-                        ${img
-                            ? `<img src="${escapeHtml(img)}" alt="${escapeHtml(p.name)}" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" />
-                               <div class="product-placeholder" style="display:none;"><span>No Photo</span></div>`
-                            : `<div class="product-placeholder">
-                                   <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
-                                   <span>No Photo</span>
-                               </div>`
-                        }
-                    </div>
-                    <div class="product-body">
-                        <div class="product-meta-top">
-                            <span class="product-brand">
-                                ${(() => {
-                                    const bLogo = getBrandLogoUrl(p.brand);
-                                    return bLogo ? `<img src="${escapeHtml(bLogo)}" alt="" class="brand-logo-inline" onerror="this.style.display='none'" />` : '';
-                                })()}
-                                <span style="overflow:hidden; text-overflow:ellipsis;">${escapeHtml(p.brand || 'No Brand')}</span>
-                            </span>
-                            <span class="product-cat" title="${escapeHtml(p.category || 'General')}">${escapeHtml(getShortCategoryLabel(p.category || 'General'))}</span>
-                        </div>
-                        <h3 class="product-title">${escapeHtml(p.name)}</h3>
-                        <div class="product-footer">
-                            <span class="barcode-chip">${escapeHtml(p.barcode)}</span>
-                            <span class="size-chip">${escapeHtml(p.size || p.unit || 'Pcs')}</span>
-                        </div>
-                    </div>
-                </article>
-            `;
-        }).join('');
+        grid.innerHTML = state.products.map((p, idx) => buildProductCardHtml(p, `openProductDetail(${idx})`)).join('');
     }
 
     // ================= SEARCH & FILTERING =================
@@ -1235,7 +1258,7 @@
         if (!found) {
             try {
                 const { data } = await supaFetch(
-                    `/rest/v1/sl_products?barcode=eq.${encodeURIComponent(check.barcode)}&select=barcode,name,brand,category,size,unit,description,image_url,mrp,country,source,verified,created_at&limit=1`,
+                    `/rest/v1/sl_products?barcode=eq.${encodeURIComponent(check.barcode)}&select=*&limit=1`,
                     { method: 'GET' }
                 );
                 if (Array.isArray(data) && data.length > 0) {
@@ -1553,6 +1576,65 @@
     }
 
     // ================= PRODUCT DETAIL, EDIT & REPORT =================
+    function getFirstNameFromText(raw) {
+        const clean = String(raw || '').trim().replace(/\s+/g, ' ');
+        if (!clean) return '';
+        return clean.split(' ')[0];
+    }
+
+    function getCurrentContributorFirstName() {
+        if (state.userSession?.user) {
+            const u = state.userSession.user;
+            const meta = u.user_metadata || {};
+            const first = getFirstNameFromText(meta.given_name)
+                || getFirstNameFromText(meta.first_name)
+                || getFirstNameFromText(meta.full_name || meta.name)
+                || getFirstNameFromText(u.username)
+                || (u.email ? String(u.email).split('@')[0].trim() : '');
+            return first || 'User';
+        }
+        if (state.adminSession?.admin) {
+            return null;
+        }
+        return 'Guest';
+    }
+
+    function resolveProductAddedBy(p) {
+        const raw = String(p?.added_by || '').trim();
+        if (raw) return raw;
+        return String(p?.source || '').toLowerCase() === 'admin' ? 'Admin' : 'Guest';
+    }
+
+    function formatAddedDateTime(isoStr) {
+        if (!isoStr) return '—';
+        const d = new Date(isoStr);
+        if (Number.isNaN(d.getTime())) return '—';
+        try {
+            return d.toLocaleString(undefined, {
+                year: 'numeric',
+                month: 'short',
+                day: '2-digit',
+                hour: 'numeric',
+                minute: '2-digit',
+                hour12: true
+            });
+        } catch (e) {
+            return d.toISOString().slice(0, 16).replace('T', ' ');
+        }
+    }
+
+    function canUserViewAddedInfo() {
+        const cfg = state.siteConfig || DEFAULT_SITE_CONFIG;
+        if (cfg.show_added_info === false) return false;
+        const aud = cfg.added_info_audience || 'all';
+        const isAdmin = Boolean(state.adminSession?.admin);
+        const isLoggedIn = Boolean(state.userSession || isAdmin);
+        if (aud === 'admin_only') return isAdmin;
+        if (aud === 'logged_in') return isLoggedIn;
+        if (aud === 'guest_only') return !isLoggedIn;
+        return true;
+    }
+
     function renderProductDetailModal(p) {
         if (!p) return;
         state.selectedProduct = p;
@@ -1583,6 +1665,11 @@
         if (repBtn) {
             repBtn.style.display = state.siteConfig.show_report_btn !== false ? 'inline-flex' : 'none';
         }
+
+        const showAddedInfo = canUserViewAddedInfo();
+        const addedByLabel = resolveProductAddedBy(p);
+        const addedAtLabel = formatAddedDateTime(p.created_at);
+        const isGuestContributor = addedByLabel.toLowerCase() === 'guest';
 
         document.getElementById('detail-body').innerHTML = `
             <div class="detail-layout">
@@ -1643,6 +1730,21 @@
                             <strong>${escapeHtml(p.country || 'Sri Lanka')}</strong>
                         </div>
                     </div>
+                    ${showAddedInfo ? `
+                        <div class="detail-added-meta">
+                            <div class="spec-item spec-item-added">
+                                <small>Added By</small>
+                                <div class="added-by-val">
+                                    <span class="added-by-dot ${isGuestContributor ? 'is-guest' : 'is-user'}" aria-hidden="true"></span>
+                                    <strong>${escapeHtml(addedByLabel)}</strong>
+                                </div>
+                            </div>
+                            <div class="spec-item spec-item-added">
+                                <small>Added Date &amp; Time</small>
+                                <strong class="added-date-val">${escapeHtml(addedAtLabel)}</strong>
+                            </div>
+                        </div>
+                    ` : ''}
                 </div>
             </div>
         `;
@@ -1981,6 +2083,9 @@
             });
             window.closeModal('report-modal');
             showToast('Thank you! Your correction report has been logged.');
+            if (isProfilePageOpen()) {
+                window.refreshProfilePageData();
+            }
         } catch (err) {
             showToast(`Report failed: ${err.message}`, 'error');
         } finally {
@@ -3427,6 +3532,7 @@
             const chosenBrand = resolveTaxonomyValue('brand', 'f', '');
 
             const mrpVal = parseFloat(document.getElementById('f-mrp').value);
+            const contributorName = getCurrentContributorFirstName();
             const payload = {
                 p_barcode: check.barcode,
                 p_name: document.getElementById('f-name').value.trim(),
@@ -3439,38 +3545,70 @@
                 p_mrp: Number.isFinite(mrpVal) && mrpVal > 0 ? mrpVal : null,
                 p_country: document.getElementById('f-country').value.trim() || 'Sri Lanka',
                 p_source: 'web',
-                p_user_token: state.userSession?.user_token || null
+                p_user_token: state.userSession?.user_token || null,
+                p_added_by: contributorName
             };
 
             let res = null;
             if (hasAdminService('product_add') && state.adminSession?.token && !canUserAddProductPublicOnly()) {
-                const { data: admRes } = await supaFetch('/rest/v1/rpc/admin_contribute_product', {
-                    method: 'POST',
-                    useAnon: true,
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        p_token: state.adminSession.token,
-                        p_barcode: payload.p_barcode,
-                        p_name: payload.p_name,
-                        p_brand: payload.p_brand,
-                        p_category: payload.p_category,
-                        p_size: payload.p_size,
-                        p_unit: payload.p_unit,
-                        p_description: payload.p_description,
-                        p_image_url: payload.p_image_url,
-                        p_mrp: payload.p_mrp,
-                        p_country: payload.p_country,
-                        p_verified: true
-                    })
-                });
-                res = admRes;
+                const adminBody = {
+                    p_token: state.adminSession.token,
+                    p_barcode: payload.p_barcode,
+                    p_name: payload.p_name,
+                    p_brand: payload.p_brand,
+                    p_category: payload.p_category,
+                    p_size: payload.p_size,
+                    p_unit: payload.p_unit,
+                    p_description: payload.p_description,
+                    p_image_url: payload.p_image_url,
+                    p_mrp: payload.p_mrp,
+                    p_country: payload.p_country,
+                    p_verified: true,
+                    p_added_by: contributorName
+                };
+                try {
+                    const { data: admRes } = await supaFetch('/rest/v1/rpc/admin_contribute_product', {
+                        method: 'POST',
+                        useAnon: true,
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(adminBody)
+                    });
+                    res = admRes;
+                } catch (rpcErr) {
+                    if (rpcErr.status === 404 || String(rpcErr.message || '').includes('PGRST202')) {
+                        const { p_added_by: _omit, ...legacyAdminBody } = adminBody;
+                        const { data: admRes } = await supaFetch('/rest/v1/rpc/admin_contribute_product', {
+                            method: 'POST',
+                            useAnon: true,
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(legacyAdminBody)
+                        });
+                        res = admRes;
+                    } else {
+                        throw rpcErr;
+                    }
+                }
             } else {
-                const { data: pubRes } = await supaFetch('/rest/v1/rpc/contribute_sl_product', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(payload)
-                });
-                res = pubRes;
+                try {
+                    const { data: pubRes } = await supaFetch('/rest/v1/rpc/contribute_sl_product', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+                    res = pubRes;
+                } catch (rpcErr) {
+                    if (rpcErr.status === 404 || String(rpcErr.message || '').includes('PGRST202')) {
+                        const { p_added_by: _omit, ...legacyPayload } = payload;
+                        const { data: pubRes } = await supaFetch('/rest/v1/rpc/contribute_sl_product', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(legacyPayload)
+                        });
+                        res = pubRes;
+                    } else {
+                        throw rpcErr;
+                    }
+                }
             }
 
             if (res && res.duplicate) {
@@ -3482,6 +3620,9 @@
                 showToast(`Added "${payload.p_name}" to SL Product Facts!`);
                 window.closeModal('add-modal');
                 window.refreshAll();
+                if (isProfilePageOpen()) {
+                    window.refreshProfilePageData();
+                }
             } else {
                 throw new Error((res && res.message) || 'Insert failed');
             }
@@ -4445,6 +4586,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         }
 
         if (closePanel || isAdminPanelPageOpen()) window.closeAdminPanelPage();
+        if (isProfilePageOpen()) window.closeProfilePage();
         renderAuthNavbarButton();
         renderAuthModalView();
         updateAccessControlledUI();
@@ -4458,6 +4600,10 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
     window.adminSignOut = window.signOutAllAccounts;
 
     window.openAuthModal = function openAuthModal(defaultMode = 'login') {
+        if (state.userSession || state.adminSession) {
+            window.toggleProfilePage();
+            return;
+        }
         renderAuthModalView();
         window.switchAuthMode(defaultMode === 'signup' ? 'signup' : 'login');
         ['auth-login-error', 'auth-signup-error'].forEach((id) => {
@@ -4832,27 +4978,591 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             window.closeBrandsPage();
             return;
         }
+        if (isProfilePageOpen()) {
+            window.closeProfilePage();
+            return;
+        }
         window.scrollTo({ top: 0, behavior: 'smooth' });
     };
 
+    // ================= USER PROFILE MAIN PAGE CONTROLLER =================
+    function isProfilePageOpen() {
+        return document.body.classList.contains('profile-page-active');
+    }
+
+    function getProfileIdentityInfo() {
+        const u = state.userSession?.user || null;
+        const meta = u?.user_metadata || {};
+        const adm = state.adminSession?.admin || null;
+        const fullName = meta.full_name || meta.name || adm?.display_name || u?.username || (u?.email ? u.email.split('@')[0] : adm?.username || 'User');
+        const email = u?.email || adm?.email || (adm?.username ? `@${adm.username}` : '');
+        const pic = safeImageUrl(meta.avatar_url || meta.picture || '');
+        const firstName = getFirstNameFromText(meta.given_name || meta.first_name || meta.full_name || meta.name || adm?.display_name || u?.username || '');
+        const identifiers = [
+            u?.email,
+            u?.username,
+            adm?.email,
+            adm?.username
+        ].map((v) => String(v || '').trim().toLowerCase()).filter(Boolean);
+        let roleLabel = 'Member';
+        let roleBadgeClass = 'badge-verified';
+        if (adm?.is_super_admin) {
+            roleLabel = 'Super Admin';
+            roleBadgeClass = 'badge-sl';
+        } else if (adm) {
+            roleLabel = adm.role_label || 'Admin';
+        } else if (state.userSession?.provider === 'google') {
+            roleLabel = 'Google Account';
+        }
+        return {
+            fullName,
+            firstName,
+            email,
+            pic,
+            identifiers,
+            roleLabel,
+            roleBadgeClass,
+            isSuperAdmin: Boolean(adm?.is_super_admin),
+            hasUser: Boolean(u),
+            hasAdmin: Boolean(adm)
+        };
+    }
+
+    function matchesProfileProduct(p, info) {
+        if (!p) return false;
+        const addedEmail = String(p.added_by_email || '').trim().toLowerCase();
+        if (addedEmail) {
+            return info.identifiers.includes(addedEmail);
+        }
+        const addedBy = String(p.added_by || '').trim().toLowerCase();
+        if (addedBy && info.firstName && addedBy === info.firstName.toLowerCase()) {
+            return true;
+        }
+        return false;
+    }
+
+    // ================= HASH ROUTE PERSISTENCE (RELOAD ON CURRENT PAGE) =================
+    let isRestoringRoute = false;
+
+    function setRouteHash(targetHash) {
+        if (isRestoringRoute) return;
+        const clean = targetHash ? (targetHash.startsWith('#') ? targetHash : `#${targetHash}`) : '';
+        if (clean) {
+            if (window.location.hash !== clean) {
+                try {
+                    window.history.pushState(null, '', clean);
+                } catch (e) {
+                    window.location.hash = clean;
+                }
+            }
+        } else if (window.location.hash) {
+            try {
+                window.history.pushState(null, '', window.location.pathname + window.location.search);
+            } catch (e) {
+                window.location.hash = '';
+            }
+        }
+    }
+
+    async function restoreRouteFromHash(rawHash = window.location.hash, isBoot = false) {
+        const h = String(rawHash || '').trim();
+        if (h.includes('access_token=') || h.includes('error_description=') || h.includes('refresh_token=')) {
+            return;
+        }
+        const route = h.replace(/^#\/?/, '').toLowerCase();
+        isRestoringRoute = true;
+        try {
+            if (!route || route === 'home') {
+                if (isAdminPanelPageOpen()) window.closeAdminPanelPage(true);
+                if (document.body.classList.contains('brands-page-active')) window.closeBrandsPage(true);
+                if (isProfilePageOpen()) window.closeProfilePage(true);
+                return;
+            }
+            if (route === 'brands' || route === 'categories') {
+                state.directoryTab = route;
+                await window.openBrandsPage();
+                return;
+            }
+            if (route === 'profile' || route.startsWith('profile/')) {
+                const sub = route.split('/')[1] || 'uploaded';
+                const validTabs = ['uploaded', 'verified', 'categories', 'brands', 'requests'];
+                const targetTab = validTabs.includes(sub) ? sub : 'uploaded';
+                if (state.userSession || state.adminSession) {
+                    await window.openProfilePage(targetTab);
+                } else {
+                    if (isBoot) {
+                        try { window.history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) {}
+                    }
+                    if (isProfilePageOpen()) window.closeProfilePage(true);
+                }
+                return;
+            }
+            if (route === 'admin' || route.startsWith('admin/')) {
+                const sub = route.split('/')[1] || '';
+                if (state.adminSession?.token) {
+                    await window.openAdminPanelModal(sub || null);
+                } else {
+                    if (isBoot) {
+                        try { window.history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) {}
+                    }
+                    if (isAdminPanelPageOpen()) window.closeAdminPanelPage(true);
+                }
+                return;
+            }
+        } finally {
+            isRestoringRoute = false;
+        }
+    }
+
+    window.openProfilePage = async function openProfilePage(initialTab = null) {
+        if (!state.userSession && !state.adminSession) {
+            window.openAuthModal('login');
+            return;
+        }
+        if (isAdminPanelPageOpen()) window.closeAdminPanelPage(true);
+        if (document.body.classList.contains('brands-page-active')) window.closeBrandsPage(true);
+        if (initialTab) state.profileTab = initialTab;
+        const page = document.getElementById('profile-page-view');
+        if (page) page.style.display = 'block';
+        document.body.classList.add('profile-page-active');
+        document.getElementById('nav-auth-btn')?.classList.add('profile-active');
+        setRouteHash(`#profile/${state.profileTab || 'uploaded'}`);
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        renderProfilePage();
+        await window.refreshProfilePageData();
+    };
+
+    window.closeProfilePage = function closeProfilePage(skipHash = false) {
+        document.body.classList.remove('profile-page-active');
+        const page = document.getElementById('profile-page-view');
+        if (page) page.style.display = 'none';
+        document.getElementById('nav-auth-btn')?.classList.remove('profile-active');
+        if (!skipHash && window.location.hash.toLowerCase().startsWith('#profile')) {
+            setRouteHash('');
+        }
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+
+    window.toggleProfilePage = function toggleProfilePage() {
+        if (isProfilePageOpen()) {
+            window.closeProfilePage();
+        } else {
+            window.openProfilePage();
+        }
+    };
+
+    window.openAdminFromProfile = function openAdminFromProfile() {
+        window.closeProfilePage(true);
+        window.openAdminPanelModal();
+    };
+
+    window.signOutFromProfile = function signOutFromProfile() {
+        window.closeProfilePage();
+        window.signOutAllAccounts(true);
+    };
+
+    window.switchProfileTab = function switchProfileTab(tabKey) {
+        state.profileTab = tabKey || 'uploaded';
+        setRouteHash(`#profile/${state.profileTab}`);
+        renderProfilePage();
+    };
+
+    window.onProfileSearchChange = function onProfileSearchChange(val) {
+        state.profileSearch = val || '';
+        renderProfileTabBody();
+    };
+
+    window.openAddTaxonomyFromProfile = function openAddTaxonomyFromProfile() {
+        const kind = state.profileTab === 'brands' ? 'brand' : 'category';
+        window.openTaxonomyModal(kind, 'add', '');
+    };
+
+    window.openProfileProductDetail = function openProfileProductDetail(barcode) {
+        const cleanBc = String(barcode || '').trim();
+        const p = (state.profileActivity?.products || []).find((row) => String(row?.barcode || '').trim() === cleanBc)
+            || (state.products || []).find((row) => String(row?.barcode || '').trim() === cleanBc);
+        if (!p) return;
+        renderProductDetailModal(p);
+        window.openModal('detail-modal');
+    };
+
+    window.openProfileRequestProduct = async function openProfileRequestProduct(barcode) {
+        const cleanBc = String(barcode || '').trim();
+        if (!cleanBc) return;
+        let found = (state.profileActivity?.products || []).find((row) => String(row?.barcode || '').trim() === cleanBc)
+            || (state.products || []).find((row) => String(row?.barcode || '').trim() === cleanBc)
+            || null;
+        if (!found) {
+            try {
+                const { data } = await supaFetch(`/rest/v1/sl_products?barcode=eq.${encodeURIComponent(cleanBc)}&select=*&limit=1`, { method: 'GET', useAnon: true });
+                if (Array.isArray(data) && data.length > 0) found = data[0];
+            } catch (e) {}
+        }
+        if (found) {
+            renderProductDetailModal(found);
+            window.openModal('detail-modal');
+        } else {
+            showToast('Product not found in catalog.', 'warn');
+        }
+    };
+
+    window.refreshProfilePageData = async function refreshProfilePageData() {
+        if (!state.userSession && !state.adminSession) return;
+        const cfg = getConfig();
+        if (!cfg.isConfigured) return;
+
+        state.profileLoading = true;
+        renderProfilePage();
+
+        const info = getProfileIdentityInfo();
+        try {
+            let loadedViaRpc = false;
+            try {
+                const { data: rpcRes } = await supaFetch('/rest/v1/rpc/get_my_profile_activity', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        p_user_token: state.userSession?.user_token || null,
+                        p_admin_token: state.adminSession?.token || null
+                    })
+                });
+                if (rpcRes && rpcRes.ok) {
+                    state.profileActivity = {
+                        products: Array.isArray(rpcRes.products) ? rpcRes.products : [],
+                        categories: Array.isArray(rpcRes.categories) ? rpcRes.categories : [],
+                        brands: Array.isArray(rpcRes.brands) ? rpcRes.brands : [],
+                        requests: Array.isArray(rpcRes.requests) ? rpcRes.requests : []
+                    };
+                    loadedViaRpc = true;
+                }
+            } catch (rpcErr) {
+                if (rpcErr.status !== 404 && !String(rpcErr.message || '').includes('PGRST202')) {
+                    // Fall back cleanly to REST queries below
+                }
+            }
+
+            if (!loadedViaRpc) {
+                const { data: allProds } = await supaFetch('/rest/v1/sl_products?select=*&order=created_at.desc&limit=500', { method: 'GET', useAnon: true });
+                const rows = Array.isArray(allProds) ? allProds : [];
+                const myProducts = rows.filter((p) => matchesProfileProduct(p, info));
+
+                const catCounts = {};
+                const brandCounts = {};
+                rows.forEach((p) => {
+                    const c = String(p?.category || '').trim();
+                    const b = String(p?.brand || '').trim();
+                    if (c) catCounts[c.toLowerCase()] = (catCounts[c.toLowerCase()] || 0) + 1;
+                    if (b) brandCounts[b.toLowerCase()] = (brandCounts[b.toLowerCase()] || 0) + 1;
+                });
+
+                const myCatsMap = new Map();
+                const myBrandsMap = new Map();
+                myProducts.forEach((p) => {
+                    const c = String(p?.category || '').trim();
+                    const b = String(p?.brand || '').trim();
+                    if (c && !myCatsMap.has(c.toLowerCase())) {
+                        myCatsMap.set(c.toLowerCase(), {
+                            name: c,
+                            short_label: getShortCategoryLabel(c),
+                            product_count: catCounts[c.toLowerCase()] || 1
+                        });
+                    }
+                    if (b && !myBrandsMap.has(b.toLowerCase())) {
+                        myBrandsMap.set(b.toLowerCase(), {
+                            name: b,
+                            logo_url: getBrandLogoUrl(b),
+                            product_count: brandCounts[b.toLowerCase()] || 1
+                        });
+                    }
+                });
+
+                let myRequests = [];
+                if (state.adminSession?.token && hasAdminService('reports_manage')) {
+                    try {
+                        const { data: repRes } = await supaFetch('/rest/v1/rpc/admin_list_reports', {
+                            method: 'POST',
+                            useAnon: true,
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ p_token: state.adminSession.token })
+                        });
+                        if (repRes && repRes.ok && Array.isArray(repRes.reports)) {
+                            myRequests = repRes.reports.filter((r) => info.identifiers.includes(String(r.reported_by || '').trim().toLowerCase()));
+                        }
+                    } catch (e) {}
+                }
+
+                state.profileActivity = {
+                    products: myProducts,
+                    categories: Array.from(myCatsMap.values()).sort((a, b) => a.name.localeCompare(b.name)),
+                    brands: Array.from(myBrandsMap.values()).sort((a, b) => a.name.localeCompare(b.name)),
+                    requests: myRequests
+                };
+            }
+        } catch (err) {
+            showToast(`Could not load profile activity: ${err.message}`, 'warn');
+        } finally {
+            state.profileLoading = false;
+            renderProfilePage();
+        }
+    };
+
+    function renderProfilePage() {
+        const page = document.getElementById('profile-page-view');
+        if (!page || !isProfilePageOpen()) return;
+
+        const info = getProfileIdentityInfo();
+        const avatarEl = document.getElementById('profile-page-avatar');
+        const nameEl = document.getElementById('profile-page-name');
+        const emailEl = document.getElementById('profile-page-email');
+        const roleEl = document.getElementById('profile-page-role-badge');
+        const addProdBtn = document.getElementById('profile-add-product-btn');
+        const adminBtn = document.getElementById('profile-admin-console-btn');
+        const switchGoogleBtn = document.getElementById('profile-switch-google-btn');
+
+        if (avatarEl) {
+            avatarEl.innerHTML = info.pic
+                ? `<img src="${escapeHtml(info.pic)}" alt="${escapeHtml(info.fullName)}" />`
+                : escapeHtml((info.fullName || 'U').trim().charAt(0).toUpperCase());
+        }
+        if (nameEl) nameEl.textContent = info.fullName || 'My Profile';
+        if (emailEl) emailEl.textContent = info.email || 'Signed in account';
+        if (roleEl) {
+            roleEl.style.display = 'inline-flex';
+            roleEl.className = `badge ${info.roleBadgeClass}`;
+            roleEl.textContent = info.roleLabel;
+        }
+        if (addProdBtn) addProdBtn.style.display = canUserAddProduct().allowed ? 'inline-flex' : 'none';
+        if (adminBtn) adminBtn.style.display = hasAnyWorkspaceService() ? 'inline-flex' : 'none';
+        if (switchGoogleBtn) switchGoogleBtn.style.display = info.hasUser ? 'inline-flex' : 'none';
+
+        const act = state.profileActivity || { products: [], categories: [], brands: [], requests: [] };
+        const uploadedProds = act.products || [];
+        const verifiedProds = uploadedProds.filter((p) => Boolean(p && p.verified));
+        const cats = act.categories || [];
+        const brands = act.brands || [];
+        const reqs = act.requests || [];
+
+        const tabs = [
+            { key: 'uploaded', label: 'Uploaded', count: uploadedProds.length },
+            { key: 'verified', label: 'Verified', count: verifiedProds.length },
+            { key: 'categories', label: 'Categories', count: cats.length },
+            { key: 'brands', label: 'Brands', count: brands.length },
+            { key: 'requests', label: 'Requests', count: reqs.length }
+        ];
+        if (!tabs.some((t) => t.key === state.profileTab)) state.profileTab = 'uploaded';
+
+        const kpiEl = document.getElementById('profile-kpi-grid');
+        if (kpiEl) {
+            kpiEl.innerHTML = tabs.map((t) => `
+                <div class="profile-kpi-card ${state.profileTab === t.key ? 'active' : ''}" onclick="switchProfileTab('${t.key}')" role="button" tabindex="0">
+                    <small>${escapeHtml(t.label)}</small>
+                    <strong>${t.count}</strong>
+                </div>
+            `).join('');
+        }
+
+        const tabsEl = document.getElementById('profile-tabs-bar');
+        if (tabsEl) {
+            tabsEl.innerHTML = tabs.map((t) => `
+                <button type="button" class="profile-tab-btn ${state.profileTab === t.key ? 'active' : ''}" role="tab" aria-selected="${state.profileTab === t.key ? 'true' : 'false'}" onclick="switchProfileTab('${t.key}')">
+                    <span>${escapeHtml(t.label)}</span>
+                    <span class="profile-tab-count">${t.count}</span>
+                </button>
+            `).join('');
+        }
+
+        const addTaxBtn = document.getElementById('profile-add-tax-btn');
+        if (addTaxBtn) {
+            if (state.profileTab === 'categories' && canUserAddCategory().allowed) {
+                addTaxBtn.style.display = 'inline-flex';
+                addTaxBtn.textContent = '+ Add Category';
+            } else if (state.profileTab === 'brands' && canUserAddBrand().allowed) {
+                addTaxBtn.style.display = 'inline-flex';
+                addTaxBtn.textContent = '+ Add Brand';
+            } else {
+                addTaxBtn.style.display = 'none';
+            }
+        }
+
+        const searchEl = document.getElementById('profile-search-input');
+        if (searchEl && searchEl.value !== (state.profileSearch || '')) {
+            searchEl.value = state.profileSearch || '';
+        }
+
+        renderProfileTabBody();
+    }
+
+    function renderProfileTabBody() {
+        const container = document.getElementById('profile-tab-content');
+        if (!container) return;
+
+        if (state.profileLoading) {
+            container.innerHTML = `
+                <div class="products-grid">
+                    <div class="skeleton"></div>
+                    <div class="skeleton"></div>
+                    <div class="skeleton"></div>
+                    <div class="skeleton"></div>
+                </div>
+            `;
+            return;
+        }
+
+        const act = state.profileActivity || { products: [], categories: [], brands: [], requests: [] };
+        const q = String(state.profileSearch || '').trim().toLowerCase();
+        const tab = state.profileTab || 'uploaded';
+
+        if (tab === 'uploaded' || tab === 'verified') {
+            const baseList = tab === 'verified'
+                ? (act.products || []).filter((p) => Boolean(p && p.verified))
+                : (act.products || []);
+            const filtered = q
+                ? baseList.filter((p) => [p.name, p.brand, p.category, p.barcode].some((v) => String(v || '').toLowerCase().includes(q)))
+                : baseList;
+
+            if (!filtered.length) {
+                container.innerHTML = `
+                    <div class="profile-empty-box">
+                        <h3>${q ? 'No matching products found' : (tab === 'verified' ? 'No verified products yet' : 'No uploaded products yet')}</h3>
+                        <p>${q ? 'Try a different search keyword.' : (tab === 'verified' ? 'Your uploaded products will appear here once they are verified.' : 'Products you add while signed in will appear here automatically.')}</p>
+                        ${!q && canUserAddProduct().allowed ? '<button type="button" class="btn btn-primary btn-compact" onclick="openAddModal()">+ Add Product</button>' : ''}
+                    </div>
+                `;
+                return;
+            }
+            container.innerHTML = `<div class="products-grid">${filtered.map((p) => buildProductCardHtml(p, `openProfileProductDetail('${escapeAttr(p.barcode)}')`)).join('')}</div>`;
+            return;
+        }
+
+        if (tab === 'categories') {
+            const filtered = q
+                ? (act.categories || []).filter((c) => String(c.name || '').toLowerCase().includes(q) || String(c.short_label || '').toLowerCase().includes(q))
+                : (act.categories || []);
+            if (!filtered.length) {
+                container.innerHTML = `
+                    <div class="profile-empty-box">
+                        <h3>${q ? 'No matching categories' : 'No categories found yet'}</h3>
+                        <p>${q ? 'Try a different search keyword.' : 'Categories you create or use in your uploaded products appear here.'}</p>
+                    </div>
+                `;
+                return;
+            }
+            container.innerHTML = `<div class="brands-page-grid">${filtered.map((c) => `
+                <article class="brand-showcase-card" onclick="openTaxonomyDetailModal('category', '${escapeAttr(c.name)}')" tabindex="0">
+                    <div class="brand-showcase-logo is-cat">
+                        <span class="brand-showcase-monogram">${escapeHtml(c.name.charAt(0).toUpperCase())}</span>
+                    </div>
+                    <div class="brand-showcase-name">${escapeHtml(c.name)}</div>
+                    <div class="brand-showcase-meta">
+                        <span class="count-pill ${Number(c.product_count) === 0 ? 'zero' : ''}">${Number(c.product_count || 0)} product${Number(c.product_count) === 1 ? '' : 's'}</span>
+                    </div>
+                </article>
+            `).join('')}</div>`;
+            return;
+        }
+
+        if (tab === 'brands') {
+            const filtered = q
+                ? (act.brands || []).filter((b) => String(b.name || '').toLowerCase().includes(q))
+                : (act.brands || []);
+            if (!filtered.length) {
+                container.innerHTML = `
+                    <div class="profile-empty-box">
+                        <h3>${q ? 'No matching brands' : 'No brands found yet'}</h3>
+                        <p>${q ? 'Try a different search keyword.' : 'Brands you create or assign to your uploaded products appear here.'}</p>
+                    </div>
+                `;
+                return;
+            }
+            container.innerHTML = `<div class="brands-page-grid">${filtered.map((b) => {
+                const logoUrl = safeBrandLogoUrl(b.logo_url) || getBrandLogoUrl(b.name);
+                return `
+                    <article class="brand-showcase-card" onclick="openTaxonomyDetailModal('brand', '${escapeAttr(b.name)}')" tabindex="0">
+                        <div class="brand-showcase-logo">
+                            ${logoUrl
+                                ? `<img src="${escapeHtml(logoUrl)}" alt="${escapeHtml(b.name)}" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" />
+                                   <span class="brand-showcase-monogram" style="display:none;">${escapeHtml(b.name.charAt(0).toUpperCase())}</span>`
+                                : `<span class="brand-showcase-monogram">${escapeHtml(b.name.charAt(0).toUpperCase())}</span>`}
+                        </div>
+                        <div class="brand-showcase-name">${escapeHtml(b.name)}</div>
+                        <div class="brand-showcase-meta">
+                            <span class="count-pill ${Number(b.product_count) === 0 ? 'zero' : ''}">${Number(b.product_count || 0)} product${Number(b.product_count) === 1 ? '' : 's'}</span>
+                        </div>
+                    </article>
+                `;
+            }).join('')}</div>`;
+            return;
+        }
+
+        // Requests tab
+        const filteredReqs = q
+            ? (act.requests || []).filter((r) => [r.barcode, r.product_name, r.reason, r.suggested_name, r.notes, r.status].some((v) => String(v || '').toLowerCase().includes(q)))
+            : (act.requests || []);
+        if (!filteredReqs.length) {
+            container.innerHTML = `
+                <div class="profile-empty-box">
+                    <h3>${q ? 'No matching requests' : 'No requests submitted yet'}</h3>
+                    <p>${q ? 'Try a different search keyword.' : 'Any product correction reports or requests you submit will appear here with their live status.'}</p>
+                </div>
+            `;
+            return;
+        }
+        const reasonLabels = {
+            wrong_name: 'Wrong Product Name',
+            wrong_image: 'Wrong Photo',
+            wrong_category: 'Wrong Category',
+            wrong_brand: 'Wrong Brand',
+            spam: 'Spam / Duplicate',
+            other: 'Other Request'
+        };
+        container.innerHTML = `<div class="profile-requests-list">${filteredReqs.map((r) => {
+            const st = String(r.status || 'pending').toLowerCase();
+            const safeSt = (st === 'resolved' || st === 'dismissed') ? st : 'pending';
+            const reasonTxt = reasonLabels[r.reason] || r.reason || 'Report';
+            return `
+                <article class="profile-request-card">
+                    <div class="profile-request-main">
+                        <div class="profile-request-title-row">
+                            <span class="profile-request-title">${escapeHtml(r.product_name || r.barcode)}</span>
+                            <span class="profile-status-pill ${safeSt}">${escapeHtml(safeSt)}</span>
+                            <span class="badge badge-source">${escapeHtml(reasonTxt)}</span>
+                        </div>
+                        <div class="profile-request-meta">
+                            <code>${escapeHtml(r.barcode)}</code>
+                            <span>&bull; ${escapeHtml(formatAddedDateTime(r.created_at))}</span>
+                            ${r.suggested_name ? `<span>&bull; Suggested: <strong>${escapeHtml(r.suggested_name)}</strong></span>` : ''}
+                        </div>
+                        ${r.notes ? `<p class="profile-request-notes">${escapeHtml(r.notes)}</p>` : ''}
+                    </div>
+                    <button type="button" class="btn btn-ghost btn-compact" onclick="openProfileRequestProduct('${escapeAttr(r.barcode)}')">View Product</button>
+                </article>
+            `;
+        }).join('')}</div>`;
+    }
+
     // ================= PUBLIC BRANDS DIRECTORY PAGE =================
     window.openBrandsPage = async function openBrandsPage() {
-        if (isAdminPanelPageOpen()) window.closeAdminPanelPage();
+        if (isAdminPanelPageOpen()) window.closeAdminPanelPage(true);
+        if (isProfilePageOpen()) window.closeProfilePage(true);
         const page = document.getElementById('brands-page-view');
         if (page) page.style.display = 'block';
         document.body.classList.add('brands-page-active');
         document.getElementById('nav-brands-btn')?.classList.add('active');
+        setRouteHash(`#${state.directoryTab === 'categories' ? 'categories' : 'brands'}`);
         window.scrollTo({ top: 0, behavior: 'instant' });
         renderBrandsPageGrid();
         await loadCategoriesFromDB();
         renderBrandsPageGrid();
     };
 
-    window.closeBrandsPage = function closeBrandsPage() {
+    window.closeBrandsPage = function closeBrandsPage(skipHash = false) {
         document.body.classList.remove('brands-page-active');
         const page = document.getElementById('brands-page-view');
         if (page) page.style.display = 'none';
         document.getElementById('nav-brands-btn')?.classList.remove('active');
+        if (!skipHash && (window.location.hash === '#brands' || window.location.hash === '#categories')) {
+            setRouteHash('');
+        }
         window.scrollTo({ top: 0, behavior: 'smooth' });
     };
 
@@ -4867,6 +5577,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
     window.switchDirectoryTab = function switchDirectoryTab(tab) {
         state.directoryTab = tab === 'categories' ? 'categories' : 'brands';
         state.brandsPageFilter = 'all';
+        setRouteHash(`#${state.directoryTab}`);
         const sEl = document.getElementById('brands-page-search');
         if (sEl) sEl.value = '';
         renderBrandsPageGrid();
@@ -5264,6 +5975,9 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         // Populate POS Unit dropdowns
         populateUnitsSelects();
         updateAccessControlledUI();
+        if (state.selectedProduct && document.getElementById('detail-modal')?.classList.contains('open')) {
+            renderProductDetailModal(state.selectedProduct);
+        }
     }
 
     function isValidHttpUrl(rawUrl) {
@@ -5452,10 +6166,13 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         return document.body.classList.contains('admin-page-active');
     }
 
-    window.closeAdminPanelPage = function closeAdminPanelPage() {
+    window.closeAdminPanelPage = function closeAdminPanelPage(skipHash = false) {
         document.body.classList.remove('admin-page-active');
         const page = document.getElementById('admin-panel-page');
         if (page) page.style.display = 'none';
+        if (!skipHash && window.location.hash.toLowerCase().startsWith('#admin')) {
+            setRouteHash('');
+        }
         window.scrollTo({ top: 0, behavior: 'smooth' });
     };
 
@@ -5465,7 +6182,10 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             return;
         }
         if (document.body.classList.contains('brands-page-active')) {
-            window.closeBrandsPage();
+            window.closeBrandsPage(true);
+        }
+        if (isProfilePageOpen()) {
+            window.closeProfilePage(true);
         }
         const adm = state.adminSession.admin || {};
         const ident = document.getElementById('admin-shell-identity');
@@ -5488,6 +6208,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         const page = document.getElementById('admin-panel-page');
         if (page) page.style.display = 'flex';
         document.body.classList.add('admin-page-active');
+        setRouteHash(`#admin/${state.adminPanelTab || 'overview'}`);
         window.scrollTo({ top: 0, behavior: 'instant' });
         await renderActiveAdminPane();
     };
@@ -5524,6 +6245,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
 
     window.switchAdminPanelTab = async function switchAdminPanelTab(tabKey) {
         state.adminPanelTab = tabKey;
+        setRouteHash(`#admin/${tabKey}`);
         renderAdminSidebar();
         await renderActiveAdminPane();
     };
@@ -5612,6 +6334,13 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                             <div class="admin-row-main">
                                 <div class="admin-row-title">Brand Edit &amp; Logos <span class="badge ${c.allow_brand_edit !== false ? 'badge-verified' : 'badge-source'}">${c.allow_brand_edit !== false ? 'ON' : 'OFF'}</span></div>
                                 <div class="admin-row-sub">Enabled for: <strong>${escapeHtml(audLabel(c.brand_edit_audience || 'admin_only'))}</strong></div>
+                            </div>
+                            <button type="button" class="btn btn-ghost btn-compact" onclick="switchAdminPanelTab('access')">Configure</button>
+                        </div>
+                        <div class="admin-row-card">
+                            <div class="admin-row-main">
+                                <div class="admin-row-title">Product Added By &amp; Time <span class="badge ${c.show_added_info !== false ? 'badge-verified' : 'badge-source'}">${c.show_added_info !== false ? 'ON' : 'OFF'}</span></div>
+                                <div class="admin-row-sub">Visible to: <strong>${escapeHtml(audLabel(c.added_info_audience || 'all'))}</strong></div>
                             </div>
                             <button type="button" class="btn btn-ghost btn-compact" onclick="switchAdminPanelTab('access')">Configure</button>
                         </div>
@@ -5799,6 +6528,29 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                         </div>
                     </div>
 
+                    <div class="admin-card-box">
+                        <h4>6. Product Contributor &amp; Date/Time Details</h4>
+                        <label class="admin-switch-row" for="cfg-show-added-info" style="margin-bottom:12px;">
+                            <span>
+                                <strong>Show Added By &amp; Date/Time</strong>
+                                <small>Displays who added the product (First Name / Guest) and when inside the product detail modal</small>
+                            </span>
+                            <span class="sl-switch">
+                                <input type="checkbox" id="cfg-show-added-info" ${c.show_added_info !== false ? 'checked' : ''} />
+                                <span class="sl-switch-slider"></span>
+                            </span>
+                        </label>
+                        <div class="form-group">
+                            <label for="cfg-added-info-audience">Who can see Added By &amp; Date/Time?</label>
+                            <select id="cfg-added-info-audience" class="form-control">
+                                <option value="all" ${(c.added_info_audience || 'all') === 'all' ? 'selected' : ''}>Both (Login Users + New / Unlogged Users)</option>
+                                <option value="logged_in" ${c.added_info_audience === 'logged_in' ? 'selected' : ''}>Logged-in Users Only</option>
+                                <option value="guest_only" ${c.added_info_audience === 'guest_only' ? 'selected' : ''}>New / Unlogged Users Only (Guests)</option>
+                                <option value="admin_only" ${c.added_info_audience === 'admin_only' ? 'selected' : ''}>Admin Users Only</option>
+                            </select>
+                        </div>
+                    </div>
+
                     <div style="display:flex; justify-content:flex-end;">
                         <button type="submit" class="btn btn-primary" id="save-access-btn">Save Access Rules</button>
                     </div>
@@ -5826,9 +6578,14 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                 brand_add_audience: document.getElementById('cfg-brand-add-audience')?.value || 'all',
                 allow_brand_edit: Boolean(document.getElementById('cfg-allow-brand-edit')?.checked),
                 brand_edit_audience: document.getElementById('cfg-brand-edit-audience')?.value || 'admin_only',
-                require_login_for_report: Boolean(document.getElementById('cfg-login-report')?.checked)
+                require_login_for_report: Boolean(document.getElementById('cfg-login-report')?.checked),
+                show_added_info: Boolean(document.getElementById('cfg-show-added-info')?.checked),
+                added_info_audience: document.getElementById('cfg-added-info-audience')?.value || 'all'
             };
             await saveSiteConfigPatch(patch);
+            if (state.selectedProduct && document.getElementById('detail-modal')?.classList.contains('open')) {
+                renderProductDetailModal(state.selectedProduct);
+            }
             showToast('Access rules saved globally!');
         } catch (err) {
             showToast(`Save failed: ${err.message}`, 'error');
@@ -6145,7 +6902,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             const col = kind === 'brand' ? 'brand' : 'category';
             const cleanFilter = name.replace(/[(),*]/g, '');
             const params = new URLSearchParams();
-            params.set('select', 'barcode,name,brand,category,size,unit,description,image_url,mrp,country,source,verified,created_at');
+            params.set('select', '*');
             params.set(col, `ilike.*${cleanFilter}*`);
             params.set('order', 'name.asc');
             params.set('limit', '500');
@@ -6644,7 +7401,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
     async function loadAdminProductsList(q = '') {
         try {
             const params = new URLSearchParams();
-            params.set('select', 'barcode,name,brand,category,size,unit,description,image_url,mrp,country,source,verified,created_at');
+            params.set('select', '*');
             params.set('order', 'created_at.desc');
             params.set('limit', '50');
             const clean = String(q || '').trim().replace(/[(),]/g, ' ');
@@ -7857,6 +8614,10 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         await verifyAdminSessionOnBoot();
         renderAuthNavbarButton();
         applySiteConfigToDOM(false);
+        await restoreRouteFromHash(window.location.hash, true);
+        window.addEventListener('hashchange', () => {
+            restoreRouteFromHash(window.location.hash, false);
+        });
         window.addEventListener('storage', (ev) => {
             if (ev && ev.key === 'SL_FACTS_TAXONOMY_SYNC_PING') {
                 loadCategoriesFromDB();

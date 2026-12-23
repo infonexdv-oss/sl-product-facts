@@ -1896,7 +1896,15 @@
                         ${p.verified ? '<span class="badge badge-verified">✓ Verified</span>' : '<span class="badge badge-source">Community</span>'}
                         <span class="badge badge-source">${escapeHtml(p.source || 'web')}</span>
                     </div>
-                    <h3 style="margin:0 0 6px; font-size:1.25rem;">${escapeHtml(p.name)}</h3>
+                    <div class="detail-title-row">
+                        <h3 class="detail-product-title">${escapeHtml(p.name)}</h3>
+                        <button type="button" class="btn-copy-inline" id="detail-copy-name-btn" onclick="copyDetailName(this)" aria-label="Copy product name">
+                            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                            </svg>
+                        </button>
+                    </div>
                     <p style="margin:0; color:var(--text-secondary); font-size:0.88rem;">
                         ${escapeHtml(p.description || 'Registered in SL Product Facts for POS auto-fill.')}
                     </p>
@@ -1990,6 +1998,10 @@
         state.editBarcodeConflict = false;
         const fileInp = document.getElementById('e-image-file');
         if (fileInp) fileInp.value = '';
+        const urlInp = document.getElementById('e-image-url');
+        if (urlInp) urlInp.value = '';
+        const urlClr = document.getElementById('e-image-url-clear');
+        if (urlClr) urlClr.style.display = 'none';
 
         const canEditBarcode = hasAdminService('product_edit_barcode');
         const bcInput = document.getElementById('e-barcode');
@@ -2115,9 +2127,21 @@
                 await state.editImagePromise.catch(() => null);
             }
             let newImageUrl = null;
+            const rawEditUrl = (document.getElementById('e-image-url')?.value || '').trim();
             if (state.editCompressedImageBlob) {
                 btn.textContent = 'Uploading photo...';
                 newImageUrl = await uploadProductImage(targetBarcode, state.editCompressedImageBlob, state.editCompressedImageExt);
+            } else if (rawEditUrl) {
+                const validatedEditUrl = safeImageUrl(rawEditUrl);
+                if (!validatedEditUrl) {
+                    showToast('Please enter a valid http:// or https:// image link.', 'error');
+                    return;
+                }
+                if (validatedEditUrl.length > 600) {
+                    showToast('Image link is too long (max 600 characters).', 'error');
+                    return;
+                }
+                newImageUrl = validatedEditUrl;
             }
 
             const chosenCategory = resolveTaxonomyValue('category', 'e', 'General');
@@ -2256,6 +2280,49 @@
         }
     };
 
+    window.copyDetailName = async function copyDetailName(btnEl) {
+        const name = String(state.selectedProduct?.name || '').trim();
+        if (!name) return;
+        let copied = false;
+        try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                await navigator.clipboard.writeText(name);
+                copied = true;
+            }
+        } catch (e) {
+            copied = false;
+        }
+        if (!copied) {
+            try {
+                const ta = document.createElement('textarea');
+                ta.value = name;
+                ta.setAttribute('readonly', '');
+                ta.style.position = 'fixed';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.select();
+                copied = document.execCommand('copy');
+                document.body.removeChild(ta);
+            } catch (e) {
+                copied = false;
+            }
+        }
+        playEventAudio('copy_action');
+        const targetBtn = btnEl || document.getElementById('detail-copy-name-btn');
+        if (targetBtn) {
+            const copyIconSvg = `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>`;
+            const checkIconSvg = `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
+            targetBtn.innerHTML = checkIconSvg;
+            targetBtn.classList.add('is-copied');
+            clearTimeout(targetBtn._copyTimer);
+            targetBtn._copyTimer = setTimeout(() => {
+                targetBtn.innerHTML = copyIconSvg;
+                targetBtn.classList.remove('is-copied');
+            }, 1600);
+        }
+        showToast(copied ? `Copied "${name}"` : `Name: ${name}`);
+    };
+
     window.openReportFromDetail = function openReportFromDetail() {
         if (!state.selectedProduct) return;
         if (state.siteConfig.require_login_for_report && !state.userSession && !state.adminSession) {
@@ -2348,6 +2415,10 @@
             `;
         }
         document.getElementById('f-image-meta').textContent = 'All photo formats (JPG, PNG, HEIC, WebP...) • Auto-compressed';
+        const fUrlInp = document.getElementById('f-image-url');
+        if (fUrlInp) fUrlInp.value = '';
+        const fUrlClr = document.getElementById('f-image-url-clear');
+        if (fUrlClr) fUrlClr.style.display = 'none';
         updatePhotoButtons('add', { hasImage: false, canUndo: false });
 
         const statusBox = document.getElementById('f-barcode-status');
@@ -3177,6 +3248,7 @@
             mrp: document.getElementById('f-mrp')?.value || '',
             country: document.getElementById('f-country')?.value || 'Sri Lanka',
             desc: document.getElementById('f-desc')?.value || '',
+            imageUrl: document.getElementById('f-image-url')?.value || '',
             photoExt: state.compressedImageExt || 'webp',
             photoMeta: document.getElementById('f-image-meta')?.textContent || '',
             photoDataUrl: ''
@@ -3217,6 +3289,7 @@
             String(draft.desc || '').trim() ||
             String(draft.newBrand || '').trim() ||
             String(draft.newCategory || '').trim() ||
+            String(draft.imageUrl || '').trim() ||
             draft.photoDataUrl
         );
         if (!hasContent) return false;
@@ -3271,6 +3344,9 @@
                 if (metaEl && draft.photoMeta) metaEl.textContent = draft.photoMeta;
                 updatePhotoButtons('add', { hasImage: true, canUndo: false });
             }
+        } else if (draft.imageUrl) {
+            setVal('f-image-url', draft.imageUrl);
+            window.syncProductImageUrlInput('add', draft.imageUrl);
         }
 
         window.openModal('add-modal');
@@ -3357,6 +3433,10 @@
                     previewEl.classList.remove('transparent-bg');
                     previewEl.innerHTML = `<img src="${objUrl}" alt="Preview" />`;
                 }
+                const urlInputEl = document.getElementById(isEdit ? 'e-image-url' : 'f-image-url');
+                if (urlInputEl) urlInputEl.value = '';
+                const urlClearEl = document.getElementById(isEdit ? 'e-image-url-clear' : 'f-image-url-clear');
+                if (urlClearEl) urlClearEl.style.display = 'none';
                 updatePhotoButtons(mode, { hasImage: true, canUndo: false });
                 if (!isEdit) {
                     blobToDataUrl(compressed.blob).then((dUrl) => {
@@ -3384,6 +3464,127 @@
         state[promiseKey] = task;
         return task;
     }
+
+    window.syncProductImageUrlInput = function syncProductImageUrlInput(mode = 'add', rawVal) {
+        const isEdit = mode === 'edit';
+        const prefix = isEdit ? 'e' : 'f';
+        const urlInput = document.getElementById(`${prefix}-image-url`);
+        const clearBtn = document.getElementById(`${prefix}-image-url-clear`);
+        const metaEl = document.getElementById(`${prefix}-image-meta`);
+        const previewEl = document.getElementById(`${prefix}-image-preview`);
+        const raw = String(rawVal !== undefined ? rawVal : (urlInput?.value || '')).trim();
+        const placeholderSvg = `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color:var(--text-muted)"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>`;
+
+        if (clearBtn) {
+            clearBtn.style.display = raw ? 'inline-flex' : 'none';
+        }
+
+        if (!raw) {
+            if (isEdit) {
+                if (!state.editCompressedImageBlob) {
+                    const existingImg = safeImageUrl(state.selectedProduct?.image_url);
+                    state.editOrigImageUrl = existingImg;
+                    if (previewEl) {
+                        previewEl.classList.remove('transparent-bg');
+                        previewEl.innerHTML = existingImg
+                            ? `<img src="${escapeHtml(existingImg)}" alt="${escapeHtml(state.selectedProduct?.name || 'Preview')}" />`
+                            : placeholderSvg;
+                    }
+                    if (metaEl) {
+                        metaEl.textContent = existingImg
+                            ? 'Keeps current photo if unchanged'
+                            : 'No photo • Tap to upload';
+                    }
+                    updatePhotoButtons('edit', { hasImage: Boolean(existingImg), canUndo: false });
+                }
+            } else {
+                if (!state.compressedImageBlob) {
+                    if (state.addOrigPreviewUrl && state.addOrigPreviewUrl.startsWith('blob:')) {
+                        try { URL.revokeObjectURL(state.addOrigPreviewUrl); } catch (e) {}
+                    }
+                    state.addOrigPreviewUrl = '';
+                    if (previewEl) {
+                        previewEl.classList.remove('transparent-bg');
+                        previewEl.innerHTML = placeholderSvg;
+                    }
+                    if (metaEl) {
+                        metaEl.textContent = 'All photo formats (JPG, PNG, HEIC, WebP...) • Auto-compressed';
+                    }
+                    updatePhotoButtons('add', { hasImage: false, canUndo: false });
+                }
+                saveAddProductDraft(false);
+            }
+            return;
+        }
+
+        if (isEdit) {
+            state.editImageJobId += 1;
+            state.editImagePromise = null;
+            state.editCompressedImageBlob = null;
+            state.editOrigBlob = null;
+        } else {
+            state.addImageJobId += 1;
+            state.addImagePromise = null;
+            state.compressedImageBlob = null;
+            state.addOrigBlob = null;
+            state.addDraftPhotoDataUrl = '';
+        }
+
+        const validUrl = safeImageUrl(raw);
+        if (!validUrl) {
+            if (previewEl) {
+                previewEl.classList.remove('transparent-bg');
+                previewEl.innerHTML = placeholderSvg;
+            }
+            if (metaEl) metaEl.textContent = 'Enter a valid http:// or https:// image link';
+            updatePhotoButtons(mode, { hasImage: false, canUndo: false });
+            if (!isEdit) saveAddProductDraft(false);
+            return;
+        }
+
+        if (validUrl.length > 600) {
+            if (metaEl) metaEl.textContent = 'Image link is too long (max 600 characters)';
+            updatePhotoButtons(mode, { hasImage: false, canUndo: false });
+            if (!isEdit) saveAddProductDraft(false);
+            return;
+        }
+
+        if (isEdit) state.editOrigImageUrl = validUrl;
+        else state.addOrigPreviewUrl = validUrl;
+
+        if (previewEl) {
+            previewEl.classList.remove('transparent-bg');
+            previewEl.innerHTML = '';
+            const img = document.createElement('img');
+            img.src = validUrl;
+            img.alt = 'Preview';
+            img.onload = () => {
+                const curr = String(document.getElementById(`${prefix}-image-url`)?.value || '').trim();
+                if (curr === raw) {
+                    if (metaEl) metaEl.textContent = 'Image link ready';
+                    updatePhotoButtons(mode, { hasImage: true, canUndo: false });
+                }
+            };
+            img.onerror = () => {
+                const curr = String(document.getElementById(`${prefix}-image-url`)?.value || '').trim();
+                if (curr === raw) {
+                    if (metaEl) metaEl.textContent = 'Could not load preview from link (check URL)';
+                    updatePhotoButtons(mode, { hasImage: false, canUndo: false });
+                }
+            };
+            previewEl.appendChild(img);
+        }
+        if (metaEl) metaEl.textContent = 'Loading image link...';
+        updatePhotoButtons(mode, { hasImage: false, canUndo: false });
+        if (!isEdit) saveAddProductDraft(false);
+    };
+
+    window.clearProductImageUrl = function clearProductImageUrl(mode = 'add') {
+        const prefix = mode === 'edit' ? 'e' : 'f';
+        const urlInput = document.getElementById(`${prefix}-image-url`);
+        if (urlInput) urlInput.value = '';
+        window.syncProductImageUrlInput(mode, '');
+    };
 
     window.prepareNativeCamera = function prepareNativeCamera(mode = 'add') {
         if (mode === 'add') saveAddProductDraft(true);
@@ -3547,21 +3748,32 @@
                 r.readAsDataURL(imageInput);
             });
         } else if (typeof imageInput === 'string') {
+            const readBlobAsDataUrl = (blob) => new Promise((resolve, reject) => {
+                const r = new FileReader();
+                r.onload = (e) => resolve(e.target.result);
+                r.onerror = () => reject(new Error('Failed to convert image.'));
+                r.readAsDataURL(blob);
+            });
+            const fetchUrlToDataUrl = async (targetUrl) => {
+                const resp = await fetch(targetUrl, { mode: 'cors' });
+                if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                const b = await resp.blob();
+                if (!b || !b.size) throw new Error('Empty image');
+                return await readBlobAsDataUrl(b);
+            };
             try {
-                const resp = await fetch(imageInput, { mode: 'cors' });
-                if (resp.ok) {
-                    const b = await resp.blob();
-                    dataUrl = await new Promise((resolve, reject) => {
-                        const r = new FileReader();
-                        r.onload = (e) => resolve(e.target.result);
-                        r.onerror = () => reject(new Error('Failed to convert image.'));
-                        r.readAsDataURL(b);
-                    });
+                dataUrl = await fetchUrlToDataUrl(imageInput);
+            } catch (e1) {
+                if (/^https?:\/\//i.test(imageInput)) {
+                    try {
+                        const relayUrl = `https://wsrv.nl/?url=${encodeURIComponent(imageInput)}&output=png&n=-1`;
+                        dataUrl = await fetchUrlToDataUrl(relayUrl);
+                    } catch (e2) {
+                        dataUrl = imageInput;
+                    }
                 } else {
                     dataUrl = imageInput;
                 }
-            } catch (e) {
-                dataUrl = imageInput;
             }
         }
 
@@ -3778,10 +3990,15 @@
                     ctx.putImageData(imgData, 0, 0);
                     resolve(canvas.toDataURL('image/png'));
                 } catch (err) {
-                    reject(err);
+                    const msg = String(err?.message || '').toLowerCase();
+                    if (err?.name === 'SecurityError' || msg.includes('tainted')) {
+                        reject(new Error('Image link blocks cross-origin editing (CORS). Save and upload the photo to remove background.'));
+                    } else {
+                        reject(err);
+                    }
                 }
             };
-            img.onerror = () => reject(new Error('Unable to read image.'));
+            img.onerror = () => reject(new Error('Could not read image from link (blocked by host or CORS). Save & upload the photo to remove background.'));
             img.src = preparedDataUrl;
         });
 
@@ -3853,9 +4070,12 @@
                 if (src) previewEl.innerHTML = `<img src="${escapeHtml(src)}" alt="Original Preview" />`;
             }
             if (metaEl) {
-                metaEl.textContent = state.editOrigBlob
-                    ? `Restored original upload (${(state.editOrigBlob.size / 1024).toFixed(1)} KB)`
-                    : 'Restored original product photo';
+                if (state.editOrigBlob) {
+                    metaEl.textContent = `Restored original upload (${(state.editOrigBlob.size / 1024).toFixed(1)} KB)`;
+                } else {
+                    const hasEditLink = Boolean((document.getElementById('e-image-url')?.value || '').trim());
+                    metaEl.textContent = hasEditLink ? 'Image link ready' : 'Restored original product photo';
+                }
             }
             updatePhotoButtons('edit', { hasImage: Boolean(src), canUndo: false });
         } else {
@@ -3866,8 +4086,12 @@
                 previewEl.classList.remove('transparent-bg');
                 if (src) previewEl.innerHTML = `<img src="${src}" alt="Original Preview" />`;
             }
-            if (metaEl && state.addOrigBlob) {
-                metaEl.textContent = `Restored original (${(state.addOrigBlob.size / 1024).toFixed(1)} KB)`;
+            if (metaEl) {
+                if (state.addOrigBlob) {
+                    metaEl.textContent = `Restored original (${(state.addOrigBlob.size / 1024).toFixed(1)} KB)`;
+                } else if (src) {
+                    metaEl.textContent = 'Image link ready';
+                }
             }
             updatePhotoButtons('add', { hasImage: Boolean(src), canUndo: false });
         }
@@ -3934,9 +4158,21 @@
             }
 
             let imageUrl = '';
+            const rawAddUrl = (document.getElementById('f-image-url')?.value || '').trim();
             if (state.compressedImageBlob) {
                 btn.textContent = 'Uploading photo...';
                 imageUrl = await uploadProductImage(check.barcode, state.compressedImageBlob, state.compressedImageExt);
+            } else if (rawAddUrl) {
+                const validatedAddUrl = safeImageUrl(rawAddUrl);
+                if (!validatedAddUrl) {
+                    showToast('Please enter a valid http:// or https:// product image link.', 'error');
+                    return;
+                }
+                if (validatedAddUrl.length > 600) {
+                    showToast('Product image link must be 600 characters or less.', 'error');
+                    return;
+                }
+                imageUrl = validatedAddUrl;
             }
 
             btn.textContent = 'Registering...';

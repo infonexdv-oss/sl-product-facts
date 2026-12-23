@@ -13,7 +13,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&family=Outfit:wght@700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="styles.css?v=32" />
+    <link rel="stylesheet" href="styles.css?v=34" />
     <!-- Optional Camera Barcode Scanner (loads asynchronously; manual search works even offline/blocked) -->
     <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
 </head>
@@ -431,6 +431,10 @@
                             </div>
                             <input type="file" id="f-image-file" accept="image/*,.heic,.heif,.hif,.avif,.tif,.tiff,.bmp,.webp,.jpg,.jpeg,.jfif,.png,.gif,.svg,.ico" style="display:none;" onchange="handleImageSelected(this, 'add')" />
                             <input type="file" id="f-camera-capture" accept="image/*,.heic,.heif,.hif" capture="environment" style="display:none;" onchange="handleImageSelected(this, 'add')" />
+                            <div class="photo-url-input-row">
+                                <input type="url" id="f-image-url" class="form-control photo-url-input" placeholder="Or paste product image link (https://...)" maxlength="600" autocomplete="off" oninput="syncProductImageUrlInput('add', this.value)" onpaste="setTimeout(() => syncProductImageUrlInput('add', this.value), 0)" />
+                                <button type="button" id="f-image-url-clear" class="btn btn-ghost photo-url-clear-btn" style="display:none;" onclick="clearProductImageUrl('add')" title="Clear image link">Clear</button>
+                            </div>
                         </div>
 
                         <div class="form-group full">
@@ -607,6 +611,10 @@
                             </div>
                             <input type="file" id="e-image-file" accept="image/*,.heic,.heif,.hif,.avif,.tif,.tiff,.bmp,.webp,.jpg,.jpeg,.jfif,.png,.gif,.svg,.ico" style="display:none;" onchange="handleImageSelected(this, 'edit')" />
                             <input type="file" id="e-camera-capture" accept="image/*,.heic,.heif,.hif" capture="environment" style="display:none;" onchange="handleImageSelected(this, 'edit')" />
+                            <div class="photo-url-input-row">
+                                <input type="url" id="e-image-url" class="form-control photo-url-input" placeholder="Or paste new image link (https://...)" maxlength="600" autocomplete="off" oninput="syncProductImageUrlInput('edit', this.value)" onpaste="setTimeout(() => syncProductImageUrlInput('edit', this.value), 0)" />
+                                <button type="button" id="e-image-url-clear" class="btn btn-ghost photo-url-clear-btn" style="display:none;" onclick="clearProductImageUrl('edit')" title="Clear image link">Clear</button>
+                            </div>
                         </div>
 
                         <div class="form-group full">
@@ -1257,6 +1265,6 @@
     <div class="toast-container" id="toast-container"></div>
 
     <script src="config.js?v=10"></script>
-    <script src="app.js?v=39"></script>
+    <script src="app.js?v=42"></script>
 </body>
 </html>

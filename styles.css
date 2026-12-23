@@ -5275,3 +5275,106 @@ body.admin-page-active #profile-page-view {
         grid-template-columns: 1fr;
     }
 }
+
+/* Product Detail Inline Copy Name + Add/Edit Photo URL Input */
+.detail-title-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    margin: 0 0 6px;
+}
+
+.detail-product-title {
+    margin: 0;
+    font-size: 1.25rem;
+    line-height: 1.3;
+    word-break: break-word;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.btn-copy-inline {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border-radius: 10px;
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    background: rgba(56, 189, 248, 0.1);
+    color: var(--accent-cyan, #38bdf8);
+    cursor: pointer;
+    transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.14s ease;
+}
+
+.btn-copy-inline:hover {
+    background: rgba(56, 189, 248, 0.18);
+    border-color: rgba(56, 189, 248, 0.6);
+}
+
+.btn-copy-inline:active {
+    transform: scale(0.96);
+}
+
+.btn-copy-inline.is-copied {
+    background: rgba(16, 185, 129, 0.18);
+    border-color: rgba(16, 185, 129, 0.55);
+    color: #34d399;
+}
+
+[data-theme="light"] .btn-copy-inline {
+    background: rgba(2, 132, 199, 0.08);
+    border-color: rgba(2, 132, 199, 0.32);
+    color: #0284c7;
+}
+
+[data-theme="light"] .btn-copy-inline.is-copied {
+    background: rgba(16, 185, 129, 0.12);
+    border-color: rgba(16, 185, 129, 0.45);
+    color: #059669;
+}
+
+.photo-url-input-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.photo-url-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 0.85rem;
+}
+
+.photo-url-clear-btn {
+    flex-shrink: 0;
+    padding: 8px 12px;
+    font-size: 0.78rem;
+}
+
+@media (max-width: 600px) {
+    .detail-title-row {
+        gap: 8px;
+    }
+    .detail-product-title {
+        font-size: 1.12rem;
+    }
+    .btn-copy-inline {
+        width: 38px;
+        height: 38px;
+    }
+    .photo-url-input-row {
+        gap: 6px;
+    }
+    .photo-url-input {
+        font-size: 16px !important;
+    }
+    .photo-url-clear-btn {
+        min-height: 40px;
+        padding: 8px 11px;
+    }
+}

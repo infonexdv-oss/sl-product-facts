@@ -13,6 +13,7 @@
     const LS_ADMIN_SESSION_KEY = 'SL_FACTS_ADMIN_SESSION';
     const LS_SITE_CONFIG_KEY = 'SL_FACTS_SITE_CONFIG_CACHE';
     const LS_BRAND_LOGOS_KEY = 'SL_FACTS_BRAND_LOGOS_CACHE';
+    const LS_ADD_DRAFT_KEY = 'SL_FACTS_ADD_PRODUCT_DRAFT';
 
     const DEFAULT_SITE_CONFIG = {
         allow_product_add: true,
@@ -635,6 +636,9 @@
         }
         el.classList.remove('open', 'closing');
         syncModalBodyLock();
+        if (id === 'add-modal') {
+            clearAddProductDraft();
+        }
     };
 
     // Modals close strictly via explicit Close / Cancel / Done buttons (or Escape key), never on outside backdrop click
@@ -2327,6 +2331,7 @@
         window.toggleNewCategoryInput(false, 'f');
         state.compressedImageBlob = null;
         state.addOrigBlob = null;
+        state.addDraftPhotoDataUrl = '';
         if (state.addOrigPreviewUrl && state.addOrigPreviewUrl.startsWith('blob:')) {
             try { URL.revokeObjectURL(state.addOrigPreviewUrl); } catch (e) {}
         }
@@ -2355,6 +2360,7 @@
         }
 
         window.openModal('add-modal');
+        saveAddProductDraft(false);
         loadCategoriesFromDB();
         setTimeout(() => {
             const target = (prefillBarcode && !state.barcodeExists) ? document.getElementById('f-name') : document.getElementById('f-barcode');
@@ -2707,11 +2713,28 @@
     async function decodeBlobNatively(blob, maxW, maxH, isSvg = false) {
         if (!isSvg && typeof createImageBitmap === 'function') {
             let bitmap = null;
+            const decodeCap = Math.min(Math.max((maxW || 720) * 2, (maxH || 720) * 2, 1080), 1440);
             try {
+                // Direct stream downsampling avoids decoding 48MP-108MP mobile photos into full RAM (prevents OOM tab crashes)
                 try {
-                    bitmap = await createImageBitmap(blob, { imageOrientation: 'from-image' });
-                } catch (optErr) {
-                    bitmap = await createImageBitmap(blob);
+                    bitmap = await createImageBitmap(blob, {
+                        resizeWidth: decodeCap,
+                        resizeQuality: 'medium',
+                        imageOrientation: 'from-image'
+                    });
+                } catch (optErr1) {
+                    try {
+                        bitmap = await createImageBitmap(blob, {
+                            resizeWidth: decodeCap,
+                            resizeQuality: 'medium'
+                        });
+                    } catch (optErr2) {
+                        try {
+                            bitmap = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+                        } catch (optErr3) {
+                            bitmap = await createImageBitmap(blob);
+                        }
+                    }
                 }
 
                 const origW = bitmap.width;
@@ -2721,7 +2744,7 @@
                     throw new Error('Empty image dimensions');
                 }
 
-                // Downsample huge camera photos (e.g., 48MP/108MP) in native memory before canvas draw
+                // If tall portrait still exceeds 2x target, downscale once more
                 if (origW > maxW * 2 || origH > maxH * 2) {
                     const ratio = Math.min(maxW / origW, maxH / origH, 1);
                     const targetW = Math.max(1, Math.round(origW * ratio));
@@ -2740,7 +2763,7 @@
                             cleanup: () => { try { resized.close(); } catch (e) {} }
                         };
                     } catch (resizeErr) {
-                        // Fall through with original bitmap for canvas downscaling
+                        // Fall through with bitmap for canvas downscaling
                     }
                 }
 
@@ -3104,6 +3127,178 @@
         throw new Error('Image could not be compressed below 1 MB');
     }
 
+    function blobToDataUrl(blob) {
+        return new Promise((resolve) => {
+            try {
+                const reader = new FileReader();
+                reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+                reader.onerror = () => resolve('');
+                reader.readAsDataURL(blob);
+            } catch (e) {
+                resolve('');
+            }
+        });
+    }
+
+    function dataUrlToBlob(dataUrl) {
+        try {
+            const parts = String(dataUrl || '').split(',');
+            if (parts.length !== 2) return null;
+            const mimeMatch = parts[0].match(/data:([^;]+);base64/i);
+            const mime = mimeMatch ? mimeMatch[1] : 'image/webp';
+            const bin = atob(parts[1]);
+            const len = bin.length;
+            const bytes = new Uint8Array(len);
+            for (let i = 0; i < len; i++) bytes[i] = bin.charCodeAt(i);
+            return new Blob([bytes], { type: mime });
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function clearAddProductDraft() {
+        try { localStorage.removeItem(LS_ADD_DRAFT_KEY); } catch (e) {}
+    }
+
+    function saveAddProductDraft(includePhoto = false) {
+        const modal = document.getElementById('add-modal');
+        if (!modal || !modal.classList.contains('open')) return;
+        const draft = {
+            ts: Date.now(),
+            isOpen: true,
+            barcode: document.getElementById('f-barcode')?.value || '',
+            name: document.getElementById('f-name')?.value || '',
+            brand: document.getElementById('f-brand')?.value || '',
+            newBrand: document.getElementById('f-new-brand-input')?.value || '',
+            category: document.getElementById('f-category')?.value || 'Grocery',
+            newCategory: document.getElementById('f-new-category-input')?.value || '',
+            size: document.getElementById('f-size')?.value || '',
+            unit: document.getElementById('f-unit')?.value || 'Pcs',
+            mrp: document.getElementById('f-mrp')?.value || '',
+            country: document.getElementById('f-country')?.value || 'Sri Lanka',
+            desc: document.getElementById('f-desc')?.value || '',
+            photoExt: state.compressedImageExt || 'webp',
+            photoMeta: document.getElementById('f-image-meta')?.textContent || '',
+            photoDataUrl: ''
+        };
+        if (includePhoto && state.addDraftPhotoDataUrl) {
+            draft.photoDataUrl = state.addDraftPhotoDataUrl;
+        } else {
+            try {
+                const prev = JSON.parse(localStorage.getItem(LS_ADD_DRAFT_KEY) || 'null');
+                if (prev && prev.photoDataUrl && state.compressedImageBlob) {
+                    draft.photoDataUrl = prev.photoDataUrl;
+                }
+            } catch (e) {}
+        }
+        try {
+            localStorage.setItem(LS_ADD_DRAFT_KEY, JSON.stringify(draft));
+        } catch (quotaErr) {
+            draft.photoDataUrl = '';
+            try { localStorage.setItem(LS_ADD_DRAFT_KEY, JSON.stringify(draft)); } catch (e) {}
+        }
+    }
+
+    function restoreAddProductDraftIfAny() {
+        let draft = null;
+        try {
+            draft = JSON.parse(localStorage.getItem(LS_ADD_DRAFT_KEY) || 'null');
+        } catch (e) { draft = null; }
+        if (!draft || !draft.isOpen) return false;
+        if (Date.now() - Number(draft.ts || 0) > 30 * 60 * 1000) {
+            clearAddProductDraft();
+            return false;
+        }
+        const hasContent = Boolean(
+            String(draft.barcode || '').trim() ||
+            String(draft.name || '').trim() ||
+            String(draft.size || '').trim() ||
+            String(draft.mrp || '').trim() ||
+            String(draft.desc || '').trim() ||
+            String(draft.newBrand || '').trim() ||
+            String(draft.newCategory || '').trim() ||
+            draft.photoDataUrl
+        );
+        if (!hasContent) return false;
+        if (!canUserAddProduct().allowed) return false;
+
+        const setVal = (id, val) => { const el = document.getElementById(id); if (el && val !== undefined) el.value = val; };
+        setVal('f-barcode', draft.barcode || '');
+        setVal('f-name', draft.name || '');
+        setVal('f-size', draft.size || '');
+        setVal('f-mrp', draft.mrp || '');
+        setVal('f-country', draft.country || 'Sri Lanka');
+        setVal('f-desc', draft.desc || '');
+
+        if (draft.brand && draft.brand !== '__ADD_NEW__' && !state.brands.some((b) => b.toLowerCase() === String(draft.brand).toLowerCase())) {
+            state.brands.push(draft.brand);
+        }
+        if (draft.category && draft.category !== '__ADD_NEW__' && !state.categories.some((c) => c.toLowerCase() === String(draft.category).toLowerCase())) {
+            state.categories.push(draft.category);
+        }
+        populateBrandSelect(draft.brand || '', 'f-brand');
+        populateCategorySelect(draft.category || 'Grocery', 'f-category');
+        const unitSel = document.getElementById('f-unit');
+        if (unitSel && draft.unit) {
+            unitSel.value = draft.unit;
+            refreshPremiumSelect(unitSel);
+        }
+        if (draft.newBrand) {
+            window.toggleNewBrandInput(true, 'f');
+            setVal('f-new-brand-input', draft.newBrand);
+        }
+        if (draft.newCategory) {
+            window.toggleNewCategoryInput(true, 'f');
+            setVal('f-new-category-input', draft.newCategory);
+        }
+
+        if (draft.photoDataUrl) {
+            const restoredBlob = dataUrlToBlob(draft.photoDataUrl);
+            if (restoredBlob) {
+                const objUrl = URL.createObjectURL(restoredBlob);
+                state.compressedImageBlob = restoredBlob;
+                state.compressedImageExt = draft.photoExt || 'webp';
+                state.addOrigBlob = restoredBlob;
+                state.addOrigExt = draft.photoExt || 'webp';
+                state.addOrigPreviewUrl = objUrl;
+                state.addDraftPhotoDataUrl = draft.photoDataUrl;
+                const fPreview = document.getElementById('f-image-preview');
+                if (fPreview) {
+                    fPreview.classList.remove('transparent-bg');
+                    fPreview.innerHTML = `<img src="${objUrl}" alt="Preview" />`;
+                }
+                const metaEl = document.getElementById('f-image-meta');
+                if (metaEl && draft.photoMeta) metaEl.textContent = draft.photoMeta;
+                updatePhotoButtons('add', { hasImage: true, canUndo: false });
+            }
+        }
+
+        window.openModal('add-modal');
+        if (draft.barcode) {
+            window.checkBarcodeAvailability(draft.barcode);
+        }
+        showToast('Restored your unsaved product draft!', 'success');
+        return true;
+    }
+
+    function bindProductDraftPersistence() {
+        const addForm = document.getElementById('add-product-form');
+        if (addForm && !addForm.dataset.draftBound) {
+            addForm.dataset.draftBound = '1';
+            const handler = () => saveAddProductDraft(false);
+            addForm.addEventListener('input', handler);
+            addForm.addEventListener('change', handler);
+        }
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'hidden') {
+                saveAddProductDraft(true);
+            }
+        });
+        window.addEventListener('pagehide', () => {
+            saveAddProductDraft(true);
+        });
+    }
+
     async function processSelectedImage(fileOrBlob, mode = 'add') {
         if (!fileOrBlob) return;
 
@@ -3120,6 +3315,9 @@
         };
 
         setStatus('Reading photo...');
+        // Yield a frame so mobile UI paints status text before decoding starts
+        await new Promise((r) => setTimeout(r, 25));
+        if (state[jobKey] !== jobId) return;
 
         const task = (async () => {
             try {
@@ -3160,6 +3358,14 @@
                     previewEl.innerHTML = `<img src="${objUrl}" alt="Preview" />`;
                 }
                 updatePhotoButtons(mode, { hasImage: true, canUndo: false });
+                if (!isEdit) {
+                    blobToDataUrl(compressed.blob).then((dUrl) => {
+                        if (state[jobKey] === jobId && dUrl) {
+                            state.addDraftPhotoDataUrl = dUrl;
+                            saveAddProductDraft(true);
+                        }
+                    });
+                }
             } catch (err) {
                 if (state[jobKey] !== jobId) return;
                 const msg = err?.message || 'Unsupported image format';
@@ -3180,6 +3386,7 @@
     }
 
     window.prepareNativeCamera = function prepareNativeCamera(mode = 'add') {
+        if (mode === 'add') saveAddProductDraft(true);
         const inputEl = document.getElementById(mode === 'edit' ? 'e-camera-capture' : 'f-camera-capture');
         if (inputEl) inputEl.value = '';
     };
@@ -3822,6 +4029,8 @@
                 showToast(`Duplicate skipped: "${res.product?.name || check.barcode}" already registered.`, 'warn');
                 await window.checkBarcodeAvailability(check.barcode);
             } else if (res && res.ok) {
+                state.addDraftPhotoDataUrl = '';
+                clearAddProductDraft();
                 playEventAudio('product_save');
                 showToast(`Added "${payload.p_name}" to SL Product Facts!`);
                 window.closeModal('add-modal');
@@ -9182,6 +9391,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         document.querySelectorAll('select.form-control, select.select-control').forEach(initPremiumSelect);
         bindImageDropzone('f-image-dropzone', 'add');
         bindImageDropzone('e-image-dropzone', 'edit');
+        bindProductDraftPersistence();
         bindSecretAdminTrigger();
 
         const pillsBar = document.getElementById('category-pills');
@@ -9199,6 +9409,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         renderAuthNavbarButton();
         applySiteConfigToDOM(false);
         await restoreRouteFromHash(window.location.hash, true);
+        restoreAddProductDraftIfAny();
         window.addEventListener('hashchange', () => {
             restoreRouteFromHash(window.location.hash, false);
         });

@@ -13,7 +13,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&family=Outfit:wght@700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="styles.css?v=35" />
+    <link rel="stylesheet" href="styles.css?v=37" />
     <!-- Optional Camera Barcode Scanner (loads asynchronously; manual search works even offline/blocked) -->
     <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
 </head>
@@ -1219,9 +1219,11 @@
                     <h2 id="popup-ad-title" class="popup-ad-title" style="display:none;"></h2>
                     <p id="popup-ad-subtitle" class="popup-ad-subtitle" style="display:none;"></p>
                     <div class="popup-ad-actions">
-                        <a id="popup-ad-cta-btn" class="btn btn-primary popup-ad-cta-btn" href="#" target="_blank" rel="noopener noreferrer" style="display:none;" onclick="handlePopupAdCtaClick()">
+                        <a id="popup-ad-cta-btn" class="btn btn-primary popup-ad-cta-btn" href="#" target="_blank" rel="noopener noreferrer" style="display:none;" onclick="return handlePopupAdCtaClick(event)">
                             <span id="popup-ad-cta-text">Visit Link</span>
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+                            <span id="popup-ad-cta-icon" style="display:inline-flex; align-items:center;">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+                            </span>
                         </a>
                         <button type="button" class="btn btn-ghost popup-ad-dismiss-btn" onclick="closePopupAdModal()">Close</button>
                     </div>
@@ -1270,6 +1272,6 @@
     <div class="toast-container" id="toast-container"></div>
 
     <script src="config.js?v=10"></script>
-    <script src="app.js?v=43"></script>
+    <script src="app.js?v=45"></script>
 </body>
 </html>

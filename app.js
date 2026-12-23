@@ -61,11 +61,15 @@
             title: '',
             subtitle: '',
             image_url: '',
+            cta_type: 'url',
             cta_label: 'Visit Link',
             cta_url: '',
+            cta_product_barcode: '',
+            cta_product_name: '',
             delay_ms: 450,
             open_in_new_tab: true
         },
+        popup_ads: null,
         audio_effects: {
             enabled: true,
             volume: 0.95,
@@ -312,7 +316,16 @@
         popupAdTimer: null,
         popupAdPendingBlob: null,
         popupAdPendingExt: 'webp',
-        popupAdPreviewUrl: ''
+        popupAdPreviewUrl: '',
+        popupAdQueue: [],
+        popupAdQueueIndex: 0,
+        popupAdActiveAd: null,
+        popupAdIsPreview: false,
+        popupAdSuppressNextQueue: false,
+        popupAdEditingId: null,
+        popupAdCatalogProducts: [],
+        popupAdCtaMode: 'url',
+        popupAdNextTimer: null
     };
 
     // ================= CONFIG & THEME HELPERS =================
@@ -632,6 +645,7 @@
                 el.classList.remove('open', 'closing');
                 modalCloseTimers.delete(el);
                 syncModalBodyLock();
+                onPopupAdClosedTransitionEnd();
             }, 250);
             modalCloseTimers.set(el, t);
             return;
@@ -709,6 +723,23 @@
                 ...DEFAULT_SITE_CONFIG.popup_ad,
                 ...(src.popup_ad || {})
             },
+            popup_ads: (() => {
+                if (Array.isArray(src.popup_ads)) {
+                    return src.popup_ads
+                        .map((item, idx) => normalizeSinglePopupAd(item, idx))
+                        .sort((a, b) => (a.order - b.order));
+                }
+                const leg = { ...DEFAULT_SITE_CONFIG.popup_ad, ...(src.popup_ad || {}) };
+                const hasLegContent = Boolean(
+                    leg.enabled ||
+                    String(leg.title || '').trim() ||
+                    String(leg.subtitle || '').trim() ||
+                    safeImageUrl(leg.image_url) ||
+                    String(leg.cta_url || '').trim() ||
+                    String(leg.cta_product_barcode || '').trim()
+                );
+                return hasLegContent ? [normalizeSinglePopupAd({ ...leg, id: leg.id || 'ad_1', order: 1 }, 0)] : null;
+            })(),
             audio_effects: (() => {
                 const rawAudio = (src.audio_effects && typeof src.audio_effects === 'object') ? src.audio_effects : {};
                 const hasTracks = hasAnyConfiguredAudioTrack(rawAudio.tracks);
@@ -4461,6 +4492,10 @@
                         window.checkBarcodeAvailability(clean);
                     }
                     showToast(`Scanned barcode: ${clean}`);
+                } else if (state.scannerTarget === 'popup_ad_product') {
+                    if (typeof window.selectPopupAdProductByBarcode === 'function') {
+                        window.selectPopupAdProductByBarcode(clean);
+                    }
                 } else {
                     const sInput = document.getElementById('search-input');
                     if (sInput) {
@@ -6682,8 +6717,56 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         return /^https?:\/\/.+/i.test(String(rawUrl || '').trim());
     }
 
-    function renderAndOpenPopupAd(adConfig) {
-        const ad = adConfig || {};
+    function normalizeSinglePopupAd(item = {}, idx = 0) {
+        const rawType = String(item?.cta_type || '').trim();
+        const barcode = String(item?.cta_product_barcode || '').trim();
+        const cta_type = (rawType === 'product' || (rawType !== 'url' && barcode)) ? 'product' : 'url';
+        const parsedOrder = parseInt(item?.order, 10);
+        return {
+            id: String(item?.id || `ad_${idx + 1}_${Math.random().toString(36).slice(2, 6)}`),
+            enabled: item?.enabled !== false,
+            order: (Number.isFinite(parsedOrder) && parsedOrder >= 1) ? parsedOrder : (idx + 1),
+            badge: String(item?.badge || '').trim(),
+            title: String(item?.title || '').trim(),
+            subtitle: String(item?.subtitle || '').trim(),
+            image_url: safeImageUrl(item?.image_url),
+            cta_type,
+            cta_label: String(item?.cta_label || '').trim() || (cta_type === 'product' ? 'View Product' : 'Visit Link'),
+            cta_url: String(item?.cta_url || '').trim(),
+            cta_product_barcode: barcode,
+            cta_product_name: String(item?.cta_product_name || '').trim(),
+            delay_ms: Number.isFinite(Number(item?.delay_ms)) ? Math.min(60000, Math.max(0, parseInt(item.delay_ms, 10))) : 450,
+            open_in_new_tab: item?.open_in_new_tab !== false
+        };
+    }
+
+    function isPopupAdRenderable(ad = {}) {
+        const cleanImg = safeImageUrl(ad.image_url);
+        const cleanTitle = String(ad.title || '').trim();
+        const cleanSub = String(ad.subtitle || '').trim();
+        const hasCta = ad.cta_type === 'product'
+            ? Boolean(String(ad.cta_product_barcode || '').trim())
+            : isValidHttpUrl(ad.cta_url);
+        return Boolean(cleanImg || cleanTitle || cleanSub || hasCta);
+    }
+
+    function getSortedPopupAds(cfg = state.siteConfig, { onlyEnabled = false } = {}) {
+        const c = cfg || {};
+        let list = [];
+        if (Array.isArray(c.popup_ads)) {
+            list = c.popup_ads.map((item, idx) => normalizeSinglePopupAd(item, idx));
+        } else if (c.popup_ad) {
+            const leg = normalizeSinglePopupAd({ ...c.popup_ad, id: c.popup_ad.id || 'ad_1', order: 1 }, 0);
+            if (isPopupAdRenderable(leg) || leg.enabled) list = [leg];
+        }
+        const indexed = list.map((ad, idx) => ({ ad, idx }));
+        indexed.sort((a, b) => (a.ad.order - b.ad.order) || (a.idx - b.idx));
+        const sorted = indexed.map((entry) => entry.ad);
+        return onlyEnabled ? sorted.filter((ad) => ad.enabled && isPopupAdRenderable(ad)) : sorted;
+    }
+
+    function renderAndOpenPopupAd(adConfig, seqMeta = null) {
+        const ad = normalizeSinglePopupAd(adConfig || {}, 0);
         const titleEl = document.getElementById('popup-ad-title');
         const subEl = document.getElementById('popup-ad-subtitle');
         const mediaWrap = document.getElementById('popup-ad-media-wrap');
@@ -6692,28 +6775,37 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         const badgeInline = document.getElementById('popup-ad-badge-inline');
         const ctaBtn = document.getElementById('popup-ad-cta-btn');
         const ctaText = document.getElementById('popup-ad-cta-text');
+        const ctaIcon = document.getElementById('popup-ad-cta-icon');
         const modalEl = document.getElementById('popup-ad-modal');
         if (!modalEl) return false;
 
         const cleanImg = safeImageUrl(ad.image_url);
-        const cleanTitle = String(ad.title || '').trim();
-        const cleanSub = String(ad.subtitle || '').trim();
-        const cleanBadge = String(ad.badge || '').trim();
-        const cleanUrl = isValidHttpUrl(ad.cta_url) ? String(ad.cta_url).trim() : '';
-        const cleanCtaLabel = String(ad.cta_label || '').trim() || (cleanUrl ? 'Visit Link' : '');
+        const cleanTitle = ad.title;
+        const cleanSub = ad.subtitle;
+        const cleanBadge = ad.badge;
+        const isProductMode = ad.cta_type === 'product' && Boolean(ad.cta_product_barcode);
+        const cleanUrl = (!isProductMode && isValidHttpUrl(ad.cta_url)) ? ad.cta_url : '';
+        const hasCta = isProductMode || Boolean(cleanUrl);
+        const cleanCtaLabel = ad.cta_label || (isProductMode ? 'View Product' : (cleanUrl ? 'Visit Link' : ''));
         const newTab = ad.open_in_new_tab !== false;
 
-        if (!cleanImg && !cleanTitle && !cleanSub && !cleanUrl) {
+        if (!cleanImg && !cleanTitle && !cleanSub && !hasCta) {
             return false;
         }
+
+        state.popupAdActiveAd = ad;
 
         if (mediaWrap && imgEl) {
             if (cleanImg) {
                 imgEl.src = cleanImg;
-                imgEl.style.cursor = cleanUrl ? 'pointer' : 'default';
-                imgEl.onclick = cleanUrl ? () => {
-                    window.open(cleanUrl, newTab ? '_blank' : '_self', newTab ? 'noopener,noreferrer' : '');
-                    window.handlePopupAdCtaClick();
+                imgEl.style.cursor = hasCta ? 'pointer' : 'default';
+                imgEl.onclick = hasCta ? (ev) => {
+                    if (isProductMode) {
+                        window.handlePopupAdCtaClick(ev);
+                    } else {
+                        window.open(cleanUrl, newTab ? '_blank' : '_self', newTab ? 'noopener,noreferrer' : '');
+                        window.handlePopupAdCtaClick(ev);
+                    }
                 } : null;
                 mediaWrap.style.display = 'flex';
             } else {
@@ -6748,11 +6840,23 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         }
 
         if (ctaBtn && ctaText) {
-            if (cleanUrl) {
+            if (isProductMode) {
+                ctaBtn.href = '#';
+                ctaBtn.removeAttribute('target');
+                ctaBtn.removeAttribute('rel');
+                ctaText.textContent = cleanCtaLabel;
+                if (ctaIcon) {
+                    ctaIcon.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>';
+                }
+                ctaBtn.style.display = 'inline-flex';
+            } else if (cleanUrl) {
                 ctaBtn.href = cleanUrl;
                 ctaBtn.target = newTab ? '_blank' : '_self';
                 ctaBtn.rel = newTab ? 'noopener noreferrer' : '';
                 ctaText.textContent = cleanCtaLabel;
+                if (ctaIcon) {
+                    ctaIcon.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>';
+                }
                 ctaBtn.style.display = 'inline-flex';
             } else {
                 ctaBtn.style.display = 'none';
@@ -6763,20 +6867,89 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         return true;
     }
 
+    function startPopupAdQueue(queue, isPreviewMode = false) {
+        if (!Array.isArray(queue) || !queue.length) return false;
+        if (state.popupAdNextTimer) {
+            clearTimeout(state.popupAdNextTimer);
+            state.popupAdNextTimer = null;
+        }
+        state.popupAdQueue = queue;
+        state.popupAdQueueIndex = 0;
+        state.popupAdIsPreview = isPreviewMode;
+        state.popupAdSuppressNextQueue = false;
+        if (renderAndOpenPopupAd(queue[0], { index: 0, total: queue.length })) {
+            playEventAudio('popup_ad_open');
+            return true;
+        }
+        return false;
+    }
+
+    function onPopupAdClosedTransitionEnd() {
+        if (state.popupAdSuppressNextQueue || state.popupAdIsPreview === 'single') {
+            state.popupAdSuppressNextQueue = false;
+            if (state.popupAdIsPreview === 'single') state.popupAdIsPreview = false;
+            return;
+        }
+        const nextIdx = (state.popupAdQueueIndex || 0) + 1;
+        if (Array.isArray(state.popupAdQueue) && nextIdx < state.popupAdQueue.length) {
+            const nextAd = state.popupAdQueue[nextIdx];
+            state.popupAdQueueIndex = nextIdx;
+            if (state.popupAdNextTimer) clearTimeout(state.popupAdNextTimer);
+            state.popupAdNextTimer = setTimeout(() => {
+                state.popupAdNextTimer = null;
+                if (renderAndOpenPopupAd(nextAd, { index: nextIdx, total: state.popupAdQueue.length })) {
+                    playEventAudio('popup_ad_open');
+                }
+            }, 130);
+        } else {
+            state.popupAdIsPreview = false;
+            state.popupAdQueue = [];
+            state.popupAdQueueIndex = 0;
+        }
+    }
+
+    async function openPopupAdLinkedProduct(barcode) {
+        const cleanBarcode = String(barcode || '').trim();
+        if (!cleanBarcode) return;
+        let found = (state.products || []).find((p) => String(p.barcode || '').trim() === cleanBarcode)
+            || (state.popupAdCatalogProducts || []).find((p) => String(p.barcode || '').trim() === cleanBarcode)
+            || (state.adminProductsCache || []).find((p) => String(p.barcode || '').trim() === cleanBarcode)
+            || null;
+        if (!found || !Object.prototype.hasOwnProperty.call(found, 'description')) {
+            try {
+                const { data } = await supaFetch(`/rest/v1/sl_products?barcode=eq.${encodeURIComponent(cleanBarcode)}&select=*&limit=1`, {
+                    method: 'GET',
+                    useAnon: true
+                });
+                if (Array.isArray(data) && data[0]) found = data[0];
+            } catch (e) {}
+        }
+        if (!found) {
+            showToast(`Linked product (${cleanBarcode}) was not found.`, 'warn');
+            return;
+        }
+        if (isAdminPanelPageOpen()) {
+            window.closeAdminPanelPage({ skipHistory: false });
+        }
+        state.selectedProduct = found;
+        renderProductDetailModal(found);
+        window.openModal('detail-modal');
+    }
+
     function schedulePopupAdOnLoad() {
-        const ad = (state.siteConfig && state.siteConfig.popup_ad) || {};
-        if (!ad.enabled || state.popupAdShownThisLoad) return;
+        const queue = getSortedPopupAds(state.siteConfig, { onlyEnabled: true });
+        if (!queue.length || state.popupAdShownThisLoad) return;
         if (state.popupAdTimer) {
             clearTimeout(state.popupAdTimer);
             state.popupAdTimer = null;
         }
-        const delayMs = Math.min(60000, Math.max(0, Number(ad.delay_ms) || 0));
+        const firstAd = queue[0];
+        const delayMs = Math.min(60000, Math.max(0, Number(firstAd.delay_ms) || 0));
         state.popupAdTimer = setTimeout(() => {
             state.popupAdTimer = null;
             if (state.popupAdShownThisLoad) return;
-            if (renderAndOpenPopupAd(state.siteConfig.popup_ad)) {
+            if (startPopupAdQueue(queue, false)) {
                 state.popupAdShownThisLoad = true;
-                playEventAudio('popup_ad_open');
             }
         }, delayMs);
     }
@@ -6785,8 +6958,18 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         window.closeModal('popup-ad-modal');
     };
 
-    window.handlePopupAdCtaClick = function handlePopupAdCtaClick() {
+    window.handlePopupAdCtaClick = function handlePopupAdCtaClick(event) {
+        const ad = state.popupAdActiveAd;
+        if (ad && ad.cta_type === 'product' && ad.cta_product_barcode) {
+            if (event && typeof event.preventDefault === 'function') event.preventDefault();
+            state.popupAdSuppressNextQueue = true;
+            window.closeModal('popup-ad-modal');
+            openPopupAdLinkedProduct(ad.cta_product_barcode);
+            return false;
+        }
+        state.popupAdSuppressNextQueue = true;
         window.closeModal('popup-ad-modal');
+        return true;
     };
 
     function populateUnitsSelects() {
@@ -7045,14 +7228,19 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                             </div>
                             <button type="button" class="btn btn-ghost btn-compact" onclick="switchAdminPanelTab('access')">Configure</button>
                         </div>
-                        ${state.adminSession?.admin?.is_super_admin ? `
+                        ${state.adminSession?.admin?.is_super_admin ? (() => {
+                            const allAds = getSortedPopupAds(c);
+                            const activeAds = allAds.filter((item) => item.enabled && isPopupAdRenderable(item));
+                            const firstActive = activeAds[0] || allAds[0];
+                            return `
                             <div class="admin-row-card">
                                 <div class="admin-row-main">
-                                    <div class="admin-row-title">Startup Popup Ad Modal <span class="badge ${c.popup_ad?.enabled ? 'badge-verified' : 'badge-source'}">${c.popup_ad?.enabled ? 'ACTIVE' : 'OFF'}</span></div>
-                                    <div class="admin-row-sub">${escapeHtml(c.popup_ad?.title || (c.popup_ad?.image_url ? 'Image Ad Configured' : 'No popup ad configured yet'))}</div>
+                                    <div class="admin-row-title">Startup Popup Ads Queue <span class="badge ${activeAds.length ? 'badge-verified' : 'badge-source'}">${activeAds.length ? `${activeAds.length} ACTIVE` : 'OFF'}</span></div>
+                                    <div class="admin-row-sub">${allAds.length ? `${allAds.length} ad(s) configured (Order 1→${allAds.length}) • First: ${escapeHtml(firstActive?.title || (firstActive?.image_url ? 'Image Ad' : 'Configured Ad'))}` : 'No popup ads configured yet'}</div>
                                 </div>
                                 <button type="button" class="btn btn-ghost btn-compact" onclick="switchAdminPanelTab('popup_ad')">Configure</button>
-                            </div>
+                            </div>`;
+                        })() + `
                             <div class="admin-row-card">
                                 <div class="admin-row-main">
                                     <div class="admin-row-title">Sound &amp; Music Clips <span class="badge ${c.audio_effects?.enabled !== false ? 'badge-verified' : 'badge-source'}">${c.audio_effects?.enabled !== false ? 'ON' : 'OFF'}</span></div>
@@ -8638,30 +8826,217 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
     };
 
     // ================= SUPER ADMIN POPUP AD STUDIO =================
+    async function loadPopupAdCatalogProducts(forceRefresh = false) {
+        if (!forceRefresh && Array.isArray(state.popupAdCatalogProducts) && state.popupAdCatalogProducts.length) {
+            return state.popupAdCatalogProducts;
+        }
+        const cfg = getConfig();
+        if (!cfg.isConfigured) {
+            state.popupAdCatalogProducts = [...(state.products || [])];
+            return state.popupAdCatalogProducts;
+        }
+        try {
+            const { data } = await supaFetch('/rest/v1/sl_products?select=barcode,name,brand,category,size,unit,image_url,verified&order=name.asc&limit=500', {
+                method: 'GET',
+                useAnon: true
+            });
+            const merged = new Map();
+            (Array.isArray(data) ? data : []).forEach((p) => {
+                if (p && p.barcode) merged.set(String(p.barcode).trim(), p);
+            });
+            (state.products || []).forEach((p) => {
+                if (p && p.barcode && !merged.has(String(p.barcode).trim())) {
+                    merged.set(String(p.barcode).trim(), p);
+                }
+            });
+            state.popupAdCatalogProducts = Array.from(merged.values());
+        } catch (e) {
+            state.popupAdCatalogProducts = [...(state.products || [])];
+        }
+        return state.popupAdCatalogProducts;
+    }
+
+    function populatePopupAdProductSelect(selectedBarcode = '', filterQuery = '') {
+        const sel = document.getElementById('ad-product-select');
+        if (!sel) return;
+        const cleanSel = String(selectedBarcode || '').trim();
+        const q = String(filterQuery || '').trim().toLowerCase();
+        let list = Array.isArray(state.popupAdCatalogProducts) ? state.popupAdCatalogProducts : [];
+        if (q) {
+            list = list.filter((p) => {
+                const hay = `${p.name || ''} ${p.brand || ''} ${p.barcode || ''} ${p.category || ''}`.toLowerCase();
+                return hay.includes(q) || String(p.barcode || '').trim() === cleanSel;
+            });
+        }
+        const hasSelected = cleanSel && list.some((p) => String(p.barcode || '').trim() === cleanSel);
+        if (cleanSel && !hasSelected) {
+            const fromPool = (state.popupAdCatalogProducts || []).find((p) => String(p.barcode || '').trim() === cleanSel);
+            if (fromPool) list = [fromPool, ...list];
+        }
+        const emptyLabel = list.length ? '— Select a product to link —' : (q ? '— No matching product found —' : '— Loading products... —');
+        sel.innerHTML = `<option value="">${escapeHtml(emptyLabel)}</option>` + list.map((p) => {
+            const brandPart = p.brand ? ` — ${p.brand}` : '';
+            const label = `${p.name || 'Unnamed'}${brandPart} (${p.barcode})`;
+            return `<option value="${escapeHtml(p.barcode)}">${escapeHtml(label)}</option>`;
+        }).join('');
+        if (cleanSel && sel.querySelector(`option[value="${CSS.escape(cleanSel)}"]`)) {
+            sel.value = cleanSel;
+        } else {
+            sel.value = '';
+        }
+        refreshPremiumSelect(sel);
+        updatePopupAdLinkedProductCard(sel.value);
+    }
+
+    function updatePopupAdLinkedProductCard(barcode) {
+        const card = document.getElementById('ad-linked-product-card');
+        if (!card) return;
+        const clean = String(barcode || '').trim();
+        if (!clean) {
+            card.style.display = 'none';
+            card.innerHTML = '';
+            return;
+        }
+        const p = (state.popupAdCatalogProducts || []).find((x) => String(x.barcode || '').trim() === clean)
+            || (state.products || []).find((x) => String(x.barcode || '').trim() === clean)
+            || null;
+        const imgUrl = safeImageUrl(p?.image_url);
+        const title = p?.name || document.getElementById('ad-cta-product-name-hidden')?.value || `Barcode: ${clean}`;
+        const subParts = [p?.brand, p?.size, clean].filter(Boolean);
+        card.innerHTML = `
+            <div class="popup-ad-linked-thumb">
+                ${imgUrl
+                    ? `<img src="${escapeHtml(imgUrl)}" alt="${escapeHtml(title)}" />`
+                    : `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color:var(--text-muted)"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>`
+                }
+            </div>
+            <div class="popup-ad-linked-info">
+                <div class="popup-ad-linked-title">${escapeHtml(title)}</div>
+                <div class="popup-ad-linked-sub">${escapeHtml(subParts.join(' • '))}</div>
+            </div>
+            <button type="button" class="btn btn-danger-soft btn-compact" onclick="clearPopupAdLinkedProduct()">Unlink</button>
+        `;
+        card.style.display = 'flex';
+        const hiddenName = document.getElementById('ad-cta-product-name-hidden');
+        if (hiddenName && p?.name) hiddenName.value = p.name;
+    }
+
     function renderAdminPopupAdPane(pane) {
-        const ad = (state.siteConfig && state.siteConfig.popup_ad) || DEFAULT_SITE_CONFIG.popup_ad;
+        const ads = getSortedPopupAds(state.siteConfig);
+        let editingAd = null;
+        if (state.popupAdEditingId) {
+            editingAd = ads.find((a) => a.id === state.popupAdEditingId) || null;
+        }
+        if (!editingAd && state.popupAdEditingId !== '__NEW__' && ads.length > 0) {
+            editingAd = ads[0];
+            state.popupAdEditingId = editingAd.id;
+        }
+        const isCreatingNew = !editingAd;
+        const ad = editingAd || {
+            ...DEFAULT_SITE_CONFIG.popup_ad,
+            id: '',
+            enabled: true,
+            order: ads.length + 1,
+            cta_type: 'url',
+            cta_label: 'Visit Link',
+            cta_url: '',
+            cta_product_barcode: '',
+            cta_product_name: ''
+        };
+        state.popupAdCtaMode = ad.cta_type === 'product' ? 'product' : 'url';
         state.popupAdPendingBlob = null;
         if (state.popupAdPreviewUrl && state.popupAdPreviewUrl.startsWith('blob:')) {
             try { URL.revokeObjectURL(state.popupAdPreviewUrl); } catch (e) {}
         }
         state.popupAdPreviewUrl = safeImageUrl(ad.image_url);
 
+        const enabledCount = ads.filter((item) => item.enabled && isPopupAdRenderable(item)).length;
+
         pane.innerHTML = `
-            <div class="admin-pane-enter">
+            <div class="admin-pane-enter admin-list-stack">
                 <div class="admin-section-head">
                     <div>
-                        <h3>Website Popup Ad Studio</h3>
-                        <p>Display a promotional popup modal with a close button &amp; clickable web link every time visitors load or refresh the site.</p>
+                        <h3>Website Popup Ads Studio</h3>
+                        <p>Create multiple popup ads in custom order (1, 2, 3...). When a visitor closes Ad #1, Ad #2 opens next automatically, and each CTA button can open a Web Link or Product Details Card.</p>
                     </div>
-                    <button type="button" class="btn btn-ghost btn-compact" onclick="previewPopupAdFromForm()">Preview Popup Ad</button>
+                    <div class="popup-ad-studio-head-actions">
+                        <button type="button" class="btn btn-ghost btn-compact" onclick="previewPopupAdSequence()" ${enabledCount ? '' : 'disabled'}>Preview Sequence (${enabledCount})</button>
+                        <button type="button" class="btn btn-primary btn-compact" onclick="startNewPopupAdForm()">+ Add New Popup Ad</button>
+                    </div>
                 </div>
 
+                <!-- Ordered Popup Ads Queue (1, 2, 3...) -->
+                <div class="admin-card-box">
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
+                        <h4 style="margin:0;">Popup Ads Sequence (${ads.length} Total &bull; ${enabledCount} Active)</h4>
+                        <span style="font-size:0.78rem; color:var(--text-secondary);">Set Order (1, 2, 3...) to control opening sequence</span>
+                    </div>
+                    ${ads.length ? `
+                        <div class="popup-ads-queue-list">
+                            ${ads.map((item, idx) => {
+                                const isActiveEdit = editingAd && editingAd.id === item.id;
+                                const isProd = item.cta_type === 'product' && item.cta_product_barcode;
+                                const targetDesc = isProd
+                                    ? `Product: ${item.cta_product_name || item.cta_product_barcode} (${item.cta_product_barcode})`
+                                    : (item.cta_url ? `Link: ${item.cta_url}` : 'Close button only');
+                                const itemImg = safeImageUrl(item.image_url);
+                                return `
+                                    <div class="popup-ad-queue-item ${isActiveEdit ? 'is-editing' : ''}">
+                                        <div class="popup-ad-order-controls">
+                                            <label class="popup-ad-order-label" title="Display Order (1, 2, 3...)">
+                                                <span>#</span>
+                                                <input type="number" min="1" max="99" class="popup-ad-order-input" value="${item.order}" onchange="changePopupAdOrder('${escapeHtml(item.id)}', this.value)" aria-label="Display order" />
+                                            </label>
+                                            <div class="popup-ad-move-btns">
+                                                <button type="button" class="btn btn-ghost btn-compact" onclick="movePopupAdOrder('${escapeHtml(item.id)}', -1)" ${idx === 0 ? 'disabled' : ''} title="Move Up">&uarr;</button>
+                                                <button type="button" class="btn btn-ghost btn-compact" onclick="movePopupAdOrder('${escapeHtml(item.id)}', 1)" ${idx === ads.length - 1 ? 'disabled' : ''} title="Move Down">&darr;</button>
+                                            </div>
+                                        </div>
+                                        <div class="popup-ad-queue-thumb">
+                                            ${itemImg
+                                                ? `<img src="${escapeHtml(itemImg)}" alt="Ad" />`
+                                                : `<span>AD ${idx + 1}</span>`
+                                            }
+                                        </div>
+                                        <div class="popup-ad-queue-main">
+                                            <div class="admin-row-title">
+                                                <span>${escapeHtml(item.title || (itemImg ? 'Image Poster Ad' : 'Untitled Ad'))}</span>
+                                                <span class="badge ${item.enabled ? 'badge-verified' : 'badge-source'}">${item.enabled ? 'ACTIVE' : 'OFF'}</span>
+                                                ${isActiveEdit ? '<span class="badge badge-sl">Editing</span>' : ''}
+                                            </div>
+                                            <div class="admin-row-sub">${escapeHtml(targetDesc)}</div>
+                                        </div>
+                                        <div class="popup-ad-queue-actions">
+                                            <label class="sl-switch" title="Enable / Disable this Ad">
+                                                <input type="checkbox" ${item.enabled ? 'checked' : ''} onchange="togglePopupAdItemEnabled('${escapeHtml(item.id)}', this.checked)" />
+                                                <span class="sl-switch-slider"></span>
+                                            </label>
+                                            <button type="button" class="btn btn-ghost btn-compact" onclick="previewSingleStoredPopupAd('${escapeHtml(item.id)}')">Preview</button>
+                                            <button type="button" class="btn btn-ghost btn-compact" onclick="editPopupAdItem('${escapeHtml(item.id)}')">Edit</button>
+                                            <button type="button" class="btn btn-danger-soft btn-compact" onclick="deletePopupAdItem('${escapeHtml(item.id)}')">Delete</button>
+                                        </div>
+                                    </div>
+                                `;
+                            }).join('')}
+                        </div>
+                    ` : `
+                        <div style="text-align:center; padding:18px 12px; color:var(--text-secondary); font-size:0.86rem;">
+                            No popup ads added yet. Create your first popup ad using the editor below!
+                        </div>
+                    `}
+                </div>
+
+                <!-- Ad Editor Form -->
                 <form onsubmit="savePopupAdForm(event)" class="admin-list-stack">
                     <div class="admin-card-box">
+                        <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
+                            <h4 style="margin:0;">${isCreatingNew ? `Creating New Popup Ad (#${ad.order})` : `Editing Popup Ad #${ad.order}`}</h4>
+                            ${isCreatingNew && ads.length ? `<button type="button" class="btn btn-ghost btn-compact" onclick="editPopupAdItem('${escapeHtml(ads[0].id)}')">Back to Ad #1</button>` : ''}
+                        </div>
                         <label class="admin-switch-row" for="ad-enabled">
                             <span>
-                                <strong>Enable Popup Ad on Page Load / Refresh</strong>
-                                <small>Turn ON to show this popup modal when visitors open or refresh SL Product Facts</small>
+                                <strong>Enable This Popup Ad</strong>
+                                <small>Active ads appear in numerical order (1, 2, 3...) when visitors load or close the previous ad</small>
                             </span>
                             <span class="sl-switch">
                                 <input type="checkbox" id="ad-enabled" ${ad.enabled ? 'checked' : ''} />
@@ -8692,14 +9067,14 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                     </div>
 
                     <div class="admin-card-box">
-                        <h4>Ad Copy &amp; Clickable Web Link</h4>
+                        <h4>Ad Order, Copy &amp; Bottom Button Action</h4>
                         <div class="form-grid">
                             <div class="form-group">
-                                <label for="ad-badge">Badge Tag (Optional)</label>
-                                <input type="text" id="ad-badge" class="form-control" placeholder="e.g. SPECIAL OFFER, SPONSORED, NEW" maxlength="30" value="${escapeHtml(ad.badge || '')}" />
+                                <label for="ad-order">Display Order (1, 2, 3...)</label>
+                                <input type="number" id="ad-order" class="form-control" min="1" max="99" value="${ad.order || 1}" required />
                             </div>
                             <div class="form-group">
-                                <label for="ad-delay">Show Delay After Refresh</label>
+                                <label for="ad-delay">Show Delay (First Ad on Load)</label>
                                 <select id="ad-delay" class="form-control">
                                     <option value="0" ${Number(ad.delay_ms) === 0 ? 'selected' : ''}>Instant (0s)</option>
                                     <option value="450" ${(ad.delay_ms === undefined || Number(ad.delay_ms) === 450) ? 'selected' : ''}>Fast Smooth (0.45s)</option>
@@ -8715,43 +9090,299 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                                 </select>
                             </div>
                             <div class="form-group full">
+                                <label for="ad-badge">Badge Tag (Optional)</label>
+                                <input type="text" id="ad-badge" class="form-control" placeholder="e.g. SPECIAL OFFER, SPONSORED, NEW" maxlength="30" value="${escapeHtml(ad.badge || '')}" />
+                            </div>
+                            <div class="form-group full">
                                 <label for="ad-title">Ad Headline / Title</label>
-                                <input type="text" id="ad-title" class="form-control" placeholder="e.g. Get Rupix PRO POS V4.1.6 for Your Shop!" maxlength="120" value="${escapeHtml(ad.title || '')}" />
+                                <input type="text" id="ad-title" class="form-control" placeholder="e.g. Check out this Featured Product!" maxlength="120" value="${escapeHtml(ad.title || '')}" />
                             </div>
                             <div class="form-group full">
                                 <label for="ad-subtitle">Ad Description / Details</label>
                                 <textarea id="ad-subtitle" class="form-control" rows="3" placeholder="Enter promotional message, discount details, or announcement..." maxlength="500">${escapeHtml(ad.subtitle || '')}</textarea>
                             </div>
-                            <div class="form-group">
-                                <label for="ad-cta-label">Action Button Text</label>
-                                <input type="text" id="ad-cta-label" class="form-control" placeholder="e.g. Visit Website, Shop Now, Download" maxlength="40" value="${escapeHtml(ad.cta_label || '')}" />
+                            <div class="form-group full">
+                                <label>Bottom Button Action Type</label>
+                                <div class="popup-ad-cta-mode-tabs">
+                                    <button type="button" id="ad-cta-mode-url" class="pill ${state.popupAdCtaMode === 'url' ? 'active' : ''}" onclick="setPopupAdCtaMode('url')">Open Web Link (URL)</button>
+                                    <button type="button" id="ad-cta-mode-product" class="pill ${state.popupAdCtaMode === 'product' ? 'active' : ''}" onclick="setPopupAdCtaMode('product')">Open Product Details Card</button>
+                                </div>
                             </div>
                             <div class="form-group">
+                                <label for="ad-cta-label">Action Button Text</label>
+                                <input type="text" id="ad-cta-label" class="form-control" placeholder="${state.popupAdCtaMode === 'product' ? 'e.g. View Product, See Details' : 'e.g. Visit Website, Shop Now'}" maxlength="40" value="${escapeHtml(ad.cta_label || '')}" />
+                            </div>
+                            <div class="form-group" id="ad-cta-url-group" style="display:${state.popupAdCtaMode === 'url' ? 'flex' : 'none'};">
                                 <label for="ad-cta-url">Action Button Web Link (URL)</label>
                                 <input type="url" id="ad-cta-url" class="form-control" placeholder="https://example.com" maxlength="500" value="${escapeHtml(ad.cta_url || '')}" />
                             </div>
                         </div>
-                        <label class="admin-switch-row" for="ad-new-tab" style="margin-top:12px;">
-                            <span>
-                                <strong>Open Web Link in New Tab</strong>
-                                <small>Keeps SL Product Facts open in the background when visitors click the button</small>
-                            </span>
-                            <span class="sl-switch">
-                                <input type="checkbox" id="ad-new-tab" ${ad.open_in_new_tab !== false ? 'checked' : ''} />
-                                <span class="sl-switch-slider"></span>
-                            </span>
-                        </label>
+
+                        <div id="ad-cta-url-options" style="display:${state.popupAdCtaMode === 'url' ? 'block' : 'none'}; margin-top:12px;">
+                            <label class="admin-switch-row" for="ad-new-tab">
+                                <span>
+                                    <strong>Open Web Link in New Tab</strong>
+                                    <small>Keeps SL Product Facts open in the background when visitors click the button</small>
+                                </span>
+                                <span class="sl-switch">
+                                    <input type="checkbox" id="ad-new-tab" ${ad.open_in_new_tab !== false ? 'checked' : ''} />
+                                    <span class="sl-switch-slider"></span>
+                                </span>
+                            </label>
+                        </div>
+
+                        <!-- Link Product Picker (Search + Barcode Scan + Custom Premium Dropdown) -->
+                        <div id="ad-cta-product-group" class="popup-ad-product-picker" style="display:${state.popupAdCtaMode === 'product' ? 'flex' : 'none'};">
+                            <input type="hidden" id="ad-cta-product-name-hidden" value="${escapeHtml(ad.cta_product_name || '')}" />
+                            <div class="form-group" style="margin:0;">
+                                <label for="ad-product-search">Search or Scan Product Barcode to Link</label>
+                                <div class="popup-ad-product-search-row">
+                                    <input type="text" id="ad-product-search" class="form-control" placeholder="Search by product name, brand, or barcode..." oninput="onPopupAdProductSearchInput(this.value)" />
+                                    <button type="button" class="btn btn-primary btn-compact" onclick="openScannerModal('popup_ad_product')" title="Scan barcode with camera">
+                                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/></svg>
+                                        <span>Scan</span>
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="form-group" style="margin:0;">
+                                <label for="ad-product-select">Select Linked Product (Searchable Dropdown)</label>
+                                <select id="ad-product-select" class="form-control" data-searchable="1" onchange="onPopupAdProductSelectChange(this.value)">
+                                    <option value="">Loading products...</option>
+                                </select>
+                            </div>
+                            <div id="ad-linked-product-card" class="popup-ad-linked-card" style="display:none;"></div>
+                        </div>
                     </div>
 
                     <div class="popup-ad-admin-footer">
-                        <button type="button" class="btn btn-ghost" onclick="previewPopupAdFromForm()">Preview Popup Ad</button>
-                        <button type="submit" class="btn btn-primary" id="save-popup-ad-btn">Save &amp; Publish Popup Ad</button>
+                        <button type="button" class="btn btn-ghost" onclick="previewPopupAdFromForm()">Preview This Ad</button>
+                        <button type="submit" class="btn btn-primary" id="save-popup-ad-btn">${isCreatingNew ? 'Save &amp; Add Popup Ad' : `Save Changes (Ad #${ad.order})`}</button>
                     </div>
                 </form>
             </div>
         `;
         pane.querySelectorAll('select.form-control').forEach(initPremiumSelect);
+        loadPopupAdCatalogProducts(false).then(() => {
+            populatePopupAdProductSelect(ad.cta_product_barcode || '', '');
+        });
     }
+
+    window.setPopupAdCtaMode = function setPopupAdCtaMode(mode) {
+        state.popupAdCtaMode = mode === 'product' ? 'product' : 'url';
+        const isProd = state.popupAdCtaMode === 'product';
+        document.getElementById('ad-cta-mode-url')?.classList.toggle('active', !isProd);
+        document.getElementById('ad-cta-mode-product')?.classList.toggle('active', isProd);
+        const urlGrp = document.getElementById('ad-cta-url-group');
+        const urlOpts = document.getElementById('ad-cta-url-options');
+        const prodGrp = document.getElementById('ad-cta-product-group');
+        if (urlGrp) urlGrp.style.display = isProd ? 'none' : 'flex';
+        if (urlOpts) urlOpts.style.display = isProd ? 'none' : 'block';
+        if (prodGrp) prodGrp.style.display = isProd ? 'flex' : 'none';
+        const labelInp = document.getElementById('ad-cta-label');
+        if (labelInp) {
+            const curr = labelInp.value.trim();
+            if (!curr || curr === 'Visit Link' || curr === 'View Product') {
+                labelInp.value = isProd ? 'View Product' : 'Visit Link';
+            }
+            labelInp.placeholder = isProd ? 'e.g. View Product, See Details' : 'e.g. Visit Website, Shop Now';
+        }
+        if (isProd) {
+            loadPopupAdCatalogProducts(false).then(() => {
+                const currVal = document.getElementById('ad-product-select')?.value || '';
+                populatePopupAdProductSelect(currVal, document.getElementById('ad-product-search')?.value || '');
+            });
+        }
+    };
+
+    let popupAdProdSearchTimer = null;
+    window.onPopupAdProductSearchInput = function onPopupAdProductSearchInput(val) {
+        const clean = String(val || '').trim();
+        const currSelected = document.getElementById('ad-product-select')?.value || '';
+        populatePopupAdProductSelect(currSelected, clean);
+
+        clearTimeout(popupAdProdSearchTimer);
+        if (!clean || clean.length < 2) return;
+        popupAdProdSearchTimer = setTimeout(async () => {
+            try {
+                const safeQ = clean.replace(/[(),]/g, ' ').trim();
+                const params = new URLSearchParams();
+                params.set('select', 'barcode,name,brand,category,size,unit,image_url,verified');
+                params.set('limit', '60');
+                params.set('or', `(name.ilike.*${safeQ}*,brand.ilike.*${safeQ}*,barcode.ilike.*${safeQ}*)`);
+                const { data } = await supaFetch(`/rest/v1/sl_products?${params.toString()}`, { method: 'GET', useAnon: true });
+                if (Array.isArray(data) && data.length) {
+                    const byCode = new Map((state.popupAdCatalogProducts || []).map((p) => [String(p.barcode).trim(), p]));
+                    data.forEach((p) => { if (p && p.barcode) byCode.set(String(p.barcode).trim(), p); });
+                    state.popupAdCatalogProducts = Array.from(byCode.values());
+                    const latestInput = String(document.getElementById('ad-product-search')?.value || '').trim();
+                    const latestSel = document.getElementById('ad-product-select')?.value || '';
+                    const exactMatch = data.find((p) => String(p.barcode || '').trim() === latestInput);
+                    populatePopupAdProductSelect(exactMatch ? exactMatch.barcode : latestSel, latestInput);
+                }
+            } catch (e) {}
+        }, 280);
+    };
+
+    window.onPopupAdProductSelectChange = function onPopupAdProductSelectChange(barcode) {
+        updatePopupAdLinkedProductCard(barcode);
+    };
+
+    window.clearPopupAdLinkedProduct = function clearPopupAdLinkedProduct() {
+        const sel = document.getElementById('ad-product-select');
+        if (sel) {
+            sel.value = '';
+            refreshPremiumSelect(sel);
+        }
+        const hiddenName = document.getElementById('ad-cta-product-name-hidden');
+        if (hiddenName) hiddenName.value = '';
+        updatePopupAdLinkedProductCard('');
+    };
+
+    window.selectPopupAdProductByBarcode = async function selectPopupAdProductByBarcode(rawBarcode) {
+        const clean = String(rawBarcode || '').trim();
+        if (!clean) return;
+        window.setPopupAdCtaMode('product');
+        await loadPopupAdCatalogProducts(false);
+        let found = (state.popupAdCatalogProducts || []).find((p) => String(p.barcode || '').trim() === clean);
+        if (!found) {
+            try {
+                const { data } = await supaFetch(`/rest/v1/sl_products?barcode=eq.${encodeURIComponent(clean)}&select=barcode,name,brand,category,size,unit,image_url,verified&limit=1`, {
+                    method: 'GET',
+                    useAnon: true
+                });
+                if (Array.isArray(data) && data[0]) {
+                    found = data[0];
+                    state.popupAdCatalogProducts = [found, ...(state.popupAdCatalogProducts || [])];
+                }
+            } catch (e) {}
+        }
+        const searchInp = document.getElementById('ad-product-search');
+        if (searchInp) searchInp.value = '';
+        if (!found) {
+            showToast(`Barcode "${clean}" not found in products database.`, 'warn');
+            return;
+        }
+        populatePopupAdProductSelect(found.barcode, '');
+        showToast(`Linked product: ${found.name} (${found.barcode})`);
+    };
+
+    window.startNewPopupAdForm = function startNewPopupAdForm() {
+        state.popupAdEditingId = '__NEW__';
+        renderAdminPopupAdPane(document.getElementById('admin-main-pane'));
+    };
+
+    window.editPopupAdItem = function editPopupAdItem(id) {
+        state.popupAdEditingId = id;
+        renderAdminPopupAdPane(document.getElementById('admin-main-pane'));
+    };
+
+    async function persistPopupAdsList(newList) {
+        const normalized = newList
+            .map((item, idx) => normalizeSinglePopupAd(item, idx))
+            .sort((a, b) => (a.order - b.order));
+        const activeFirst = normalized.find((item) => item.enabled) || normalized[0] || { ...DEFAULT_SITE_CONFIG.popup_ad, enabled: false };
+        await saveSiteConfigPatch({
+            popup_ads: normalized,
+            popup_ad: activeFirst
+        });
+        state.popupAdShownThisLoad = true;
+    }
+
+    window.togglePopupAdItemEnabled = async function togglePopupAdItemEnabled(id, enabled) {
+        if (!state.adminSession?.admin?.is_super_admin) {
+            showToast('Only Super Admin can configure website popup ads.', 'warn');
+            return;
+        }
+        const ads = getSortedPopupAds(state.siteConfig).map((a) => (a.id === id ? { ...a, enabled: Boolean(enabled) } : a));
+        try {
+            await persistPopupAdsList(ads);
+            renderAdminPopupAdPane(document.getElementById('admin-main-pane'));
+            showToast(enabled ? 'Popup Ad enabled in sequence.' : 'Popup Ad turned OFF.');
+        } catch (err) {
+            showToast(`Update failed: ${err.message}`, 'error');
+        }
+    };
+
+    window.changePopupAdOrder = async function changePopupAdOrder(id, rawOrder) {
+        if (!state.adminSession?.admin?.is_super_admin) return;
+        const targetOrder = Math.max(1, parseInt(rawOrder, 10) || 1);
+        const ads = getSortedPopupAds(state.siteConfig);
+        const idx = ads.findIndex((a) => a.id === id);
+        if (idx === -1) return;
+        const [moved] = ads.splice(idx, 1);
+        const insertAt = Math.min(ads.length, targetOrder - 1);
+        ads.splice(insertAt, 0, moved);
+        const reordered = ads.map((a, i) => ({ ...a, order: i + 1 }));
+        try {
+            await persistPopupAdsList(reordered);
+            renderAdminPopupAdPane(document.getElementById('admin-main-pane'));
+            showToast(`Moved to Order #${insertAt + 1}`);
+        } catch (err) {
+            showToast(`Reorder failed: ${err.message}`, 'error');
+        }
+    };
+
+    window.movePopupAdOrder = async function movePopupAdOrder(id, delta) {
+        if (!state.adminSession?.admin?.is_super_admin) return;
+        const ads = getSortedPopupAds(state.siteConfig);
+        const idx = ads.findIndex((a) => a.id === id);
+        const nextIdx = idx + Number(delta || 0);
+        if (idx === -1 || nextIdx < 0 || nextIdx >= ads.length) return;
+        const [moved] = ads.splice(idx, 1);
+        ads.splice(nextIdx, 0, moved);
+        const reordered = ads.map((a, i) => ({ ...a, order: i + 1 }));
+        try {
+            await persistPopupAdsList(reordered);
+            renderAdminPopupAdPane(document.getElementById('admin-main-pane'));
+        } catch (err) {
+            showToast(`Reorder failed: ${err.message}`, 'error');
+        }
+    };
+
+    window.deletePopupAdItem = async function deletePopupAdItem(id) {
+        if (!state.adminSession?.admin?.is_super_admin) return;
+        const ok = await showCustomConfirm({
+            title: 'Delete Popup Ad',
+            message: 'Remove this popup ad from the website ad sequence?',
+            confirmText: 'Delete',
+            danger: true
+        });
+        if (!ok) return;
+        const ads = getSortedPopupAds(state.siteConfig)
+            .filter((a) => a.id !== id)
+            .map((a, i) => ({ ...a, order: i + 1 }));
+        try {
+            await persistPopupAdsList(ads);
+            if (state.popupAdEditingId === id) {
+                state.popupAdEditingId = ads[0]?.id || '__NEW__';
+            }
+            renderAdminPopupAdPane(document.getElementById('admin-main-pane'));
+            showToast('Popup ad deleted.');
+        } catch (err) {
+            showToast(`Delete failed: ${err.message}`, 'error');
+        }
+    };
+
+    window.previewSingleStoredPopupAd = function previewSingleStoredPopupAd(id) {
+        const ad = getSortedPopupAds(state.siteConfig).find((a) => a.id === id);
+        if (!ad) return;
+        state.popupAdIsPreview = 'single';
+        state.popupAdSuppressNextQueue = true;
+        if (!renderAndOpenPopupAd(ad, null)) {
+            showToast('This ad has no content yet.', 'warn');
+        } else {
+            playEventAudio('popup_ad_open');
+        }
+    };
+
+    window.previewPopupAdSequence = function previewPopupAdSequence() {
+        const queue = getSortedPopupAds(state.siteConfig, { onlyEnabled: true });
+        if (!queue.length) {
+            showToast('No active popup ads to preview.', 'warn');
+            return;
+        }
+        startPopupAdQueue(queue, 'sequence');
+    };
 
     window.handlePopupAdImageSelected = async function handlePopupAdImageSelected(inp) {
         const file = inp?.files?.[0];
@@ -8767,7 +9398,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             const urlInp = document.getElementById('ad-image-url');
             if (urlInp) urlInp.value = '';
             updatePopupAdPreviewBox(state.popupAdPreviewUrl);
-            showToast('Ad image ready! Click Save & Publish to upload.');
+            showToast('Ad image ready! Click Save to upload.');
         } catch (err) {
             showToast(`Could not process image: ${err.message}`, 'error');
         }
@@ -8805,14 +9436,23 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
     }
 
     function readPopupAdFormDraft() {
+        const cta_type = state.popupAdCtaMode === 'product' ? 'product' : 'url';
+        const selectedBarcode = document.getElementById('ad-product-select')?.value.trim() || '';
+        const foundProd = (state.popupAdCatalogProducts || []).find((p) => String(p.barcode || '').trim() === selectedBarcode);
+        const orderNum = Math.max(1, parseInt(document.getElementById('ad-order')?.value || '1', 10) || 1);
         return {
+            id: (state.popupAdEditingId && state.popupAdEditingId !== '__NEW__') ? state.popupAdEditingId : `ad_${Date.now()}`,
             enabled: Boolean(document.getElementById('ad-enabled')?.checked),
+            order: orderNum,
             badge: document.getElementById('ad-badge')?.value.trim() || '',
             title: document.getElementById('ad-title')?.value.trim() || '',
             subtitle: document.getElementById('ad-subtitle')?.value.trim() || '',
             image_url: state.popupAdPreviewUrl || safeImageUrl(document.getElementById('ad-image-url')?.value || ''),
-            cta_label: document.getElementById('ad-cta-label')?.value.trim() || 'Visit Link',
-            cta_url: document.getElementById('ad-cta-url')?.value.trim() || '',
+            cta_type,
+            cta_label: document.getElementById('ad-cta-label')?.value.trim() || (cta_type === 'product' ? 'View Product' : 'Visit Link'),
+            cta_url: cta_type === 'url' ? (document.getElementById('ad-cta-url')?.value.trim() || '') : '',
+            cta_product_barcode: cta_type === 'product' ? selectedBarcode : '',
+            cta_product_name: cta_type === 'product' ? (foundProd?.name || document.getElementById('ad-cta-product-name-hidden')?.value || '') : '',
             delay_ms: parseInt(document.getElementById('ad-delay')?.value || '450', 10) || 0,
             open_in_new_tab: Boolean(document.getElementById('ad-new-tab')?.checked)
         };
@@ -8820,8 +9460,12 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
 
     window.previewPopupAdFromForm = function previewPopupAdFromForm() {
         const draft = readPopupAdFormDraft();
-        if (!renderAndOpenPopupAd(draft)) {
-            showToast('Add an Ad Image, Title, Description, or Web Link first to preview.', 'warn');
+        state.popupAdIsPreview = 'single';
+        state.popupAdSuppressNextQueue = true;
+        if (!renderAndOpenPopupAd(draft, null)) {
+            showToast('Add an Ad Image, Title, Description, Web Link, or Linked Product first to preview.', 'warn');
+        } else {
+            playEventAudio('popup_ad_open');
         }
     };
 
@@ -8832,6 +9476,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             return;
         }
         const btn = document.getElementById('save-popup-ad-btn');
+        const prevBtnText = btn ? btn.textContent : 'Save Popup Ad';
         if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
         try {
             let finalImageUrl = safeImageUrl(document.getElementById('ad-image-url')?.value || '');
@@ -8843,28 +9488,37 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                 const urlInp = document.getElementById('ad-image-url');
                 if (urlInp) urlInp.value = finalImageUrl;
             }
-            const ctaUrl = document.getElementById('ad-cta-url')?.value.trim() || '';
-            if (ctaUrl && !isValidHttpUrl(ctaUrl)) {
+            const draft = readPopupAdFormDraft();
+            draft.image_url = finalImageUrl;
+            if (draft.cta_type === 'url' && draft.cta_url && !isValidHttpUrl(draft.cta_url)) {
                 throw new Error('Action Button Web Link must start with https:// or http://');
             }
-            const popupAdPayload = {
-                enabled: Boolean(document.getElementById('ad-enabled')?.checked),
-                badge: document.getElementById('ad-badge')?.value.trim() || '',
-                title: document.getElementById('ad-title')?.value.trim() || '',
-                subtitle: document.getElementById('ad-subtitle')?.value.trim() || '',
-                image_url: finalImageUrl,
-                cta_label: document.getElementById('ad-cta-label')?.value.trim() || 'Visit Link',
-                cta_url: ctaUrl,
-                delay_ms: parseInt(document.getElementById('ad-delay')?.value || '450', 10) || 0,
-                open_in_new_tab: Boolean(document.getElementById('ad-new-tab')?.checked)
-            };
-            await saveSiteConfigPatch({ popup_ad: popupAdPayload });
-            state.popupAdShownThisLoad = true;
-            showToast(popupAdPayload.enabled ? 'Popup Ad saved & enabled for site visitors!' : 'Popup Ad settings saved (currently OFF).');
+            if (draft.cta_type === 'product' && !draft.cta_product_barcode) {
+                throw new Error('Please search, scan, or select a Product to link to the CTA button.');
+            }
+            if (!isPopupAdRenderable(draft)) {
+                throw new Error('Please add at least an image, title, description, or button action.');
+            }
+
+            const existingList = getSortedPopupAds(state.siteConfig);
+            const existingIdx = existingList.findIndex((a) => a.id === draft.id);
+            if (existingIdx !== -1) {
+                existingList.splice(existingIdx, 1);
+            }
+            const insertAt = Math.min(existingList.length, Math.max(0, draft.order - 1));
+            existingList.splice(insertAt, 0, draft);
+            const finalList = existingList.map((item, i) => ({ ...item, order: i + 1 }));
+
+            await persistPopupAdsList(finalList);
+            state.popupAdEditingId = draft.id;
+            renderAdminPopupAdPane(document.getElementById('admin-main-pane'));
+            showToast(draft.enabled
+                ? `Popup Ad #${insertAt + 1} saved & active in sequence!`
+                : `Popup Ad #${insertAt + 1} saved (currently OFF).`);
         } catch (err) {
             showToast(`Save failed: ${err.message}`, 'error');
         } finally {
-            if (btn) { btn.disabled = false; btn.textContent = 'Save & Publish Popup Ad'; }
+            if (btn) { btn.disabled = false; btn.textContent = prevBtnText; }
         }
     };
 

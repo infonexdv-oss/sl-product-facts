@@ -258,6 +258,8 @@
         hasMore: false,
         loading: false,
         category: 'ALL',
+        statusFilter: 'all',
+        adminProdStatusFilter: 'all',
         search: '',
         sort: 'created_at.desc',
         selectedProduct: null,
@@ -897,6 +899,8 @@
 
         const sortVal = document.getElementById('sort-select')?.value || 'created_at.desc';
         state.sort = sortVal;
+        const statusVal = document.getElementById('status-filter-select')?.value || state.statusFilter || 'all';
+        state.statusFilter = statusVal;
 
         const params = new URLSearchParams();
         params.set('select', '*');
@@ -908,6 +912,12 @@
             params.set('barcode', 'like.479*');
         } else if (state.category !== 'ALL') {
             params.set('category', `eq.${state.category}`);
+        }
+
+        if (statusVal === 'verified') {
+            params.set('verified', 'eq.true');
+        } else if (statusVal === 'unverified') {
+            params.set('verified', 'eq.false');
         }
 
         const q = state.search.trim();
@@ -1409,16 +1419,24 @@
         if (!state.products.length) {
             const q = state.search.trim();
             const isBarcodeQuery = /^[0-9]{6,14}$/.test(q) || (/^[A-Za-z0-9._/-]{3,32}$/.test(q) && /\d/.test(q));
+            const statusLabel = state.statusFilter === 'unverified'
+                ? 'unverified'
+                : (state.statusFilter === 'verified' ? 'verified' : '');
+            const emptyHeading = q
+                ? `No product found for "${escapeHtml(q)}"`
+                : (statusLabel ? `No ${statusLabel} products found` : 'No products in this catalog yet');
             grid.innerHTML = `
                 <div class="empty-state">
                     <svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" stroke-width="1.8"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                    <h3>${q ? `No product found for "${escapeHtml(q)}"` : 'No products in this catalog yet'}</h3>
+                    <h3>${emptyHeading}</h3>
                     <p>${isBarcodeQuery
                         ? 'This barcode is not in SL Product Facts yet. Add it once so it is available across the public product database and 1-Way POS Sync API!'
-                        : 'Be the first to contribute retail products with barcodes and photos.'}</p>
-                    <button type="button" class="btn btn-primary" onclick="openAddModal('${isBarcodeQuery ? escapeHtml(q) : ''}')">
-                        ${isBarcodeQuery ? `+ Add ${escapeHtml(q)}` : '+ Add Product'}
-                    </button>
+                        : (statusLabel ? `No ${statusLabel} products match the current category filter.` : 'Be the first to contribute retail products with barcodes and photos.')}</p>
+                    ${statusLabel && !isBarcodeQuery
+                        ? `<button type="button" class="btn btn-ghost" onclick="resetCatalogStatusFilter()">Show All Products</button>`
+                        : `<button type="button" class="btn btn-primary" onclick="openAddModal('${isBarcodeQuery ? escapeHtml(q) : ''}')">
+                               ${isBarcodeQuery ? `+ Add ${escapeHtml(q)}` : '+ Add Product'}
+                           </button>`}
                 </div>
             `;
             return;
@@ -1577,6 +1595,22 @@
         if (btnEl) btnEl.classList.add('active');
         window.reloadProducts(true);
         playEventAudio('search_catalog');
+    };
+
+    window.onCatalogStatusFilterChange = function onCatalogStatusFilterChange(val) {
+        state.statusFilter = val || 'all';
+        window.reloadProducts(true);
+        playEventAudio('search_catalog');
+    };
+
+    window.resetCatalogStatusFilter = function resetCatalogStatusFilter() {
+        state.statusFilter = 'all';
+        const sel = document.getElementById('status-filter-select');
+        if (sel) {
+            sel.value = 'all';
+            refreshPremiumSelect(sel);
+        }
+        window.reloadProducts(true);
     };
 
     // ================= BARCODE SVG GENERATOR (REAL EAN-13 / EAN-8 / UPC-A / CODE 128) =================
@@ -8045,8 +8079,13 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                 </div>
 
                 ${isProdTab ? `
-                    <div style="display:flex; gap:8px; margin-bottom:14px;">
+                    <div class="admin-prod-toolbar">
                         <input type="text" id="admin-prod-search" class="form-control" placeholder="Search product name, barcode, or brand..." oninput="onAdminProdSearch(this.value)" />
+                        <div class="admin-prod-filter-pills">
+                            <button type="button" class="pill ${state.adminProdStatusFilter === 'all' ? 'active' : ''}" onclick="setAdminProdStatusFilter('all')">All</button>
+                            <button type="button" class="pill ${state.adminProdStatusFilter === 'verified' ? 'active' : ''}" onclick="setAdminProdStatusFilter('verified')">&#10003; Verified</button>
+                            <button type="button" class="pill ${state.adminProdStatusFilter === 'unverified' ? 'active' : ''}" onclick="setAdminProdStatusFilter('unverified')">Unverified</button>
+                        </div>
                     </div>
                     <div id="admin-prod-list" class="admin-list-stack"></div>
                 ` : `
@@ -8064,6 +8103,20 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         renderAdminProductsPane(document.getElementById('admin-main-pane'));
     };
 
+    window.setAdminProdStatusFilter = async function setAdminProdStatusFilter(status) {
+        state.adminProdStatusFilter = status || 'all';
+        const q = document.getElementById('admin-prod-search')?.value || '';
+        document.querySelectorAll('.admin-prod-filter-pills .pill').forEach((btn) => {
+            const label = btn.textContent.toLowerCase();
+            const isMatch = (state.adminProdStatusFilter === 'all' && label === 'all')
+                || (state.adminProdStatusFilter === 'verified' && label.includes('verified') && !label.includes('unverified'))
+                || (state.adminProdStatusFilter === 'unverified' && label.includes('unverified'));
+            btn.classList.toggle('active', isMatch);
+        });
+        await loadAdminProductsList(q);
+        renderAdminProductsRows();
+    };
+
     let adminProdSearchTimer = null;
     window.onAdminProdSearch = function onAdminProdSearch(val) {
         clearTimeout(adminProdSearchTimer);
@@ -8079,6 +8132,11 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             params.set('select', '*');
             params.set('order', 'created_at.desc');
             params.set('limit', '50');
+            if (state.adminProdStatusFilter === 'verified') {
+                params.set('verified', 'eq.true');
+            } else if (state.adminProdStatusFilter === 'unverified') {
+                params.set('verified', 'eq.false');
+            }
             const clean = String(q || '').trim().replace(/[(),]/g, ' ');
             if (clean) {
                 params.set('or', `(name.ilike.*${clean}*,brand.ilike.*${clean}*,barcode.ilike.*${clean}*)`);

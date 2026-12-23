@@ -5378,3 +5378,39 @@ body.admin-page-active #profile-page-view {
         padding: 8px 11px;
     }
 }
+
+/* Admin Products Status Filter Toolbar */
+.admin-prod-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 14px;
+    flex-wrap: wrap;
+}
+
+.admin-prod-toolbar .form-control {
+    flex: 1 1 220px;
+    min-width: 0;
+}
+
+.admin-prod-filter-pills {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+@media (max-width: 600px) {
+    .admin-prod-toolbar {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 8px;
+    }
+    .admin-prod-filter-pills {
+        width: 100%;
+    }
+    .admin-prod-filter-pills .pill {
+        flex: 1;
+        text-align: center;
+    }
+}

@@ -13,7 +13,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&family=Outfit:wght@700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="styles.css?v=34" />
+    <link rel="stylesheet" href="styles.css?v=35" />
     <!-- Optional Camera Barcode Scanner (loads asynchronously; manual search works even offline/blocked) -->
     <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
 </head>
@@ -160,6 +160,11 @@
                 <button type="button" class="pill" data-cat="Household" onclick="selectCategory('Household', this)">Household</button>
             </div>
             <div class="toolbar-right">
+                <select id="status-filter-select" class="select-control" onchange="onCatalogStatusFilterChange(this.value)" aria-label="Filter verification status">
+                    <option value="all">All Status</option>
+                    <option value="verified">&#10003; Verified</option>
+                    <option value="unverified">Unverified</option>
+                </select>
                 <select id="sort-select" class="select-control" onchange="reloadProducts(true)" aria-label="Sort products">
                     <option value="created_at.desc">Newest</option>
                     <option value="name.asc">Name A&ndash;Z</option>
@@ -1265,6 +1270,6 @@
     <div class="toast-container" id="toast-container"></div>
 
     <script src="config.js?v=10"></script>
-    <script src="app.js?v=42"></script>
+    <script src="app.js?v=43"></script>
 </body>
 </html>

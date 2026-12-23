@@ -13,7 +13,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&family=Outfit:wght@700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="styles.css?v=30" />
+    <link rel="stylesheet" href="styles.css?v=32" />
     <!-- Optional Camera Barcode Scanner (loads asynchronously; manual search works even offline/blocked) -->
     <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
 </head>
@@ -165,7 +165,7 @@
                     <option value="name.asc">Name A&ndash;Z</option>
                     <option value="verified.desc">Verified</option>
                 </select>
-                <button type="button" class="btn btn-ghost btn-icon" onclick="refreshAll()" title="Refresh Catalog" aria-label="Refresh Catalog">
+                <button type="button" class="btn btn-ghost btn-icon" onclick="refreshAll(true)" title="Refresh Catalog" aria-label="Refresh Catalog">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
                 </button>
             </div>
@@ -1257,6 +1257,6 @@
     <div class="toast-container" id="toast-container"></div>
 
     <script src="config.js?v=10"></script>
-    <script src="app.js?v=35"></script>
+    <script src="app.js?v=38"></script>
 </body>
 </html>

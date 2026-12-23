@@ -65,10 +65,55 @@
             delay_ms: 450,
             open_in_new_tab: true
         },
+        audio_effects: {
+            enabled: true,
+            volume: 0.95,
+            tracks: {
+                page_refresh: { enabled: true, url: 'Sample music tracks/Hello mage raththaran yaluwane Chamara Ranawaka.mp3', label: 'Hello mage raththaran yaluwane Chamara Ranawaka.mp3' },
+                add_btn_click: { enabled: true, url: 'Sample music tracks/Tape eka dipan hutto.mp3', label: 'Tape eka dipan hutto.mp3' },
+                product_save: { enabled: true, url: 'Sample music tracks/මාව මරාගෙන කාපියව් sinhala meme sound sinhala comedy memes.mp3', label: 'මාව මරාගෙන කාපියව් sinhala meme sound sinhala comedy memes.mp3' },
+                product_edit_save: { enabled: true, url: 'Sample music tracks/Kalin kiyanna epai whotto Noise removed.mp3', label: 'Kalin kiyanna epai whotto Noise removed.mp3' },
+                popup_ad_open: { enabled: true, url: 'Sample music tracks/කැඩිච්ච ප්ලාස්ටික් පුටු වලට දෙනවා අලුත් බේසම් S.mp3', label: 'කැඩිච්ච ප්ලාස්ටික් පුටු වලට දෙනවා අලුත් බේසම් S.mp3' },
+                popup_ad_close: { enabled: true, url: 'Sample music tracks/Boru marisi danna epa.mp3', label: 'Boru marisi danna epa.mp3' },
+                product_detail_open: { enabled: true, url: 'Sample music tracks/Ubala tape kara ganin bn.mp3', label: 'Ubala tape kara ganin bn.mp3' },
+                scanner_open: { enabled: true, url: 'Sample music tracks/හුතෝ loud sound Sinhalamemesound.mp3', label: 'හුතෝ loud sound Sinhalamemesound.mp3' },
+                scanner_detect: { enabled: true, url: 'Sample music tracks/උඹ හෙන කැතයි යකෝ Uba hena kethai yako.mp3', label: 'උඹ හෙන කැතයි යකෝ Uba hena kethai yako.mp3' },
+                search_catalog: { enabled: true, url: 'Sample music tracks/Kalin kiyanna epai whotto Noise removed.mp3', label: 'Kalin kiyanna epai whotto Noise removed.mp3' },
+                page_navigate: { enabled: true, url: 'Sample music tracks/Ubala tape kara ganin bn.mp3', label: 'Ubala tape kara ganin bn.mp3' },
+                taxonomy_save: { enabled: true, url: 'Sample music tracks/Hello mage raththaran yaluwane Chamara Ranawaka.mp3', label: 'Hello mage raththaran yaluwane Chamara Ranawaka.mp3' },
+                report_submit: { enabled: true, url: 'Sample music tracks/Boru marisi danna epa.mp3', label: 'Boru marisi danna epa.mp3' },
+                auth_signin: { enabled: true, url: 'Sample music tracks/උඹ හෙන කැතයි යකෝ Uba hena kethai yako.mp3', label: 'උඹ හෙන කැතයි යකෝ Uba hena kethai yako.mp3' },
+                auth_signout: { enabled: true, url: 'Sample music tracks/Tape eka dipan hutto.mp3', label: 'Tape eka dipan hutto.mp3' },
+                theme_toggle: { enabled: true, url: 'Sample music tracks/කැඩිච්ච ප්ලාස්ටික් පුටු වලට දෙනවා අලුත් බේසම් S.mp3', label: 'කැඩිච්ච ප්ලාස්ටික් පුටු වලට දෙනවා අලුත් බේසම් S.mp3' },
+                copy_action: { enabled: true, url: 'Sample music tracks/මාව මරාගෙන කාපියව් sinhala meme sound sinhala comedy memes.mp3', label: 'මාව මරාගෙන කාපියව් sinhala meme sound sinhala comedy memes.mp3' },
+                action_error: { enabled: true, url: 'Sample music tracks/හුතෝ loud sound Sinhalamemesound.mp3', label: 'හුතෝ loud sound Sinhalamemesound.mp3' }
+            }
+        },
         custom_sections: [],
         custom_nav_links: [],
         custom_units: ['Pcs', 'Pack', 'Bottle', 'Box', 'g', 'kg', 'ml', 'L']
     };
+
+    const AUDIO_EVENTS_META = [
+        { key: 'page_refresh', label: 'Page Load / Website Refresh', desc: 'Plays when the website loads or refreshes' },
+        { key: 'add_btn_click', label: 'Add Product Button Click', desc: 'Plays when clicking "+ Add Product" / "+ Add"' },
+        { key: 'product_save', label: 'Product Saved (New)', desc: 'Plays after filling product details and saving a new product' },
+        { key: 'product_edit_save', label: 'Product Updated (Edit)', desc: 'Plays when saving edits to an existing product' },
+        { key: 'popup_ad_open', label: 'Popup Ad Opened', desc: 'Plays when the startup Popup Ad modal opens' },
+        { key: 'popup_ad_close', label: 'Popup Ad Closed', desc: 'Plays when closing the Popup Ad modal' },
+        { key: 'product_detail_open', label: 'Product Card Opened', desc: 'Plays when clicking a product card to view its details' },
+        { key: 'scanner_open', label: 'Camera Scanner Opened', desc: 'Plays when opening the barcode camera scanner' },
+        { key: 'scanner_detect', label: 'Barcode Scanned', desc: 'Plays when the camera scanner detects a barcode' },
+        { key: 'search_catalog', label: 'Search / Filter / Refresh', desc: 'Plays when searching, switching category pills, or refreshing catalog' },
+        { key: 'page_navigate', label: 'Brands / Profile Navigation', desc: 'Plays when opening Brands & Categories, Profile Page, or switching tabs' },
+        { key: 'taxonomy_save', label: 'Category / Brand Saved', desc: 'Plays when adding or updating a category or brand' },
+        { key: 'report_submit', label: 'Issue Report / Request Sent', desc: 'Plays when submitting a product correction report' },
+        { key: 'auth_signin', label: 'Sign In / Account Login', desc: 'Plays when signing in with Google or an account' },
+        { key: 'auth_signout', label: 'Sign Out', desc: 'Plays when signing out of an account' },
+        { key: 'theme_toggle', label: 'Theme Switch (Dark / Light)', desc: 'Plays when switching between Dark and Light mode' },
+        { key: 'copy_action', label: 'Copy Barcode / API Code', desc: 'Plays when copying a barcode or API code snippet' },
+        { key: 'action_error', label: 'Warning / Duplicate / Error', desc: 'Plays when a duplicate barcode or validation error occurs' }
+    ];
 
     const LEGACY_SERVICE_ALIASES = {
         category_add: 'category_manage',
@@ -257,6 +302,10 @@
         profileLoading: false,
         profileActivity: { products: [], categories: [], brands: [], requests: [] },
         popupAdShownThisLoad: false,
+        refreshAudioPlayedThisLoad: false,
+        audioDraft: null,
+        pendingAudioFiles: {},
+        pendingAudioPreviewUrls: {},
         popupAdTimer: null,
         popupAdPendingBlob: null,
         popupAdPendingExt: 'webp',
@@ -298,6 +347,7 @@
     window.toggleTheme = function toggleTheme() {
         const current = document.documentElement.getAttribute('data-theme') || 'dark';
         applyTheme(current === 'dark' ? 'light' : 'dark');
+        playEventAudio('theme_toggle');
     };
 
     // ================= SECURITY / SANITIZATION =================
@@ -331,6 +381,125 @@
         if (/^https?:\/\//i.test(s)) return s;
         if (/^brand-logos\/[a-z0-9._-]+\.(png|jpe?g|webp|svg)$/i.test(s)) return s;
         return '';
+    }
+
+    function safeAudioUrl(url, allowBlob = false) {
+        const s = String(url || '').trim();
+        if (!s) return '';
+        if (/^https?:\/\//i.test(s)) return s;
+        if (allowBlob && /^blob:/i.test(s)) return s;
+        if (s.includes('..') || /[<>"':]|^(?:javascript|data|vbscript):/i.test(s)) return '';
+        if (/\.(mp3|wav|ogg|webm|m4a|aac)(\?[a-z0-9_=&-]+)?$/i.test(s)) return s;
+        return '';
+    }
+
+    function toPlayableAudioSrc(safeUrl) {
+        const s = String(safeUrl || '').trim();
+        if (!s) return '';
+        if (/^(?:https?:|blob:)/i.test(s)) return s;
+        try { return encodeURI(decodeURI(s)); } catch (e) { return encodeURI(s); }
+    }
+
+    // ================= SOUND & MUSIC EFFECTS ENGINE (MP3 SUPPORT) =================
+    let activeSiteAudioEl = null;
+    let pendingRefreshAudioUnlock = false;
+    let audioUnlockBound = false;
+
+    function hasAnyConfiguredAudioTrack(tracksObj) {
+        if (!tracksObj || typeof tracksObj !== 'object') return false;
+        return Object.values(tracksObj).some((t) => t && safeAudioUrl(t.url || ''));
+    }
+
+    function getAudioEffectsConfig() {
+        const raw = (state.siteConfig && state.siteConfig.audio_effects) || {};
+        const volNum = Number(raw.volume);
+        const hasTracks = hasAnyConfiguredAudioTrack(raw.tracks);
+        const useDefaults = !raw._customized && !hasTracks;
+        return {
+            enabled: raw.enabled !== false,
+            volume: (useDefaults && (!Number.isFinite(volNum) || volNum === 0.7))
+                ? DEFAULT_SITE_CONFIG.audio_effects.volume
+                : (Number.isFinite(volNum) ? Math.min(1, Math.max(0, volNum)) : DEFAULT_SITE_CONFIG.audio_effects.volume),
+            tracks: hasTracks
+                ? raw.tracks
+                : (raw._customized ? {} : DEFAULT_SITE_CONFIG.audio_effects.tracks)
+        };
+    }
+
+    window.stopAllEventAudio = function stopAllEventAudio() {
+        pendingRefreshAudioUnlock = false;
+        if (activeSiteAudioEl) {
+            try {
+                activeSiteAudioEl.pause();
+                activeSiteAudioEl.currentTime = 0;
+            } catch (e) {}
+            activeSiteAudioEl = null;
+        }
+    };
+
+    function bindFirstGestureAudioUnlock() {
+        if (audioUnlockBound) return;
+        audioUnlockBound = true;
+        const onFirstGesture = () => {
+            audioUnlockBound = false;
+            document.removeEventListener('pointerdown', onFirstGesture, true);
+            document.removeEventListener('keydown', onFirstGesture, true);
+            if (pendingRefreshAudioUnlock) {
+                pendingRefreshAudioUnlock = false;
+                playEventAudio('page_refresh', { fromGestureUnlock: true });
+            }
+        };
+        document.addEventListener('pointerdown', onFirstGesture, true);
+        document.addEventListener('keydown', onFirstGesture, true);
+    }
+
+    function playEventAudio(eventKey, opts = {}) {
+        const cfg = getAudioEffectsConfig();
+        if (!opts.force && !cfg.enabled) return;
+
+        const trackCfg = (cfg.tracks && cfg.tracks[eventKey]) || {};
+        if (!opts.force && trackCfg.enabled === false) return;
+
+        const srcUrl = safeAudioUrl(opts.customUrl || trackCfg.url, Boolean(opts.force));
+        if (!srcUrl) return;
+
+        if (eventKey !== 'page_refresh' && !opts.fromGestureUnlock) {
+            pendingRefreshAudioUnlock = false;
+        }
+
+        try {
+            if (activeSiteAudioEl) {
+                activeSiteAudioEl.pause();
+                activeSiteAudioEl.currentTime = 0;
+            }
+            const audio = new Audio(toPlayableAudioSrc(srcUrl));
+            const vol = opts.volume !== undefined ? Number(opts.volume) : cfg.volume;
+            audio.volume = Number.isFinite(vol) ? Math.min(1, Math.max(0, vol)) : DEFAULT_SITE_CONFIG.audio_effects.volume;
+            activeSiteAudioEl = audio;
+            audio.addEventListener('ended', () => {
+                if (activeSiteAudioEl === audio) activeSiteAudioEl = null;
+            });
+            const p = audio.play();
+            if (p && typeof p.catch === 'function') {
+                p.catch((err) => {
+                    if (activeSiteAudioEl === audio) activeSiteAudioEl = null;
+                    if (eventKey === 'page_refresh' && !opts.fromGestureUnlock && err && err.name === 'NotAllowedError') {
+                        pendingRefreshAudioUnlock = true;
+                        bindFirstGestureAudioUnlock();
+                    }
+                });
+            }
+        } catch (e) {}
+    }
+
+    function tryPlayPageRefreshAudioOnce() {
+        if (state.refreshAudioPlayedThisLoad) return;
+        const cfg = getAudioEffectsConfig();
+        const t = cfg.tracks?.page_refresh;
+        if (cfg.enabled && t && t.enabled !== false && safeAudioUrl(t.url)) {
+            state.refreshAudioPlayedThisLoad = true;
+            playEventAudio('page_refresh');
+        }
     }
 
     function getBrandLogoUrl(brandName) {
@@ -372,6 +541,9 @@
             container.firstElementChild.remove();
         }
         const kind = type === 'error' ? 'error' : type === 'warn' ? 'warn' : 'success';
+        if (kind === 'error' || kind === 'warn') {
+            playEventAudio('action_error');
+        }
         const iconChar = kind === 'error' ? '✕' : kind === 'warn' ? '!' : '✓';
         const el = document.createElement('div');
         el.className = `toast ${kind === 'success' ? '' : kind}`;
@@ -432,6 +604,7 @@
     window.openModal = function openModal(id) {
         const el = document.getElementById(id);
         if (!el) return;
+        const wasOpen = el.classList.contains('open');
         const t = modalCloseTimers.get(el);
         if (t) {
             clearTimeout(t);
@@ -440,6 +613,9 @@
         el.classList.remove('closing');
         el.classList.add('open');
         syncModalBodyLock();
+        if (id === 'detail-modal' && !wasOpen) {
+            playEventAudio('product_detail_open');
+        }
     };
 
     window.closeModal = function closeModal(id) {
@@ -447,6 +623,7 @@
         if (!el) return;
         if (el.id === 'popup-ad-modal' && el.classList.contains('open')) {
             if (el.classList.contains('closing')) return;
+            playEventAudio('popup_ad_close');
             el.classList.add('closing');
             const t = setTimeout(() => {
                 el.classList.remove('open', 'closing');
@@ -525,7 +702,24 @@
             popup_ad: {
                 ...DEFAULT_SITE_CONFIG.popup_ad,
                 ...(src.popup_ad || {})
-            }
+            },
+            audio_effects: (() => {
+                const rawAudio = (src.audio_effects && typeof src.audio_effects === 'object') ? src.audio_effects : {};
+                const hasTracks = hasAnyConfiguredAudioTrack(rawAudio.tracks);
+                const isCustom = Boolean(rawAudio._customized);
+                const volNum = Number(rawAudio.volume);
+                const useDefaultVol = (!isCustom && !hasTracks && (!Number.isFinite(volNum) || volNum === 0.7));
+                return {
+                    _customized: isCustom,
+                    enabled: rawAudio.enabled !== false,
+                    volume: useDefaultVol
+                        ? DEFAULT_SITE_CONFIG.audio_effects.volume
+                        : (Number.isFinite(volNum) ? Math.min(1, Math.max(0, volNum)) : DEFAULT_SITE_CONFIG.audio_effects.volume),
+                    tracks: (hasTracks || isCustom)
+                        ? { ...(rawAudio.tracks || {}) }
+                        : { ...DEFAULT_SITE_CONFIG.audio_effects.tracks }
+                };
+            })()
         };
         if (!src.category_add_audience) {
             merged.category_add_audience = 'all';
@@ -1102,6 +1296,7 @@
         if (isBrand) populateBrandSelect(finalVal, `${prefix}-brand`);
         else populateCategorySelect(finalVal, `${prefix}-category`);
         toggleNewTaxonomyInput(kind, false, prefix);
+        if (!existing) playEventAudio('taxonomy_save');
         showToast(existing ? `Selected existing ${kind} "${finalVal}"` : `Added new ${kind} "${finalVal}"`);
         return finalVal;
     }
@@ -1126,13 +1321,16 @@
     window.handleBrandSelectChange = (val, prefix = 'f') => { if (val === '__ADD_NEW__') toggleNewTaxonomyInput('brand', true, prefix); };
     window.confirmNewBrand = (prefix = 'f') => confirmNewTaxonomy('brand', prefix);
 
-    window.refreshAll = function refreshAll() {
+    window.refreshAll = function refreshAll(playSound = false) {
         loadSiteConfigFromDB();
         loadStats();
         loadCategoriesFromDB();
         window.reloadProducts(true);
         if (isProfilePageOpen() && !state.profileLoading) {
             window.refreshProfilePageData();
+        }
+        if (playSound === true) {
+            playEventAudio('search_catalog');
         }
     };
 
@@ -1352,6 +1550,7 @@
         if (isSearchBarcodeCandidate(state.search)) {
             lookupAndOpenByBarcode(state.search, { promptIfNotFound: true, syncCatalog: false });
         }
+        playEventAudio('search_catalog');
     };
 
     window.clearSearch = function clearSearch() {
@@ -1365,6 +1564,7 @@
         state.search = '';
         document.getElementById('clear-search-btn').style.display = 'none';
         window.reloadProducts(true);
+        playEventAudio('search_catalog');
     };
 
     window.selectCategory = function selectCategory(cat, btnEl) {
@@ -1372,6 +1572,7 @@
         document.querySelectorAll('#category-pills .pill').forEach((el) => el.classList.remove('active'));
         if (btnEl) btnEl.classList.add('active');
         window.reloadProducts(true);
+        playEventAudio('search_catalog');
     };
 
     // ================= BARCODE SVG GENERATOR (REAL EAN-13 / EAN-8 / UPC-A / CODE 128) =================
@@ -2030,6 +2231,7 @@
                 window.openTaxonomyDetailModal(state.taxDetailState.kind, state.taxDetailState.name);
             }
             window.closeModal('edit-modal');
+            playEventAudio('product_edit_save');
             showToast(`Updated "${updatedProduct.name}"!`);
         } catch (err) {
             showToast(`Update failed: ${err.message}`, 'error');
@@ -2043,6 +2245,7 @@
         if (!state.selectedProduct) return;
         try {
             await navigator.clipboard.writeText(state.selectedProduct.barcode);
+            playEventAudio('copy_action');
             showToast(`Copied barcode ${state.selectedProduct.barcode}`);
         } catch (e) {
             showToast(`Barcode: ${state.selectedProduct.barcode}`);
@@ -2082,6 +2285,7 @@
                 })
             });
             window.closeModal('report-modal');
+            playEventAudio('report_submit');
             showToast('Thank you! Your correction report has been logged.');
             if (isProfilePageOpen()) {
                 window.refreshProfilePageData();
@@ -2114,6 +2318,7 @@
 
         const form = document.getElementById('add-product-form');
         if (form) form.reset();
+        playEventAudio('add_btn_click');
         document.getElementById('f-country').value = 'Sri Lanka';
         populateBrandSelect('', 'f-brand');
         populateCategorySelect('Grocery', 'f-category');
@@ -3617,6 +3822,7 @@
                 showToast(`Duplicate skipped: "${res.product?.name || check.barcode}" already registered.`, 'warn');
                 await window.checkBarcodeAvailability(check.barcode);
             } else if (res && res.ok) {
+                playEventAudio('product_save');
                 showToast(`Added "${payload.p_name}" to SL Product Facts!`);
                 window.closeModal('add-modal');
                 window.refreshAll();
@@ -3732,6 +3938,7 @@
         updateScannerTorchButton(false, false);
         updateScannerZoomUI(1);
         window.openModal('scanner-modal');
+        playEventAudio('scanner_open');
 
         const hint = document.getElementById('scanner-hint');
         if (typeof window.Html5Qrcode === 'undefined') {
@@ -3766,6 +3973,7 @@
             const onScanSuccess = (decodedText) => {
                 const clean = String(decodedText || '').trim();
                 if (!clean) return;
+                playEventAudio('scanner_detect');
                 window.closeScannerModal();
                 if (state.scannerTarget === 'form') {
                     const input = document.getElementById('f-barcode');
@@ -3875,6 +4083,7 @@
                 document.execCommand('copy');
                 document.body.removeChild(ta);
             }
+            playEventAudio('copy_action');
             showToast(`${label || 'Snippet'} copied to clipboard!`, 'success');
         } catch (err) {
             showToast('Unable to copy automatically. Please select and copy manually.', 'error');
@@ -4524,6 +4733,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                     });
                     await syncGoogleUserAndAdminAccess(userObj);
                     const name = userObj?.user_metadata?.full_name || userObj?.email || 'User';
+                    playEventAudio('auth_signin');
                     showToast(`Signed in as ${name}`);
                 }
             } catch (e) {
@@ -4593,6 +4803,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         if (state.selectedProduct && document.getElementById('detail-modal')?.classList.contains('open')) {
             renderProductDetailModal(state.selectedProduct);
         }
+        playEventAudio('auth_signout');
         showToast('Signed out successfully.');
     };
 
@@ -4714,6 +4925,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                 }
                 window.closeModal('auth-modal');
                 const who = res.user?.full_name || res.admin?.display_name || res.admin?.username || res.user?.email || 'User';
+                playEventAudio('auth_signin');
                 showToast(`Welcome back, ${who}!`);
             } else {
                 throw new Error((res && res.message) || 'Invalid username/email or password.');
@@ -4767,6 +4979,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                     renderProductDetailModal(state.selectedProduct);
                 }
                 window.closeModal('auth-modal');
+                playEventAudio('auth_signin');
                 showToast(`Account created! Welcome, ${res.user?.full_name || 'User'}`);
             } else {
                 throw new Error((res && res.message) || 'Could not create account.');
@@ -5127,6 +5340,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         document.body.classList.add('profile-page-active');
         document.getElementById('nav-auth-btn')?.classList.add('profile-active');
         setRouteHash(`#profile/${state.profileTab || 'uploaded'}`);
+        if (!isRestoringRoute) playEventAudio('page_navigate');
         window.scrollTo({ top: 0, behavior: 'instant' });
         renderProfilePage();
         await window.refreshProfilePageData();
@@ -5164,6 +5378,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
     window.switchProfileTab = function switchProfileTab(tabKey) {
         state.profileTab = tabKey || 'uploaded';
         setRouteHash(`#profile/${state.profileTab}`);
+        playEventAudio('page_navigate');
         renderProfilePage();
     };
 
@@ -5549,6 +5764,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         document.body.classList.add('brands-page-active');
         document.getElementById('nav-brands-btn')?.classList.add('active');
         setRouteHash(`#${state.directoryTab === 'categories' ? 'categories' : 'brands'}`);
+        if (!isRestoringRoute) playEventAudio('page_navigate');
         window.scrollTo({ top: 0, behavior: 'instant' });
         renderBrandsPageGrid();
         await loadCategoriesFromDB();
@@ -5578,6 +5794,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         state.directoryTab = tab === 'categories' ? 'categories' : 'brands';
         state.brandsPageFilter = 'all';
         setRouteHash(`#${state.directoryTab}`);
+        playEventAudio('page_navigate');
         const sEl = document.getElementById('brands-page-search');
         if (sEl) sEl.value = '';
         renderBrandsPageGrid();
@@ -5853,6 +6070,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
     async function loadSiteConfigFromDB() {
         const cfg = getConfig();
         applySiteConfigToDOM(true);
+        tryPlayPageRefreshAudioOnce();
         if (!cfg.isConfigured) return;
         try {
             const { data } = await supaFetch('/rest/v1/sl_site_config?id=eq.main&select=config&limit=1', {
@@ -5863,6 +6081,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                 state.siteConfig = mergeSiteConfig(data[0].config);
                 try { localStorage.setItem(LS_SITE_CONFIG_KEY, JSON.stringify(state.siteConfig)); } catch (e) {}
                 applySiteConfigToDOM(false);
+                tryPlayPageRefreshAudioOnce();
                 schedulePopupAdOnLoad();
             }
         } catch (e) {}
@@ -6078,6 +6297,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             if (state.popupAdShownThisLoad) return;
             if (renderAndOpenPopupAd(state.siteConfig.popup_ad)) {
                 state.popupAdShownThisLoad = true;
+                playEventAudio('popup_ad_open');
             }
         }, delayMs);
     }
@@ -6223,6 +6443,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             { key: 'products', label: 'Products & Reports', show: isSuper || hasAdminService('product_edit') || hasAdminService('product_delete') || hasAdminService('product_verify') || hasAdminService('reports_manage') },
             { key: 'customizer', label: 'Site Customizer', show: isSuper || hasAdminService('site_customize') },
             { key: 'popup_ad', label: 'Popup Ad', show: isSuper },
+            { key: 'sound_effects', label: 'Sound & Music', show: isSuper },
             { key: 'admins', label: 'Admin Users', show: isSuper || hasAdminService('manage_admins') },
             { key: 'security', label: 'Security & Logins', show: isSuper || (adm.has_password !== false && hasAdminService('admin_panel_access')) }
         ];
@@ -6262,6 +6483,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         if (tab === 'products') return renderAdminProductsPane(pane);
         if (tab === 'customizer') return renderAdminCustomizerPane(pane);
         if (tab === 'popup_ad') return renderAdminPopupAdPane(pane);
+        if (tab === 'sound_effects') return renderAdminSoundEffectsPane(pane);
         if (tab === 'admins') return renderAdminUsersPane(pane);
         if (tab === 'security') return renderAdminSecurityPane(pane);
     }
@@ -6351,6 +6573,13 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                                     <div class="admin-row-sub">${escapeHtml(c.popup_ad?.title || (c.popup_ad?.image_url ? 'Image Ad Configured' : 'No popup ad configured yet'))}</div>
                                 </div>
                                 <button type="button" class="btn btn-ghost btn-compact" onclick="switchAdminPanelTab('popup_ad')">Configure</button>
+                            </div>
+                            <div class="admin-row-card">
+                                <div class="admin-row-main">
+                                    <div class="admin-row-title">Sound &amp; Music Clips <span class="badge ${c.audio_effects?.enabled !== false ? 'badge-verified' : 'badge-source'}">${c.audio_effects?.enabled !== false ? 'ON' : 'OFF'}</span></div>
+                                    <div class="admin-row-sub">${AUDIO_EVENTS_META.filter((ev) => safeAudioUrl(c.audio_effects?.tracks?.[ev.key]?.url)).length} / ${AUDIO_EVENTS_META.length} MP3 tracks configured</div>
+                                </div>
+                                <button type="button" class="btn btn-ghost btn-compact" onclick="switchAdminPanelTab('sound_effects')">Configure</button>
                             </div>
                         ` : ''}
                     </div>
@@ -7272,6 +7501,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                 if (document.getElementById('taxonomy-detail-modal')?.classList.contains('open') && state.taxDetailState?.kind === kind) {
                     window.openTaxonomyDetailModal(kind, newName);
                 }
+                playEventAudio('taxonomy_save');
                 showToast(`${kind === 'category' ? 'Category' : 'Brand'} saved successfully!`);
             } else {
                 throw new Error((res && res.message) || 'Save failed');
@@ -8132,6 +8362,360 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             showToast(`Save failed: ${err.message}`, 'error');
         } finally {
             if (btn) { btn.disabled = false; btn.textContent = 'Save & Publish Popup Ad'; }
+        }
+    };
+
+    // ================= SUPER ADMIN SOUND & MUSIC CLIPS STUDIO =================
+    function buildAudioDraftFromConfig() {
+        const cur = getAudioEffectsConfig();
+        const tracks = {};
+        AUDIO_EVENTS_META.forEach((ev) => {
+            const existing = (cur.tracks && cur.tracks[ev.key]) || {};
+            tracks[ev.key] = {
+                enabled: existing.enabled !== false,
+                url: safeAudioUrl(existing.url || ''),
+                label: String(existing.label || '').trim()
+            };
+        });
+        return {
+            enabled: cur.enabled !== false,
+            volume: cur.volume,
+            tracks
+        };
+    }
+
+    function clearPendingAudioFile(eventKey) {
+        if (state.pendingAudioFiles) delete state.pendingAudioFiles[eventKey];
+        const prevBlobUrl = state.pendingAudioPreviewUrls && state.pendingAudioPreviewUrls[eventKey];
+        if (prevBlobUrl && prevBlobUrl.startsWith('blob:')) {
+            try { URL.revokeObjectURL(prevBlobUrl); } catch (e) {}
+        }
+        if (state.pendingAudioPreviewUrls) delete state.pendingAudioPreviewUrls[eventKey];
+    }
+
+    async function uploadAudioTrackFile(eventKey, file) {
+        const cfg = getConfig();
+        const safeKey = String(eventKey || 'clip').replace(/[^a-z0-9_-]/gi, '_').toLowerCase();
+        const rawExt = (String(file.name || '').split('.').pop() || 'mp3').toLowerCase().replace(/[^a-z0-9]/g, '');
+        const ext = ['mp3', 'wav', 'ogg', 'webm', 'm4a', 'aac'].includes(rawExt) ? rawExt : 'mp3';
+        const objectPath = `${safeKey}_${Date.now()}.${ext}`;
+        const uploadUrl = `${cfg.SUPABASE_URL}/storage/v1/object/site-audio/${objectPath}`;
+        const mime = file.type && file.type.startsWith('audio/') ? file.type : (ext === 'mp3' ? 'audio/mpeg' : `audio/${ext}`);
+
+        const resp = await fetch(uploadUrl, {
+            method: 'POST',
+            headers: {
+                apikey: cfg.SUPABASE_ANON_KEY,
+                Authorization: `Bearer ${cfg.SUPABASE_ANON_KEY}`,
+                'Content-Type': mime,
+                'x-upsert': 'false'
+            },
+            body: file
+        });
+        if (!resp.ok) {
+            const txt = await resp.text();
+            if (resp.status === 404 || /bucket/i.test(txt)) {
+                throw new Error('Supabase "site-audio" storage bucket not found. Run updated sl-product-facts/supabase-admin-auth.sql in Supabase SQL Editor first.');
+            }
+            throw new Error(`Audio upload failed (${resp.status}): ${txt}`);
+        }
+        return `${cfg.SUPABASE_URL}/storage/v1/object/public/site-audio/${objectPath}`;
+    }
+
+    function renderAdminSoundEffectsPane(pane) {
+        if (!state.adminSession?.admin?.is_super_admin) {
+            pane.innerHTML = '<div class="admin-card-box">Only Super Admin can manage sound &amp; music tracks.</div>';
+            return;
+        }
+        if (!state.audioDraft) {
+            state.audioDraft = buildAudioDraftFromConfig();
+        }
+        const draft = state.audioDraft;
+        const volPct = Math.round((Number(draft.volume) || 0) * 100);
+        const configuredCount = AUDIO_EVENTS_META.filter((ev) => {
+            const t = draft.tracks[ev.key] || {};
+            return Boolean(safeAudioUrl(t.url, true) || state.pendingAudioPreviewUrls[ev.key]);
+        }).length;
+
+        pane.innerHTML = `
+            <div class="admin-pane-enter">
+                <div class="admin-section-head">
+                    <div>
+                        <h3>Sound &amp; Music Clips Studio (MP3)</h3>
+                        <p>Configure individual MP3 audio clips for every website action. Turn all tracks ON/OFF together or manage each track separately.</p>
+                    </div>
+                    <div class="audio-head-actions">
+                        <button type="button" class="btn btn-ghost btn-compact" onclick="stopAllEventAudio()">Stop Audio</button>
+                        <button type="button" class="btn btn-primary btn-compact" onclick="saveAudioEffectsForm()">Save All Sound Settings</button>
+                    </div>
+                </div>
+
+                <form onsubmit="saveAudioEffectsForm(event)" class="admin-list-stack">
+                    <div class="admin-card-box">
+                        <div class="audio-master-head">
+                            <h4>Master Audio Controls (${configuredCount} / ${AUDIO_EVENTS_META.length} Tracks Set)</h4>
+                            <div class="audio-bulk-btns">
+                                <button type="button" class="btn btn-ghost btn-compact" onclick="toggleAllAudioTracksInDraft(true)">All Tracks ON</button>
+                                <button type="button" class="btn btn-ghost btn-compact" onclick="toggleAllAudioTracksInDraft(false)">All Tracks OFF</button>
+                                <button type="button" class="btn btn-ghost btn-compact" onclick="loadSampleAudioTracksToDraft()">Load Sample Tracks</button>
+                            </div>
+                        </div>
+
+                        <label class="admin-switch-row" for="audio-master-enabled" style="margin-bottom:12px;">
+                            <span>
+                                <strong>Enable Website Sound &amp; Music Clips</strong>
+                                <small>Master switch to turn ALL sound &amp; music tracks ON or OFF at once across the entire website</small>
+                            </span>
+                            <span class="sl-switch">
+                                <input type="checkbox" id="audio-master-enabled" ${draft.enabled !== false ? 'checked' : ''} onchange="onMasterAudioToggle(this.checked)" />
+                                <span class="sl-switch-slider"></span>
+                            </span>
+                        </label>
+
+                        <div class="audio-volume-row">
+                            <label for="audio-master-volume"><strong>Master Volume:</strong> <span id="audio-master-vol-label">${volPct}%</span></label>
+                            <input type="range" id="audio-master-volume" class="audio-vol-slider" min="0" max="100" step="5" value="${volPct}" oninput="onMasterAudioVolumeChange(this.value)" />
+                        </div>
+                    </div>
+
+                    <div class="admin-card-box">
+                        <h4>Action Music Tracks (MP3 / WAV / OGG / M4A)</h4>
+                        <div class="audio-tracks-grid">
+                            ${AUDIO_EVENTS_META.map((ev) => {
+                                const tr = draft.tracks[ev.key] || { enabled: true, url: '', label: '' };
+                                const previewSrc = state.pendingAudioPreviewUrls[ev.key] || safeAudioUrl(tr.url, true);
+                                const hasTrack = Boolean(previewSrc);
+                                const trackLabel = tr.label || (hasTrack ? 'Custom Audio Track' : 'No track assigned');
+                                const statusBadge = !hasTrack
+                                    ? '<span class="badge badge-source">No MP3</span>'
+                                    : (tr.enabled !== false
+                                        ? '<span class="badge badge-verified">ON</span>'
+                                        : '<span class="badge badge-source">OFF</span>');
+                                return `
+                                    <div class="audio-track-card ${hasTrack ? 'has-track' : ''}" id="audio-card-${ev.key}">
+                                        <div class="audio-track-top">
+                                            <div class="audio-track-info">
+                                                <div class="audio-track-title-row">
+                                                    <strong>${escapeHtml(ev.label)}</strong>
+                                                    ${statusBadge}
+                                                </div>
+                                                <small>${escapeHtml(ev.desc)}</small>
+                                            </div>
+                                            <label class="sl-switch" title="Turn this track ON / OFF">
+                                                <input type="checkbox" ${tr.enabled !== false ? 'checked' : ''} onchange="onSingleAudioTrackToggle('${ev.key}', this.checked)" />
+                                                <span class="sl-switch-slider"></span>
+                                            </label>
+                                        </div>
+
+                                        <div class="audio-track-file-bar">
+                                            <span class="audio-track-filename" title="${escapeHtml(trackLabel)}">${hasTrack ? '&#9835; ' : ''}${escapeHtml(trackLabel)}</span>
+                                            ${hasTrack ? `
+                                                <button type="button" class="btn btn-ghost btn-compact" onclick="previewAdminAudioTrack('${ev.key}')">&#9654; Play</button>
+                                            ` : ''}
+                                        </div>
+
+                                        ${hasTrack ? `
+                                            <audio class="audio-native-player" controls preload="none" src="${escapeHtml(toPlayableAudioSrc(previewSrc))}"></audio>
+                                        ` : ''}
+
+                                        <div class="audio-track-controls">
+                                            <label for="audio-file-${ev.key}" class="btn btn-primary btn-compact" style="margin:0; cursor:pointer;">
+                                                ${hasTrack ? 'Replace MP3' : '+ Add MP3'}
+                                            </label>
+                                            <input type="file" id="audio-file-${ev.key}" accept=".mp3,audio/mpeg,audio/mp3,audio/wav,audio/ogg,audio/webm,audio/mp4,audio/aac,.wav,.ogg,.m4a" style="display:none;" onchange="handleAdminAudioFileSelected('${ev.key}', this)" />
+                                            ${hasTrack ? `
+                                                <button type="button" class="btn btn-danger-soft btn-compact" onclick="removeAdminAudioTrack('${ev.key}')">Remove</button>
+                                            ` : ''}
+                                        </div>
+
+                                        <div class="audio-track-url-row">
+                                            <input type="text" class="form-control audio-url-input" placeholder="Or paste MP3 URL (https://... or audio/clip.mp3)" value="${escapeHtml(tr.url || '')}" oninput="onAdminAudioUrlInput('${ev.key}', this.value)" onchange="renderAdminSoundEffectsPane(document.getElementById('admin-main-pane'))" />
+                                        </div>
+                                    </div>
+                                `;
+                            }).join('')}
+                        </div>
+                    </div>
+
+                    <div class="popup-ad-admin-footer">
+                        <button type="button" class="btn btn-ghost" onclick="resetAudioDraftFromSaved()">Discard Unsaved Changes</button>
+                        <button type="submit" class="btn btn-primary" id="save-audio-effects-btn">Save &amp; Publish Sound Settings</button>
+                    </div>
+                </form>
+            </div>
+        `;
+    }
+
+    window.renderAdminSoundEffectsPane = renderAdminSoundEffectsPane;
+
+    window.onMasterAudioToggle = function onMasterAudioToggle(checked) {
+        if (!state.audioDraft) state.audioDraft = buildAudioDraftFromConfig();
+        state.audioDraft.enabled = Boolean(checked);
+    };
+
+    window.onMasterAudioVolumeChange = function onMasterAudioVolumeChange(val) {
+        if (!state.audioDraft) state.audioDraft = buildAudioDraftFromConfig();
+        const pct = Math.min(100, Math.max(0, Number(val) || 0));
+        state.audioDraft.volume = Number((pct / 100).toFixed(2));
+        const lbl = document.getElementById('audio-master-vol-label');
+        if (lbl) lbl.textContent = `${pct}%`;
+    };
+
+    window.onSingleAudioTrackToggle = function onSingleAudioTrackToggle(eventKey, checked) {
+        if (!state.audioDraft) state.audioDraft = buildAudioDraftFromConfig();
+        if (!state.audioDraft.tracks[eventKey]) state.audioDraft.tracks[eventKey] = { enabled: true, url: '', label: '' };
+        state.audioDraft.tracks[eventKey].enabled = Boolean(checked);
+        renderAdminSoundEffectsPane(document.getElementById('admin-main-pane'));
+    };
+
+    window.toggleAllAudioTracksInDraft = function toggleAllAudioTracksInDraft(enableAll) {
+        if (!state.audioDraft) state.audioDraft = buildAudioDraftFromConfig();
+        state.audioDraft.enabled = Boolean(enableAll);
+        AUDIO_EVENTS_META.forEach((ev) => {
+            if (!state.audioDraft.tracks[ev.key]) state.audioDraft.tracks[ev.key] = { enabled: Boolean(enableAll), url: '', label: '' };
+            state.audioDraft.tracks[ev.key].enabled = Boolean(enableAll);
+        });
+        renderAdminSoundEffectsPane(document.getElementById('admin-main-pane'));
+        showToast(enableAll ? 'All tracks switched ON (click Save to publish).' : 'All tracks switched OFF (click Save to publish).');
+    };
+
+    window.handleAdminAudioFileSelected = function handleAdminAudioFileSelected(eventKey, inp) {
+        const file = inp?.files?.[0];
+        if (!file) return;
+        if (file.size > 5 * 1024 * 1024) {
+            showToast('Audio file must be 5 MB or smaller.', 'error');
+            if (inp) inp.value = '';
+            return;
+        }
+        if (!state.audioDraft) state.audioDraft = buildAudioDraftFromConfig();
+        clearPendingAudioFile(eventKey);
+        const blobUrl = URL.createObjectURL(file);
+        state.pendingAudioFiles[eventKey] = file;
+        state.pendingAudioPreviewUrls[eventKey] = blobUrl;
+        if (!state.audioDraft.tracks[eventKey]) state.audioDraft.tracks[eventKey] = { enabled: true, url: '', label: '' };
+        state.audioDraft.tracks[eventKey].label = file.name;
+        state.audioDraft.tracks[eventKey].enabled = true;
+        renderAdminSoundEffectsPane(document.getElementById('admin-main-pane'));
+        showToast(`Loaded "${file.name}" — preview or click Save to publish.`);
+    };
+
+    window.onAdminAudioUrlInput = function onAdminAudioUrlInput(eventKey, val) {
+        if (!state.audioDraft) state.audioDraft = buildAudioDraftFromConfig();
+        clearPendingAudioFile(eventKey);
+        const trimmed = String(val || '').trim();
+        if (!state.audioDraft.tracks[eventKey]) state.audioDraft.tracks[eventKey] = { enabled: true, url: '', label: '' };
+        state.audioDraft.tracks[eventKey].url = trimmed;
+        if (!trimmed) {
+            state.audioDraft.tracks[eventKey].label = '';
+        } else if (!state.audioDraft.tracks[eventKey].label) {
+            state.audioDraft.tracks[eventKey].label = trimmed.split('/').pop().split('?')[0] || 'Audio URL';
+        }
+    };
+
+    window.removeAdminAudioTrack = function removeAdminAudioTrack(eventKey) {
+        if (!state.audioDraft) state.audioDraft = buildAudioDraftFromConfig();
+        window.stopAllEventAudio();
+        clearPendingAudioFile(eventKey);
+        state.audioDraft.tracks[eventKey] = {
+            enabled: state.audioDraft.tracks[eventKey]?.enabled !== false,
+            url: '',
+            label: ''
+        };
+        renderAdminSoundEffectsPane(document.getElementById('admin-main-pane'));
+        showToast('Audio track removed from draft. Click Save to apply.');
+    };
+
+    window.previewAdminAudioTrack = function previewAdminAudioTrack(eventKey) {
+        if (!state.audioDraft) state.audioDraft = buildAudioDraftFromConfig();
+        const tr = state.audioDraft.tracks[eventKey] || {};
+        const src = state.pendingAudioPreviewUrls[eventKey] || safeAudioUrl(tr.url, true);
+        if (!src) {
+            showToast('No audio track set for this event yet.', 'warn');
+            return;
+        }
+        playEventAudio(eventKey, { force: true, customUrl: src, volume: state.audioDraft.volume });
+    };
+
+    window.resetAudioDraftFromSaved = function resetAudioDraftFromSaved() {
+        window.stopAllEventAudio();
+        Object.keys(state.pendingAudioPreviewUrls || {}).forEach(clearPendingAudioFile);
+        state.audioDraft = buildAudioDraftFromConfig();
+        renderAdminSoundEffectsPane(document.getElementById('admin-main-pane'));
+        showToast('Reverted unsaved audio changes.');
+    };
+
+    window.loadSampleAudioTracksToDraft = function loadSampleAudioTracksToDraft() {
+        window.stopAllEventAudio();
+        Object.keys(state.pendingAudioPreviewUrls || {}).forEach(clearPendingAudioFile);
+        const sampleTracks = {};
+        AUDIO_EVENTS_META.forEach((ev) => {
+            const def = DEFAULT_SITE_CONFIG.audio_effects.tracks[ev.key] || {};
+            sampleTracks[ev.key] = {
+                enabled: true,
+                url: def.url || '',
+                label: def.label || ''
+            };
+        });
+        state.audioDraft = {
+            enabled: true,
+            volume: DEFAULT_SITE_CONFIG.audio_effects.volume,
+            tracks: sampleTracks
+        };
+        renderAdminSoundEffectsPane(document.getElementById('admin-main-pane'));
+        showToast('Loaded all 18 shuffled sample MP3 tracks! Click Save & Publish to apply.');
+    };
+
+    window.saveAudioEffectsForm = async function saveAudioEffectsForm(e) {
+        if (e) e.preventDefault();
+        if (!state.adminSession?.admin?.is_super_admin) {
+            showToast('Only Super Admin can save website sound & music tracks.', 'warn');
+            return;
+        }
+        if (!state.audioDraft) state.audioDraft = buildAudioDraftFromConfig();
+        const btn = document.getElementById('save-audio-effects-btn');
+        if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+
+        try {
+            const pendingKeys = Object.keys(state.pendingAudioFiles || {});
+            for (let i = 0; i < pendingKeys.length; i++) {
+                const k = pendingKeys[i];
+                const file = state.pendingAudioFiles[k];
+                if (!file) continue;
+                if (btn) btn.textContent = `Uploading (${i + 1}/${pendingKeys.length})...`;
+                const publicUrl = await uploadAudioTrackFile(k, file);
+                if (!state.audioDraft.tracks[k]) state.audioDraft.tracks[k] = { enabled: true, url: '', label: '' };
+                state.audioDraft.tracks[k].url = publicUrl;
+                state.audioDraft.tracks[k].label = file.name;
+                clearPendingAudioFile(k);
+            }
+
+            const cleanTracks = {};
+            AUDIO_EVENTS_META.forEach((ev) => {
+                const t = state.audioDraft.tracks[ev.key] || {};
+                const cleanUrl = safeAudioUrl(t.url || '');
+                cleanTracks[ev.key] = {
+                    enabled: t.enabled !== false,
+                    url: cleanUrl,
+                    label: cleanUrl ? String(t.label || '').trim() : ''
+                };
+            });
+
+            const payload = {
+                _customized: true,
+                enabled: state.audioDraft.enabled !== false,
+                volume: Number.isFinite(Number(state.audioDraft.volume))
+                    ? Math.min(1, Math.max(0, Number(state.audioDraft.volume)))
+                    : DEFAULT_SITE_CONFIG.audio_effects.volume,
+                tracks: cleanTracks
+            };
+            await saveSiteConfigPatch({ audio_effects: payload });
+            state.audioDraft = buildAudioDraftFromConfig();
+            renderAdminSoundEffectsPane(document.getElementById('admin-main-pane'));
+            showToast('Sound & Music settings saved globally!');
+        } catch (err) {
+            showToast(`Save failed: ${err.message}`, 'error');
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = 'Save & Publish Sound Settings'; }
         }
     };
 

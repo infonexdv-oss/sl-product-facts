@@ -13,12 +13,16 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&family=Outfit:wght@700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="styles.css?v=37" />
+    <link rel="stylesheet" href="styles.css?v=40" />
     <!-- Optional Camera Barcode Scanner (loads asynchronously; manual search works even offline/blocked) -->
     <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
 </head>
 <body>
     <div class="bg-mesh" aria-hidden="true"></div>
+    <canvas id="festival-canvas" aria-hidden="true"></canvas>
+
+    <!-- Festival Greeting Ribbon (Managed from Super Admin Festival Themes) -->
+    <div id="site-festival-banner" class="festival-banner" style="display: none;"></div>
 
     <!-- Announcement Banner (Managed from Admin Panel) -->
     <div id="site-announcement-bar" class="announcement-bar" style="display: none;"></div>
@@ -1272,6 +1276,6 @@
     <div class="toast-container" id="toast-container"></div>
 
     <script src="config.js?v=10"></script>
-    <script src="app.js?v=45"></script>
+    <script src="app.js?v=48"></script>
 </body>
 </html>

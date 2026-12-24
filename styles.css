@@ -5652,3 +5652,392 @@ body.admin-page-active #profile-page-view {
         justify-content: center;
     }
 }
+
+/* ================= FESTIVAL THEMES CANVAS, BANNER & ADMIN STUDIO ================= */
+#festival-canvas {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 85;
+    display: none;
+}
+
+.festival-banner {
+    position: relative;
+    z-index: 54;
+    padding: 7px 16px;
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    animation: slSlideDownIn 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.festival-banner-inner {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+    max-width: 100%;
+}
+
+.festival-banner-item {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    line-height: 1.35;
+    min-width: 0;
+}
+
+.festival-banner-sep {
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: currentColor;
+    opacity: 0.45;
+}
+
+.festival-svg-icon {
+    display: inline-block;
+    flex-shrink: 0;
+    filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.25));
+}
+
+.festival-head-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.festival-sub-toggles {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    gap: 10px;
+}
+
+.festival-sliders-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 14px;
+}
+
+.festival-slider-item {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 11px 13px;
+    border-radius: 12px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+}
+
+.festival-slider-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.festival-slider-head label {
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.festival-slider-badge {
+    font-family: var(--font-mono);
+    font-size: 0.76rem;
+    font-weight: 800;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(16, 185, 129, 0.16);
+    color: var(--accent-emerald-bright);
+    border: 1px solid rgba(16, 185, 129, 0.35);
+}
+
+.festival-range {
+    width: 100%;
+    accent-color: var(--accent-emerald);
+    cursor: pointer;
+    height: 6px;
+}
+
+.festival-cards-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 12px;
+}
+
+.festival-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 13px 14px;
+    border-radius: 14px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+    transition: border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
+}
+
+.festival-card.is-active {
+    border-color: var(--ft-accent, var(--accent-emerald));
+    background: rgba(16, 185, 129, 0.08);
+    box-shadow: 0 8px 24px -12px var(--ft-accent, rgba(16, 185, 129, 0.45));
+}
+
+.festival-card-top {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.festival-card-icon {
+    width: 40px;
+    height: 40px;
+    border-radius: 11px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.35rem;
+    background: rgba(15, 23, 42, 0.45);
+    border: 1px solid var(--border-subtle);
+    flex-shrink: 0;
+}
+
+[data-theme="light"] .festival-card-icon {
+    background: rgba(15, 23, 42, 0.06);
+}
+
+.festival-card-titles {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.festival-card-name {
+    font-size: 0.9rem;
+    font-weight: 800;
+    color: var(--text-primary);
+    line-height: 1.25;
+}
+
+.festival-card-local {
+    font-size: 0.74rem;
+    color: var(--text-secondary);
+    margin-top: 2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.festival-card-desc {
+    margin: 0;
+    font-size: 0.77rem;
+    color: var(--text-secondary);
+    line-height: 1.45;
+    flex: 1;
+}
+
+.festival-card-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border-subtle);
+}
+
+@media (max-width: 600px) {
+    .festival-banner {
+        padding: 7px 12px;
+        font-size: 0.76rem;
+    }
+    .festival-banner-inner {
+        gap: 6px 10px;
+    }
+    .festival-banner-sep {
+        display: none;
+    }
+    .festival-head-actions {
+        width: 100%;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .festival-head-actions .btn:last-child {
+        grid-column: 1 / -1;
+    }
+    .festival-head-actions .btn {
+        width: 100%;
+        justify-content: center;
+        min-height: 38px;
+    }
+    .festival-sub-toggles,
+    .festival-sliders-grid,
+    .festival-cards-grid {
+        grid-template-columns: 1fr;
+    }
+    .festival-slider-item {
+        padding: 12px;
+    }
+    .festival-range {
+        height: 24px;
+    }
+    .festival-card {
+        padding: 12px;
+    }
+    .festival-card-foot {
+        flex-wrap: wrap;
+    }
+}
+
+@media (max-width: 380px) {
+    .festival-head-actions {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* Custom Festival Uploaded PNG/Icon Particles Grid */
+.festival-custom-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.festival-custom-controls-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.festival-custom-dir-select {
+    flex: 1 1 200px;
+    min-width: 0;
+}
+
+.festival-custom-url-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.festival-custom-url-row .form-control {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.festival-custom-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(86px, 1fr));
+    gap: 10px;
+}
+
+.festival-custom-tile {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 6px;
+    border-radius: 12px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+}
+
+.festival-custom-thumb {
+    width: 54px;
+    height: 54px;
+    border-radius: 9px;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background-image: linear-gradient(45deg, rgba(148, 163, 184, 0.14) 25%, transparent 25%),
+                      linear-gradient(-45deg, rgba(148, 163, 184, 0.14) 25%, transparent 25%),
+                      linear-gradient(45deg, transparent 75%, rgba(148, 163, 184, 0.14) 75%),
+                      linear-gradient(-45deg, transparent 75%, rgba(148, 163, 184, 0.14) 75%);
+    background-size: 12px 12px;
+    background-position: 0 0, 0 6px, 6px -6px, -6px 0;
+}
+
+.festival-custom-thumb img {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+}
+
+.festival-custom-label {
+    width: 100%;
+    font-size: 0.68rem;
+    color: var(--text-secondary);
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.festival-custom-remove {
+    position: absolute;
+    top: -6px;
+    right: -6px;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    border: 1px solid rgba(239, 68, 68, 0.55);
+    background: #dc2626;
+    color: #fff;
+    font-size: 0.9rem;
+    font-weight: 800;
+    line-height: 1;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.festival-custom-empty {
+    padding: 14px;
+    border-radius: 12px;
+    border: 1px dashed var(--border-subtle);
+    text-align: center;
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+}
+
+@media (max-width: 600px) {
+    .festival-custom-controls-row {
+        flex-direction: column;
+        align-items: stretch;
+    }
+    .festival-custom-controls-row .btn,
+    .festival-custom-controls-row label.btn,
+    .festival-custom-dir-select {
+        width: 100%;
+        justify-content: center;
+        flex: none;
+    }
+    .festival-custom-url-row {
+        flex-wrap: wrap;
+    }
+    .festival-custom-url-row .form-control {
+        font-size: 16px !important;
+    }
+    .festival-custom-url-row .btn {
+        width: 100%;
+        justify-content: center;
+    }
+    .festival-custom-grid {
+        grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+    }
+}

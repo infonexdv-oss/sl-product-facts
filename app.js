@@ -70,6 +70,23 @@
             open_in_new_tab: true
         },
         popup_ads: null,
+        festival_themes: {
+            enabled: false,
+            active_themes: [],
+            custom_enabled: false,
+            custom_direction: 'down',
+            custom_spin: true,
+            custom_greeting: '',
+            custom_images: [],
+            thickness: 1.0,
+            speed: 1.0,
+            density: 55,
+            opacity: 85,
+            wind: 45,
+            show_banner: true,
+            over_modals: false,
+            mobile_enabled: true
+        },
         audio_effects: {
             enabled: true,
             volume: 0.95,
@@ -325,7 +342,9 @@
         popupAdEditingId: null,
         popupAdCatalogProducts: [],
         popupAdCtaMode: 'url',
-        popupAdNextTimer: null
+        popupAdNextTimer: null,
+        festivalDraft: null,
+        pendingFestivalCustomFiles: {}
     };
 
     // ================= CONFIG & THEME HELPERS =================
@@ -739,6 +758,39 @@
                     String(leg.cta_product_barcode || '').trim()
                 );
                 return hasLegContent ? [normalizeSinglePopupAd({ ...leg, id: leg.id || 'ad_1', order: 1 }, 0)] : null;
+            })(),
+            festival_themes: (() => {
+                const rawFt = (src.festival_themes && typeof src.festival_themes === 'object') ? src.festival_themes : {};
+                const clampNum = (v, min, max, fallback) => {
+                    const n = Number(v);
+                    return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
+                };
+                const rawImgs = Array.isArray(rawFt.custom_images) ? rawFt.custom_images : [];
+                const cleanImgs = rawImgs
+                    .map((item, idx) => ({
+                        id: String(item?.id || `cimg_${idx + 1}`),
+                        url: safeImageUrl(item?.url),
+                        label: String(item?.label || '').trim()
+                    }))
+                    .filter((item) => Boolean(item.url));
+                const dirRaw = String(rawFt.custom_direction || 'down');
+                return {
+                    enabled: Boolean(rawFt.enabled),
+                    active_themes: Array.isArray(rawFt.active_themes) ? rawFt.active_themes.filter(Boolean) : [],
+                    custom_enabled: Boolean(rawFt.custom_enabled),
+                    custom_direction: (dirRaw === 'up' || dirRaw === 'mix') ? dirRaw : 'down',
+                    custom_spin: rawFt.custom_spin !== false,
+                    custom_greeting: String(rawFt.custom_greeting || '').trim(),
+                    custom_images: cleanImgs,
+                    thickness: clampNum(rawFt.thickness, 0.4, 2.6, 1.0),
+                    speed: clampNum(rawFt.speed, 0.25, 3.0, 1.0),
+                    density: clampNum(rawFt.density, 10, 100, 55),
+                    opacity: clampNum(rawFt.opacity, 15, 100, 85),
+                    wind: clampNum(rawFt.wind, 0, 100, 45),
+                    show_banner: rawFt.show_banner !== false,
+                    over_modals: Boolean(rawFt.over_modals),
+                    mobile_enabled: rawFt.mobile_enabled !== false
+                };
             })(),
             audio_effects: (() => {
                 const rawAudio = (src.audio_effects && typeof src.audio_effects === 'object') ? src.audio_effects : {};
@@ -4167,7 +4219,7 @@
         const cfg = getConfig();
         const objectPath = `${barcode}_${Date.now()}.${ext}`;
         const uploadUrl = `${cfg.SUPABASE_URL}/storage/v1/object/${cfg.STORAGE_BUCKET}/${objectPath}`;
-        const mime = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : ext === 'svg' ? 'image/svg+xml' : 'image/jpeg';
+        const mime = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : ext === 'svg' ? 'image/svg+xml' : ext === 'gif' ? 'image/gif' : 'image/jpeg';
 
         const resp = await fetch(uploadUrl, {
             method: 'POST',
@@ -6677,6 +6729,9 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         toggleDisp('theme-toggle-btn', c.show_theme_toggle !== false);
         toggleDisp('search-scan-btn', c.show_scanner !== false);
 
+        // Festival Themes Canvas & Greeting Banner
+        syncFestivalThemeEngine(c.festival_themes);
+
         // Announcement Banner
         const annBar = document.getElementById('site-announcement-bar');
         if (annBar) {
@@ -7052,6 +7107,16 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         document.body.classList.remove('admin-page-active');
         const page = document.getElementById('admin-panel-page');
         if (page) page.style.display = 'none';
+        if (state.festivalDraft) {
+            Object.values(state.pendingFestivalCustomFiles || {}).forEach((item) => {
+                if (item?.previewUrl && item.previewUrl.startsWith('blob:')) {
+                    try { URL.revokeObjectURL(item.previewUrl); } catch (e) {}
+                }
+            });
+            state.pendingFestivalCustomFiles = {};
+            state.festivalDraft = null;
+            syncFestivalThemeEngine(state.siteConfig?.festival_themes);
+        }
         if (!skipHash && window.location.hash.toLowerCase().startsWith('#admin')) {
             setRouteHash('');
         }
@@ -7105,6 +7170,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             { key: 'products', label: 'Products & Reports', show: isSuper || hasAdminService('product_edit') || hasAdminService('product_delete') || hasAdminService('product_verify') || hasAdminService('reports_manage') },
             { key: 'customizer', label: 'Site Customizer', show: isSuper || hasAdminService('site_customize') },
             { key: 'popup_ad', label: 'Popup Ad', show: isSuper },
+            { key: 'festival_themes', label: 'Festival Themes', show: isSuper },
             { key: 'sound_effects', label: 'Sound & Music', show: isSuper },
             { key: 'admins', label: 'Admin Users', show: isSuper || hasAdminService('manage_admins') },
             { key: 'security', label: 'Security & Logins', show: isSuper || (adm.has_password !== false && hasAdminService('admin_panel_access')) }
@@ -7145,6 +7211,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         if (tab === 'products') return renderAdminProductsPane(pane);
         if (tab === 'customizer') return renderAdminCustomizerPane(pane);
         if (tab === 'popup_ad') return renderAdminPopupAdPane(pane);
+        if (tab === 'festival_themes') return renderAdminFestivalThemesPane(pane);
         if (tab === 'sound_effects') return renderAdminSoundEffectsPane(pane);
         if (tab === 'admins') return renderAdminUsersPane(pane);
         if (tab === 'security') return renderAdminSecurityPane(pane);
@@ -7241,6 +7308,22 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                                 <button type="button" class="btn btn-ghost btn-compact" onclick="switchAdminPanelTab('popup_ad')">Configure</button>
                             </div>`;
                         })() + `
+                            ${(() => {
+                                const ft = c.festival_themes || {};
+                                const builtInCount = (ft.active_themes || []).length;
+                                const customOn = Boolean(ft.custom_enabled && (ft.custom_images || []).length);
+                                const totalOn = builtInCount + (customOn ? 1 : 0);
+                                const subParts = (ft.active_themes || []).map((k) => FESTIVAL_THEMES_META.find((m) => m.key === k)?.name || k);
+                                if (customOn) subParts.push(`Custom PNG/Icons (${ft.custom_images.length})`);
+                                return `
+                                <div class="admin-row-card">
+                                    <div class="admin-row-main">
+                                        <div class="admin-row-title">Festival Themes &amp; Custom Icons <span class="badge ${ft.enabled && totalOn ? 'badge-verified' : 'badge-source'}">${ft.enabled && totalOn ? `${totalOn} ACTIVE` : 'OFF'}</span></div>
+                                        <div class="admin-row-sub">${subParts.length ? `Active: ${escapeHtml(subParts.join(', '))}` : 'Christmas snow, Awurudu sweets, Vesak lanterns &amp; custom PNG uploads'}</div>
+                                    </div>
+                                    <button type="button" class="btn btn-ghost btn-compact" onclick="switchAdminPanelTab('festival_themes')">Configure</button>
+                                </div>`;
+                            })()}
                             <div class="admin-row-card">
                                 <div class="admin-row-main">
                                     <div class="admin-row-title">Sound &amp; Music Clips <span class="badge ${c.audio_effects?.enabled !== false ? 'badge-verified' : 'badge-source'}">${c.audio_effects?.enabled !== false ? 'ON' : 'OFF'}</span></div>
@@ -9873,6 +9956,1574 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             showToast(`Save failed: ${err.message}`, 'error');
         } finally {
             if (btn) { btn.disabled = false; btn.textContent = 'Save & Publish Sound Settings'; }
+        }
+    };
+
+    // ================= FESTIVAL THEMES ENGINE & SUPER ADMIN STUDIO =================
+    const FESTIVAL_THEMES_META = [
+        {
+            key: 'christmas',
+            name: 'Christmas Season',
+            localName: 'නත්තල් උත්සවය',
+            desc: 'Falling crystal snowflakes, frost sparkles & festive holiday ornaments',
+            greeting: 'Merry Christmas & Happy Season from SL Product Facts!',
+            accent: '#38bdf8',
+            gradient: 'linear-gradient(90deg, rgba(14,165,233,0.18), rgba(239,68,68,0.16), rgba(16,185,129,0.18))',
+            direction: 'down'
+        },
+        {
+            key: 'awurudu',
+            name: 'Sinhala & Tamil New Year',
+            localName: 'සිංහල හා දෙමළ අලුත් අවුරුද්ද',
+            desc: 'Falling Awurudu sweets (Kevum, Kokis, Kiribath), Erabadu flowers & oil lamps',
+            greeting: 'සුභ අලුත් අවුරුද්දක් වේවා! இனிய புத்தாண்டு நல்வாழ்த்துக்கள்!',
+            accent: '#f59e0b',
+            gradient: 'linear-gradient(90deg, rgba(245,158,11,0.22), rgba(220,38,38,0.18), rgba(234,179,8,0.2))',
+            direction: 'down'
+        },
+        {
+            key: 'vesak',
+            name: 'Vesak Festival',
+            localName: 'වෙසක් උත්සවය',
+            desc: 'Gently rising glowing Atapattama Vesak lanterns, lotus blossoms & golden light',
+            greeting: 'සැමට සුභ වෙසක් මංගල්‍යයක් වේවා!',
+            accent: '#fbbf24',
+            gradient: 'linear-gradient(90deg, rgba(251,191,36,0.2), rgba(249,115,22,0.16), rgba(16,185,129,0.16))',
+            direction: 'up'
+        },
+        {
+            key: 'poson',
+            name: 'Poson Festival',
+            localName: 'පොසොන් උත්සවය',
+            desc: 'Serene floating white-gold Poson lanterns, white lotuses & calm starlight',
+            greeting: 'පින්බර පොසොන් මංගල්‍යයක් වේවා!',
+            accent: '#e2e8f0',
+            gradient: 'linear-gradient(90deg, rgba(226,232,240,0.16), rgba(251,191,36,0.16), rgba(148,163,184,0.16))',
+            direction: 'up'
+        },
+        {
+            key: 'pongal',
+            name: 'Thai Pongal',
+            localName: 'තෛපොංගල් • தைப்பொங்கல்',
+            desc: 'Pongal clay pots, golden paddy harvest sheaves & warm sunshine rays',
+            greeting: 'இனிய தைப்பொங்கல் நல்வாழ்த்துக்கள்! Happy Thai Pongal!',
+            accent: '#eab308',
+            gradient: 'linear-gradient(90deg, rgba(234,179,8,0.22), rgba(34,197,94,0.16), rgba(249,115,22,0.18))',
+            direction: 'down'
+        },
+        {
+            key: 'deepavali',
+            name: 'Deepavali Festival',
+            localName: 'දීපවාලි • தீபாவளி',
+            desc: 'Glowing Diya oil lamps, vibrant Rangoli sparkles & marigold blossoms',
+            greeting: 'Happy Deepavali! Festival of Lights & Prosperity!',
+            accent: '#f97316',
+            gradient: 'linear-gradient(90deg, rgba(249,115,22,0.22), rgba(168,85,247,0.18), rgba(250,204,21,0.2))',
+            direction: 'down'
+        },
+        {
+            key: 'eid',
+            name: 'Ramadan / Eid Mubarak',
+            localName: 'රාමසාන් / ඊද් උත්සවය',
+            desc: 'Golden crescent moons, twinkling stars & floating glowing Fanoos lanterns',
+            greeting: 'Eid Mubarak! Wishing Peace, Joy & Blessings!',
+            accent: '#10b981',
+            gradient: 'linear-gradient(90deg, rgba(16,185,129,0.22), rgba(250,204,21,0.18), rgba(6,182,212,0.18))',
+            direction: 'up'
+        },
+        {
+            key: 'esala',
+            name: 'Esala Perahera',
+            localName: 'ඇසළ පෙරහැර මංගල්‍යය',
+            desc: 'Rising Coppara torch embers, ceremonial gold sparkles & temple blossoms',
+            greeting: 'Esala Perahera Heritage Season!',
+            accent: '#fb923c',
+            gradient: 'linear-gradient(90deg, rgba(234,88,12,0.22), rgba(220,38,38,0.18), rgba(250,204,21,0.18))',
+            direction: 'up'
+        },
+        {
+            key: 'independence',
+            name: 'SL Independence Day',
+            localName: 'ශ්‍රී ලංකා නිදහස් දිනය',
+            desc: 'Maroon, Saffron, Orange & Green Sri Lankan national ribbons & golden stars',
+            greeting: 'Happy Sri Lanka Independence Day!',
+            accent: '#facc15',
+            gradient: 'linear-gradient(90deg, rgba(141,21,58,0.24), rgba(255,190,41,0.2), rgba(0,83,78,0.24))',
+            direction: 'down'
+        },
+        {
+            key: 'poya',
+            name: 'Full Moon Poya Day',
+            localName: 'පුර පසළොස්වක පොහොය දිනය',
+            desc: 'Serene floating full moons, lotus petals & golden peaceful fireflies',
+            greeting: 'Peaceful Full Moon Poya Day!',
+            accent: '#fde047',
+            gradient: 'linear-gradient(90deg, rgba(253,224,71,0.16), rgba(56,189,248,0.12), rgba(226,232,240,0.16))',
+            direction: 'up'
+        },
+        {
+            key: 'new_year',
+            name: 'New Year / 31st Night',
+            localName: 'නව වසර • Happy New Year',
+            desc: 'Celebratory party confetti streamers & dazzling golden firework bursts',
+            greeting: 'Happy New Year! Wishing Success & Growth!',
+            accent: '#ec4899',
+            gradient: 'linear-gradient(90deg, rgba(236,72,153,0.2), rgba(250,204,21,0.18), rgba(56,189,248,0.2))',
+            direction: 'down'
+        },
+        {
+            key: 'valentine',
+            name: "Valentine's Season",
+            localName: 'ආදරවන්තයින්ගේ දිනය',
+            desc: 'Floating glowing hearts & soft crimson rose petals',
+            greeting: "Happy Valentine's Season!",
+            accent: '#fb7185',
+            gradient: 'linear-gradient(90deg, rgba(244,63,94,0.22), rgba(236,72,153,0.18), rgba(251,113,133,0.2))',
+            direction: 'down'
+        },
+        {
+            key: 'halloween',
+            name: 'Halloween Night',
+            localName: 'හැලොවීන් රාත්‍රිය',
+            desc: 'Spooky Jack-o-lantern pumpkins, flying bats & purple-orange mist sparks',
+            greeting: 'Spooky Halloween Deals & Season!',
+            accent: '#a855f7',
+            gradient: 'linear-gradient(90deg, rgba(249,115,22,0.22), rgba(168,85,247,0.22), rgba(15,23,42,0.24))',
+            direction: 'down'
+        }
+    ];
+
+    function getFestivalSvgIcon(key, size = 24) {
+        const s = Number(size) || 24;
+        const wrap = (inner) => `<svg width="${s}" height="${s}" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" class="festival-svg-icon" aria-hidden="true">${inner}</svg>`;
+        switch (key) {
+            case 'christmas':
+                return wrap(`
+                    <g stroke="#bae6fd" stroke-width="2" stroke-linecap="round">
+                        <line x1="16" y1="3" x2="16" y2="29"/><line x1="4.7" y1="9.5" x2="27.3" y2="22.5"/><line x1="27.3" y1="9.5" x2="4.7" y2="22.5"/>
+                        <polyline points="13,6 16,9 19,6"/><polyline points="13,26 16,23 19,26"/>
+                        <polyline points="6.5,12.5 9.5,12 9,9"/><polyline points="22.5,20 22.5,23 25.5,22.5"/>
+                    </g>
+                    <circle cx="16" cy="16" r="3.2" fill="#38bdf8" stroke="#ffffff" stroke-width="1.3"/>
+                `);
+            case 'awurudu':
+                return wrap(`
+                    <g>
+                        <ellipse cx="16" cy="7.5" rx="3.8" ry="5.8" fill="#ef4444"/>
+                        <ellipse cx="24" cy="13.2" rx="3.8" ry="5.8" transform="rotate(72 24 13.2)" fill="#dc2626"/>
+                        <ellipse cx="21" cy="22.5" rx="3.8" ry="5.8" transform="rotate(144 21 22.5)" fill="#ef4444"/>
+                        <ellipse cx="11" cy="22.5" rx="3.8" ry="5.8" transform="rotate(-144 11 22.5)" fill="#dc2626"/>
+                        <ellipse cx="8" cy="13.2" rx="3.8" ry="5.8" transform="rotate(-72 8 13.2)" fill="#ef4444"/>
+                        <circle cx="16" cy="16" r="4.2" fill="#fbbf24" stroke="#fef08a" stroke-width="1.2"/>
+                    </g>
+                `);
+            case 'vesak':
+                return wrap(`
+                    <line x1="16" y1="2" x2="16" y2="5.5" stroke="#fde68a" stroke-width="1.8" stroke-linecap="round"/>
+                    <polygon points="16,5 22.5,8.5 25,15 22.5,21.5 16,24.5 9.5,21.5 7,15 9.5,8.5" fill="#f59e0b" stroke="#fef3c7" stroke-width="1.5"/>
+                    <circle cx="16" cy="14.8" r="3.6" fill="#fffbeb"/>
+                    <line x1="11.5" y1="22.5" x2="10.5" y2="29" stroke="#f43f5e" stroke-width="1.8" stroke-linecap="round"/>
+                    <line x1="16" y1="24.5" x2="16" y2="30" stroke="#fbbf24" stroke-width="1.8" stroke-linecap="round"/>
+                    <line x1="20.5" y1="22.5" x2="21.5" y2="29" stroke="#10b981" stroke-width="1.8" stroke-linecap="round"/>
+                `);
+            case 'poson':
+                return wrap(`
+                    <ellipse cx="16" cy="13" rx="3.6" ry="8.5" fill="#f8fafc"/>
+                    <ellipse cx="10.5" cy="15.5" rx="3.4" ry="7.8" transform="rotate(-28 10.5 15.5)" fill="#e2e8f0"/>
+                    <ellipse cx="21.5" cy="15.5" rx="3.4" ry="7.8" transform="rotate(28 21.5 15.5)" fill="#e2e8f0"/>
+                    <ellipse cx="7.2" cy="19.2" rx="3" ry="6.2" transform="rotate(-52 7.2 19.2)" fill="#cbd5e1"/>
+                    <ellipse cx="24.8" cy="19.2" rx="3" ry="6.2" transform="rotate(52 24.8 19.2)" fill="#cbd5e1"/>
+                    <circle cx="16" cy="21" r="3.4" fill="#fbbf24"/>
+                `);
+            case 'pongal':
+                return wrap(`
+                    <circle cx="16" cy="20" r="8.2" fill="#c2410c" stroke="#fdba74" stroke-width="1.3"/>
+                    <rect x="10.5" y="10.5" width="11" height="3.8" rx="1.6" fill="#9a3412"/>
+                    <circle cx="13" cy="9.8" r="2.8" fill="#fef9c3"/><circle cx="16.5" cy="8.8" r="3.2" fill="#fef08a"/><circle cx="20" cy="10.4" r="2.4" fill="#fef9c3"/>
+                    <path d="M10 19.5 Q16 22.5 22 19.5" stroke="#fde047" stroke-width="1.6" fill="none"/>
+                `);
+            case 'deepavali':
+                return wrap(`
+                    <path d="M16 4.5 C19.8 10 19.5 14.5 16 16.5 C12.5 14.5 12.2 10 16 4.5 Z" fill="#fde047" stroke="#f59e0b" stroke-width="1.2"/>
+                    <path d="M5.5 17.5 Q16 27.5 26.5 17.5 Z" fill="#d97706" stroke="#fbbf24" stroke-width="1.4"/>
+                    <circle cx="7" cy="9" r="1.4" fill="#fb923c"/><circle cx="25" cy="9" r="1.4" fill="#e879f9"/>
+                `);
+            case 'eid':
+                return wrap(`
+                    <path d="M19.5 5.5 A10.5 10.5 0 1 0 26.5 22.5 A8.5 8.5 0 1 1 19.5 5.5 Z" fill="#fde047" stroke="#fbbf24" stroke-width="1.2"/>
+                    <polygon points="22.5,8.5 23.6,11.2 26.5,11.4 24.2,13.2 25,16 22.5,14.4 20,16 20.8,13.2 18.5,11.4 21.4,11.2" fill="#34d399"/>
+                `);
+            case 'esala':
+                return wrap(`
+                    <path d="M16 3.5 C21.5 9.5 22 15.5 16 19.5 C10 15.5 10.5 9.5 16 3.5 Z" fill="#f97316"/>
+                    <path d="M16 7.5 C19 11.5 19.2 15.2 16 18 C12.8 15.2 13 11.5 16 7.5 Z" fill="#fde047"/>
+                    <rect x="13" y="19" width="6" height="9.5" rx="2" fill="#92400e" stroke="#fbbf24" stroke-width="1.2"/>
+                `);
+            case 'independence':
+                return wrap(`
+                    <rect x="3" y="6.5" width="26" height="19" rx="3" fill="#FFBE29" stroke="#fde68a" stroke-width="1.2"/>
+                    <rect x="4.8" y="8.3" width="3.8" height="15.4" fill="#00534E"/>
+                    <rect x="8.6" y="8.3" width="3.8" height="15.4" fill="#EB7400"/>
+                    <rect x="13.6" y="8.3" width="13.6" height="15.4" fill="#8D153A"/>
+                    <circle cx="20.4" cy="16" r="3.4" fill="#FFBE29"/>
+                `);
+            case 'poya':
+                return wrap(`
+                    <circle cx="16" cy="16" r="10.5" fill="rgba(253,224,71,0.18)"/>
+                    <circle cx="16" cy="16" r="7.5" fill="#fef9c3" stroke="#fde047" stroke-width="1.5"/>
+                    <circle cx="13.2" cy="13.5" r="1.4" fill="rgba(234,179,8,0.35)"/>
+                    <circle cx="18.6" cy="18.2" r="1.8" fill="rgba(234,179,8,0.3)"/>
+                `);
+            case 'new_year':
+                return wrap(`
+                    <polygon points="16,3 18.4,11.8 27.5,10 20.6,16 27.5,22 18.4,20.2 16,29 13.6,20.2 4.5,22 11.4,16 4.5,10 13.6,11.8" fill="#facc15" stroke="#fde047" stroke-width="1"/>
+                    <circle cx="7" cy="6" r="2" fill="#ec4899"/><circle cx="25.5" cy="6.5" r="2" fill="#38bdf8"/><circle cx="25" cy="25.5" r="2" fill="#10b981"/>
+                `);
+            case 'valentine':
+                return wrap(`
+                    <path d="M16 27 C16 27 4.5 19.6 4.5 11.6 C4.5 7.8 7.5 5 11.1 5 C13.4 5 15.1 6.2 16 7.8 C16.9 6.2 18.6 5 20.9 5 C24.5 5 27.5 7.8 27.5 11.6 C27.5 19.6 16 27 16 27 Z" fill="#f43f5e" stroke="#fda4af" stroke-width="1.4"/>
+                    <path d="M9.5 10.5 C9.5 9.2 10.5 8.2 11.8 8.2" stroke="#ffe4e6" stroke-width="1.6" stroke-linecap="round"/>
+                `);
+            case 'halloween':
+                return wrap(`
+                    <rect x="14.2" y="5" width="3.6" height="5" rx="1.2" fill="#22c55e"/>
+                    <ellipse cx="16" cy="18.5" rx="10.5" ry="8.2" fill="#ea580c" stroke="#fb923c" stroke-width="1.3"/>
+                    <polygon points="10.5,16 13,14 14,17" fill="#fef08a"/><polygon points="21.5,16 19,14 18,17" fill="#fef08a"/>
+                    <path d="M11 21.5 Q16 24.5 21 21.5" stroke="#fef08a" stroke-width="1.8" stroke-linecap="round" fill="none"/>
+                `);
+            default:
+                return wrap(`<circle cx="16" cy="16" r="8" fill="#10b981"/>`);
+        }
+    }
+
+    const festivalEngine = {
+        rafId: null,
+        particles: [],
+        sprites: [],
+        activeKeySig: '',
+        lastTs: 0,
+        boundVisibility: false,
+        settings: null,
+        imageCache: new Map()
+    };
+
+    function safeFestivalSpriteUrl(url, allowBlob = false) {
+        const s = String(url || '').trim();
+        if (!s) return '';
+        if (/^https?:\/\//i.test(s)) return s;
+        if (allowBlob && (/^blob:/i.test(s) || /^data:image\//i.test(s))) return s;
+        return '';
+    }
+
+    function getCachedFestivalImageEntry(url) {
+        if (!url) return null;
+        if (festivalEngine.imageCache.has(url)) {
+            return festivalEngine.imageCache.get(url);
+        }
+        const img = new Image();
+        const entry = { img, ready: false, aspect: 1 };
+        img.onload = () => {
+            entry.ready = true;
+            entry.aspect = (img.naturalWidth && img.naturalHeight) ? (img.naturalWidth / img.naturalHeight) : 1;
+        };
+        img.onerror = () => {
+            entry.ready = false;
+        };
+        img.src = url;
+        festivalEngine.imageCache.set(url, entry);
+        return entry;
+    }
+
+    function buildCustomFestivalSprites(customImages = [], dirMode = 'down', spinEnabled = true) {
+        const spin = spinEnabled !== false ? 0.55 : 0;
+        const out = [];
+        customImages.forEach((item, idx) => {
+            const safeU = safeFestivalSpriteUrl(item?.url, true);
+            if (!safeU) return;
+            const imgEntry = getCachedFestivalImageEntry(safeU);
+            const dir = dirMode === 'mix' ? (idx % 2 === 0 ? 'down' : 'up') : (dirMode === 'up' ? 'up' : 'down');
+            out.push({
+                isCustomImg: true,
+                imgEntry,
+                dir,
+                spin
+            });
+        });
+        return out;
+    }
+
+    function makeFestivalSpriteCanvas(size = 96, drawFn) {
+        const c = document.createElement('canvas');
+        c.width = size;
+        c.height = size;
+        const ctx = c.getContext('2d');
+        ctx.save();
+        ctx.translate(size / 2, size / 2);
+        drawFn(ctx, size / 2);
+        ctx.restore();
+        return c;
+    }
+
+    function buildFestivalThemeSprites(themeKey) {
+        const mk = (drawFn, dir = 'down', spin = 1) => ({
+            canvas: makeFestivalSpriteCanvas(96, drawFn),
+            dir,
+            spin
+        });
+
+        if (themeKey === 'christmas') {
+            const drawSnowflake = (arms, col) => (ctx, r) => {
+                ctx.strokeStyle = col;
+                ctx.fillStyle = col;
+                ctx.lineCap = 'round';
+                ctx.shadowColor = 'rgba(186, 230, 253, 0.75)';
+                ctx.shadowBlur = 8;
+                ctx.lineWidth = 3.2;
+                const rad = r * 0.68;
+                for (let i = 0; i < arms; i++) {
+                    ctx.save();
+                    ctx.rotate((Math.PI * 2 * i) / arms);
+                    ctx.beginPath();
+                    ctx.moveTo(0, 0);
+                    ctx.lineTo(0, -rad);
+                    ctx.moveTo(0, -rad * 0.48);
+                    ctx.lineTo(-rad * 0.24, -rad * 0.68);
+                    ctx.moveTo(0, -rad * 0.48);
+                    ctx.lineTo(rad * 0.24, -rad * 0.68);
+                    ctx.moveTo(0, -rad * 0.74);
+                    ctx.lineTo(-rad * 0.16, -rad * 0.88);
+                    ctx.moveTo(0, -rad * 0.74);
+                    ctx.lineTo(rad * 0.16, -rad * 0.88);
+                    ctx.stroke();
+                    ctx.restore();
+                }
+                ctx.beginPath();
+                ctx.arc(0, 0, 4.2, 0, Math.PI * 2);
+                ctx.fill();
+            };
+            const drawFrostOrb = (ctx, r) => {
+                const grad = ctx.createRadialGradient(0, 0, 2, 0, 0, r * 0.65);
+                grad.addColorStop(0, 'rgba(255,255,255,0.98)');
+                grad.addColorStop(0.45, 'rgba(224,242,254,0.65)');
+                grad.addColorStop(1, 'rgba(186,230,253,0)');
+                ctx.fillStyle = grad;
+                ctx.beginPath();
+                ctx.arc(0, 0, r * 0.65, 0, Math.PI * 2);
+                ctx.fill();
+            };
+            const drawOrnament = (col) => (ctx, r) => {
+                ctx.fillStyle = '#fbbf24';
+                ctx.fillRect(-5, -r * 0.62, 10, 7);
+                const g = ctx.createRadialGradient(-r * 0.18, -r * 0.15, 2, 0, 4, r * 0.55);
+                g.addColorStop(0, '#ffffff');
+                g.addColorStop(0.28, col);
+                g.addColorStop(1, '#1e293b');
+                ctx.fillStyle = g;
+                ctx.beginPath();
+                ctx.arc(0, 5, r * 0.48, 0, Math.PI * 2);
+                ctx.fill();
+            };
+            return [
+                mk(drawSnowflake(6, '#ffffff'), 'down', 0.8),
+                mk(drawSnowflake(6, '#e0f2fe'), 'down', 1),
+                mk(drawFrostOrb, 'down', 0),
+                mk(drawFrostOrb, 'down', 0),
+                mk(drawOrnament('#ef4444'), 'down', 0.25),
+                mk(drawOrnament('#10b981'), 'down', 0.25)
+            ];
+        }
+
+        if (themeKey === 'awurudu') {
+            // 1. Konda Kevum (Golden-brown traditional Sri Lankan sweet)
+            const drawKevum = (ctx, r) => {
+                ctx.shadowColor = 'rgba(245, 158, 11, 0.45)';
+                ctx.shadowBlur = 8;
+                const g = ctx.createRadialGradient(-5, 0, 3, 0, 6, r * 0.58);
+                g.addColorStop(0, '#f59e0b');
+                g.addColorStop(0.55, '#b45309');
+                g.addColorStop(1, '#78350f');
+                ctx.fillStyle = g;
+                // Bottom dome
+                ctx.beginPath();
+                ctx.ellipse(0, 10, r * 0.56, r * 0.36, 0, 0, Math.PI * 2);
+                ctx.fill();
+                // Top Konda knot
+                ctx.beginPath();
+                ctx.moveTo(-10, 0);
+                ctx.quadraticCurveTo(0, -r * 0.65, 10, 0);
+                ctx.closePath();
+                ctx.fill();
+                // Crispy sugar glaze highlight
+                ctx.fillStyle = 'rgba(253, 230, 138, 0.45)';
+                ctx.beginPath();
+                ctx.ellipse(-7, 5, 7, 3.5, -0.4, 0, Math.PI * 2);
+                ctx.fill();
+            };
+            // 2. Kokis (Crispy golden pinwheel cookie)
+            const drawKokis = (ctx, r) => {
+                ctx.strokeStyle = '#fbbf24';
+                ctx.fillStyle = '#d97706';
+                ctx.shadowColor = 'rgba(251, 191, 36, 0.5)';
+                ctx.shadowBlur = 7;
+                ctx.lineWidth = 4;
+                const rad = r * 0.56;
+                ctx.beginPath();
+                ctx.arc(0, 0, rad, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.arc(0, 0, rad * 0.42, 0, Math.PI * 2);
+                ctx.stroke();
+                for (let i = 0; i < 6; i++) {
+                    const a = (Math.PI * 2 * i) / 6;
+                    ctx.beginPath();
+                    ctx.moveTo(0, 0);
+                    ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+                    ctx.stroke();
+                }
+                ctx.beginPath();
+                ctx.arc(0, 0, 5, 0, Math.PI * 2);
+                ctx.fill();
+            };
+            // 3. Kiribath (Milk-rice diamond)
+            const drawKiribath = (ctx, r) => {
+                ctx.save();
+                ctx.rotate(0.15);
+                ctx.fillStyle = '#f8fafc';
+                ctx.strokeStyle = '#cbd5e1';
+                ctx.lineWidth = 2;
+                ctx.shadowColor = 'rgba(255,255,255,0.45)';
+                ctx.shadowBlur = 6;
+                ctx.beginPath();
+                ctx.moveTo(0, -r * 0.52);
+                ctx.lineTo(r * 0.48, 0);
+                ctx.lineTo(0, r * 0.52);
+                ctx.lineTo(-r * 0.48, 0);
+                ctx.closePath();
+                ctx.fill();
+                ctx.stroke();
+                // Tiny lunu miris red dot garnish on top
+                ctx.fillStyle = '#ef4444';
+                ctx.beginPath();
+                ctx.arc(0, -2, 5.5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            };
+            // 4. Erabadu Flower (Scarlet New Year blossom)
+            const drawErabadu = (ctx, r) => {
+                ctx.shadowColor = 'rgba(239, 68, 68, 0.55)';
+                ctx.shadowBlur = 8;
+                for (let i = 0; i < 5; i++) {
+                    ctx.save();
+                    ctx.rotate((Math.PI * 2 * i) / 5);
+                    ctx.fillStyle = i % 2 === 0 ? '#ef4444' : '#dc2626';
+                    ctx.beginPath();
+                    ctx.ellipse(0, -r * 0.34, r * 0.2, r * 0.34, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.restore();
+                }
+                ctx.fillStyle = '#fde047';
+                ctx.beginPath();
+                ctx.arc(0, 0, 6.5, 0, Math.PI * 2);
+                ctx.fill();
+            };
+            // 5. Oil Lamp (Pahana)
+            const drawPahana = (ctx, r) => {
+                ctx.fillStyle = '#fb923c';
+                ctx.beginPath();
+                ctx.ellipse(0, 12, r * 0.48, r * 0.22, 0, 0, Math.PI);
+                ctx.closePath();
+                ctx.fill();
+                ctx.fillStyle = '#fbbf24';
+                ctx.shadowColor = '#f59e0b';
+                ctx.shadowBlur = 12;
+                ctx.beginPath();
+                ctx.moveTo(0, -r * 0.55);
+                ctx.quadraticCurveTo(10, -4, 0, 6);
+                ctx.quadraticCurveTo(-10, -4, 0, -r * 0.55);
+                ctx.fill();
+            };
+            return [
+                mk(drawKevum, 'down', 0.45),
+                mk(drawKokis, 'down', 0.75),
+                mk(drawKiribath, 'down', 0.45),
+                mk(drawErabadu, 'down', 0.55),
+                mk(drawPahana, 'down', 0.2)
+            ];
+        }
+
+        if (themeKey === 'vesak' || themeKey === 'poson') {
+            const drawLantern = (bodyCol, glowCol) => (ctx, r) => {
+                ctx.shadowColor = glowCol;
+                ctx.shadowBlur = 14;
+                // Tail streamers
+                ctx.strokeStyle = glowCol;
+                ctx.lineWidth = 2.5;
+                for (let x = -10; x <= 10; x += 6) {
+                    ctx.beginPath();
+                    ctx.moveTo(x, r * 0.34);
+                    ctx.lineTo(x + (x * 0.15), r * 0.76);
+                    ctx.stroke();
+                }
+                // Octagonal Atapattama body
+                ctx.fillStyle = bodyCol;
+                ctx.strokeStyle = '#fef3c7';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                for (let i = 0; i < 8; i++) {
+                    const a = (Math.PI * 2 * i) / 8;
+                    const rad = r * 0.44;
+                    const px = Math.cos(a) * rad;
+                    const py = Math.sin(a) * rad - 4;
+                    if (i === 0) ctx.moveTo(px, py);
+                    else ctx.lineTo(px, py);
+                }
+                ctx.closePath();
+                ctx.fill();
+                ctx.stroke();
+                // Inner bright candle glow
+                const g = ctx.createRadialGradient(0, -4, 2, 0, -4, r * 0.35);
+                g.addColorStop(0, '#ffffff');
+                g.addColorStop(1, 'rgba(255,255,255,0)');
+                ctx.fillStyle = g;
+                ctx.beginPath();
+                ctx.arc(0, -4, r * 0.35, 0, Math.PI * 2);
+                ctx.fill();
+            };
+            const drawLotus = (petalCol) => (ctx, r) => {
+                ctx.shadowColor = petalCol;
+                ctx.shadowBlur = 8;
+                const angles = [-0.65, -0.32, 0, 0.32, 0.65];
+                angles.forEach((a, idx) => {
+                    ctx.save();
+                    ctx.rotate(a);
+                    ctx.fillStyle = idx === 2 ? '#ffffff' : petalCol;
+                    ctx.beginPath();
+                    ctx.ellipse(0, -6, r * 0.17, r * 0.44, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.restore();
+                });
+                ctx.fillStyle = '#fde047';
+                ctx.beginPath();
+                ctx.arc(0, 8, 5.5, 0, Math.PI * 2);
+                ctx.fill();
+            };
+            const drawSpark = (col) => (ctx, r) => {
+                const g = ctx.createRadialGradient(0, 0, 1, 0, 0, r * 0.45);
+                g.addColorStop(0, '#ffffff');
+                g.addColorStop(0.4, col);
+                g.addColorStop(1, 'rgba(0,0,0,0)');
+                ctx.fillStyle = g;
+                ctx.beginPath();
+                ctx.arc(0, 0, r * 0.45, 0, Math.PI * 2);
+                ctx.fill();
+            };
+            if (themeKey === 'poson') {
+                return [
+                    mk(drawLantern('rgba(248,250,252,0.92)', '#fde68a'), 'up', 0.12),
+                    mk(drawLantern('rgba(254,243,199,0.92)', '#fbbf24'), 'up', 0.12),
+                    mk(drawLotus('#e2e8f0'), 'up', 0.2),
+                    mk(drawSpark('#fde68a'), 'up', 0)
+                ];
+            }
+            return [
+                mk(drawLantern('#fbbf24', '#f59e0b'), 'up', 0.12),
+                mk(drawLantern('#f97316', '#fb923c'), 'up', 0.12),
+                mk(drawLantern('#10b981', '#34d399'), 'up', 0.12),
+                mk(drawLantern('#f43f5e', '#fb7185'), 'up', 0.12),
+                mk(drawLotus('#f472b6'), 'up', 0.2),
+                mk(drawSpark('#fde047'), 'up', 0)
+            ];
+        }
+
+        if (themeKey === 'pongal') {
+            const drawPongalPot = (ctx, r) => {
+                ctx.fillStyle = '#c2410c';
+                ctx.beginPath();
+                ctx.arc(0, 8, r * 0.42, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = '#9a3412';
+                ctx.fillRect(-13, -12, 26, 8);
+                // Overflowing milk foam
+                ctx.fillStyle = '#fef9c3';
+                ctx.beginPath();
+                ctx.arc(-6, -13, 8, 0, Math.PI * 2);
+                ctx.arc(5, -14, 9, 0, Math.PI * 2);
+                ctx.arc(10, -8, 6, 0, Math.PI * 2);
+                ctx.fill();
+            };
+            const drawPaddy = (ctx, r) => {
+                ctx.strokeStyle = '#facc15';
+                ctx.fillStyle = '#eab308';
+                ctx.lineWidth = 2.6;
+                ctx.beginPath();
+                ctx.moveTo(0, r * 0.55);
+                ctx.quadraticCurveTo(6, 0, -4, -r * 0.55);
+                ctx.stroke();
+                for (let y = -18; y <= 14; y += 8) {
+                    ctx.beginPath();
+                    ctx.ellipse(-6, y, 5, 2.5, -0.5, 0, Math.PI * 2);
+                    ctx.ellipse(5, y + 3, 5, 2.5, 0.5, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            };
+            const drawSunSpark = (ctx, r) => {
+                ctx.fillStyle = '#fde047';
+                ctx.shadowColor = '#f59e0b';
+                ctx.shadowBlur = 10;
+                ctx.beginPath();
+                for (let i = 0; i < 8; i++) {
+                    const a = (Math.PI * i) / 4;
+                    const rad = i % 2 === 0 ? r * 0.55 : r * 0.22;
+                    if (i === 0) ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+                    else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+                }
+                ctx.closePath();
+                ctx.fill();
+            };
+            return [mk(drawPongalPot, 'down', 0.2), mk(drawPaddy, 'down', 0.5), mk(drawSunSpark, 'down', 0.6)];
+        }
+
+        if (themeKey === 'deepavali') {
+            const drawDiya = (ctx, r) => {
+                ctx.fillStyle = '#b45309';
+                ctx.beginPath();
+                ctx.moveTo(-r * 0.52, 4);
+                ctx.quadraticCurveTo(0, r * 0.48, r * 0.52, 4);
+                ctx.closePath();
+                ctx.fill();
+                ctx.shadowColor = '#facc15';
+                ctx.shadowBlur = 14;
+                ctx.fillStyle = '#fbbf24';
+                ctx.beginPath();
+                ctx.moveTo(0, -r * 0.58);
+                ctx.quadraticCurveTo(11, -6, 0, 5);
+                ctx.quadraticCurveTo(-11, -6, 0, -r * 0.58);
+                ctx.fill();
+            };
+            const drawFirework = (col) => (ctx, r) => {
+                ctx.strokeStyle = col;
+                ctx.shadowColor = col;
+                ctx.shadowBlur = 10;
+                ctx.lineWidth = 2.8;
+                for (let i = 0; i < 10; i++) {
+                    const a = (Math.PI * 2 * i) / 10;
+                    ctx.beginPath();
+                    ctx.moveTo(Math.cos(a) * 5, Math.sin(a) * 5);
+                    ctx.lineTo(Math.cos(a) * r * 0.62, Math.sin(a) * r * 0.62);
+                    ctx.stroke();
+                }
+            };
+            return [
+                mk(drawDiya, 'down', 0.15),
+                mk(drawFirework('#facc15'), 'down', 0.8),
+                mk(drawFirework('#e879f9'), 'down', 0.8),
+                mk(drawFirework('#38bdf8'), 'down', 0.8)
+            ];
+        }
+
+        if (themeKey === 'eid') {
+            const drawCrescent = (ctx, r) => {
+                ctx.shadowColor = '#fbbf24';
+                ctx.shadowBlur = 12;
+                ctx.fillStyle = '#fde047';
+                ctx.beginPath();
+                ctx.arc(0, 0, r * 0.5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.globalCompositeOperation = 'destination-out';
+                ctx.beginPath();
+                ctx.arc(r * 0.22, -r * 0.12, r * 0.42, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.globalCompositeOperation = 'source-over';
+            };
+            const drawStar = (col) => (ctx, r) => {
+                ctx.fillStyle = col;
+                ctx.shadowColor = col;
+                ctx.shadowBlur = 10;
+                ctx.beginPath();
+                for (let i = 0; i < 10; i++) {
+                    const a = (Math.PI * i) / 5 - Math.PI / 2;
+                    const rad = i % 2 === 0 ? r * 0.52 : r * 0.22;
+                    if (i === 0) ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+                    else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+                }
+                ctx.closePath();
+                ctx.fill();
+            };
+            const drawFanoos = (ctx, r) => {
+                ctx.strokeStyle = '#fbbf24';
+                ctx.fillStyle = 'rgba(16, 185, 129, 0.85)';
+                ctx.shadowColor = '#34d399';
+                ctx.shadowBlur = 12;
+                ctx.lineWidth = 2.5;
+                ctx.beginPath();
+                ctx.moveTo(0, -r * 0.62);
+                ctx.lineTo(r * 0.32, -r * 0.18);
+                ctx.lineTo(r * 0.24, r * 0.42);
+                ctx.lineTo(-r * 0.24, r * 0.42);
+                ctx.lineTo(-r * 0.32, -r * 0.18);
+                ctx.closePath();
+                ctx.fill();
+                ctx.stroke();
+            };
+            return [mk(drawCrescent, 'up', 0.2), mk(drawStar('#fde047'), 'up', 0.5), mk(drawFanoos, 'up', 0.12)];
+        }
+
+        if (themeKey === 'esala') {
+            const drawEmber = (col) => (ctx, r) => {
+                const g = ctx.createRadialGradient(0, 0, 2, 0, 0, r * 0.55);
+                g.addColorStop(0, '#fef08a');
+                g.addColorStop(0.45, col);
+                g.addColorStop(1, 'rgba(0,0,0,0)');
+                ctx.fillStyle = g;
+                ctx.beginPath();
+                ctx.arc(0, 0, r * 0.55, 0, Math.PI * 2);
+                ctx.fill();
+            };
+            const drawTempleFlower = (ctx, r) => {
+                for (let i = 0; i < 6; i++) {
+                    ctx.save();
+                    ctx.rotate((Math.PI * 2 * i) / 6);
+                    ctx.fillStyle = i % 2 === 0 ? '#f43f5e' : '#fbbf24';
+                    ctx.beginPath();
+                    ctx.ellipse(0, -r * 0.3, r * 0.16, r * 0.32, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.restore();
+                }
+            };
+            return [mk(drawEmber('#f97316'), 'up', 0), mk(drawEmber('#ef4444'), 'up', 0), mk(drawTempleFlower, 'up', 0.4)];
+        }
+
+        if (themeKey === 'independence') {
+            const slCols = ['#8D153A', '#FFBE29', '#EB7400', '#00534E'];
+            const drawRibbon = (col) => (ctx, r) => {
+                ctx.fillStyle = col;
+                ctx.shadowColor = col;
+                ctx.shadowBlur = 5;
+                ctx.beginPath();
+                if (ctx.roundRect) ctx.roundRect(-r * 0.42, -r * 0.16, r * 0.84, r * 0.32, 4);
+                else ctx.rect(-r * 0.42, -r * 0.16, r * 0.84, r * 0.32);
+                ctx.fill();
+            };
+            const drawSlFlag = (ctx, r) => {
+                const w = r * 1.15;
+                const h = r * 0.78;
+                const x = -w / 2;
+                const y = -h / 2;
+                ctx.shadowColor = 'rgba(255, 190, 41, 0.45)';
+                ctx.shadowBlur = 7;
+                ctx.fillStyle = '#FFBE29';
+                ctx.fillRect(x, y, w, h);
+                ctx.fillStyle = '#00534E';
+                ctx.fillRect(x + 3, y + 3, w * 0.16, h - 6);
+                ctx.fillStyle = '#EB7400';
+                ctx.fillRect(x + 3 + w * 0.16, y + 3, w * 0.16, h - 6);
+                ctx.fillStyle = '#8D153A';
+                ctx.fillRect(x + 5 + w * 0.32, y + 3, w - 8 - w * 0.32, h - 6);
+                ctx.fillStyle = '#FFBE29';
+                ctx.beginPath();
+                ctx.arc(x + 5 + w * 0.32 + (w - 8 - w * 0.32) / 2, 0, r * 0.16, 0, Math.PI * 2);
+                ctx.fill();
+            };
+            return [...slCols.map((col) => mk(drawRibbon(col), 'down', 1.1)), mk(drawSlFlag, 'down', 0.22)];
+        }
+
+        if (themeKey === 'poya') {
+            const drawMoon = (ctx, r) => {
+                const g = ctx.createRadialGradient(-4, -4, 3, 0, 0, r * 0.52);
+                g.addColorStop(0, '#ffffff');
+                g.addColorStop(0.6, '#fef9c3');
+                g.addColorStop(1, 'rgba(253,224,71,0)');
+                ctx.fillStyle = g;
+                ctx.beginPath();
+                ctx.arc(0, 0, r * 0.52, 0, Math.PI * 2);
+                ctx.fill();
+            };
+            const drawWhiteLotus = (ctx, r) => {
+                ctx.shadowColor = 'rgba(255,255,255,0.6)';
+                ctx.shadowBlur = 8;
+                [-0.5, 0, 0.5].forEach((a) => {
+                    ctx.save();
+                    ctx.rotate(a);
+                    ctx.fillStyle = '#f8fafc';
+                    ctx.beginPath();
+                    ctx.ellipse(0, -5, r * 0.18, r * 0.42, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.restore();
+                });
+            };
+            return [mk(drawMoon, 'up', 0), mk(drawWhiteLotus, 'up', 0.25)];
+        }
+
+        if (themeKey === 'new_year') {
+            const cols = ['#ec4899', '#facc15', '#38bdf8', '#10b981', '#a855f7'];
+            const drawConfetti = (col) => (ctx, r) => {
+                ctx.fillStyle = col;
+                ctx.beginPath();
+                if (ctx.roundRect) ctx.roundRect(-r * 0.4, -r * 0.15, r * 0.8, r * 0.3, 3);
+                else ctx.rect(-r * 0.4, -r * 0.15, r * 0.8, r * 0.3);
+                ctx.fill();
+            };
+            return cols.map((c) => mk(drawConfetti(c), 'down', 1.3));
+        }
+
+        if (themeKey === 'valentine') {
+            const drawHeart = (col) => (ctx, r) => {
+                ctx.fillStyle = col;
+                ctx.shadowColor = col;
+                ctx.shadowBlur = 10;
+                const s = r * 0.52;
+                ctx.beginPath();
+                ctx.moveTo(0, s * 0.72);
+                ctx.bezierCurveTo(-s * 1.1, s * 0.05, -s * 0.85, -s * 0.9, 0, -s * 0.32);
+                ctx.bezierCurveTo(s * 0.85, -s * 0.9, s * 1.1, s * 0.05, 0, s * 0.72);
+                ctx.fill();
+            };
+            return [mk(drawHeart('#f43f5e'), 'down', 0.35), mk(drawHeart('#ec4899'), 'down', 0.35), mk(drawHeart('#fb7185'), 'down', 0.35)];
+        }
+
+        if (themeKey === 'halloween') {
+            const drawPumpkin = (ctx, r) => {
+                ctx.fillStyle = '#ea580c';
+                ctx.shadowColor = '#f97316';
+                ctx.shadowBlur = 10;
+                ctx.beginPath();
+                ctx.ellipse(0, 4, r * 0.5, r * 0.4, 0, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = '#16a34a';
+                ctx.fillRect(-3, -r * 0.48, 6, 12);
+                ctx.fillStyle = '#fef08a';
+                ctx.beginPath();
+                ctx.moveTo(-10, -2); ctx.lineTo(-4, 4); ctx.lineTo(-14, 4);
+                ctx.moveTo(10, -2); ctx.lineTo(14, 4); ctx.lineTo(4, 4);
+                ctx.fill();
+            };
+            const drawBat = (ctx, r) => {
+                ctx.fillStyle = '#c084fc';
+                ctx.shadowColor = '#9333ea';
+                ctx.shadowBlur = 8;
+                ctx.beginPath();
+                ctx.ellipse(0, 2, 7, 10, 0, 0, Math.PI * 2);
+                ctx.moveTo(-6, 0);
+                ctx.quadraticCurveTo(-r * 0.65, -r * 0.45, -r * 0.7, 8);
+                ctx.quadraticCurveTo(-r * 0.3, 4, -6, 6);
+                ctx.moveTo(6, 0);
+                ctx.quadraticCurveTo(r * 0.65, -r * 0.45, r * 0.7, 8);
+                ctx.quadraticCurveTo(r * 0.3, 4, 6, 6);
+                ctx.fill();
+            };
+            return [mk(drawPumpkin, 'down', 0.3), mk(drawBat, 'down', 0.2)];
+        }
+
+        return [];
+    }
+
+    function stopFestivalThemeCanvas() {
+        if (festivalEngine.rafId) {
+            cancelAnimationFrame(festivalEngine.rafId);
+            festivalEngine.rafId = null;
+        }
+        const canvas = document.getElementById('festival-canvas');
+        if (canvas) {
+            const ctx = canvas.getContext('2d');
+            if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+            canvas.style.display = 'none';
+        }
+        festivalEngine.particles = [];
+    }
+
+    function spawnFestivalParticle(w, h, spritePool, randomY = false) {
+        const sp = spritePool[Math.floor(Math.random() * spritePool.length)];
+        const baseScale = 0.55 + Math.random() * 0.75;
+        const margin = 60;
+        const y = randomY
+            ? Math.random() * (h + margin * 2) - margin
+            : (sp.dir === 'up' ? h + margin + Math.random() * 40 : -margin - Math.random() * 40);
+        return {
+            sp,
+            x: Math.random() * w,
+            y,
+            baseScale,
+            speedMul: 0.72 + Math.random() * 0.62,
+            swayAmp: 10 + Math.random() * 26,
+            swayFreq: 0.7 + Math.random() * 1.1,
+            phase: Math.random() * Math.PI * 2,
+            rot: Math.random() * Math.PI * 2,
+            rotSpeed: ((Math.random() - 0.5) * 1.2) * sp.spin,
+            alphaMul: 0.68 + Math.random() * 0.32
+        };
+    }
+
+    function syncFestivalThemeEngine(rawFtConfig) {
+        const ft = rawFtConfig || state.siteConfig?.festival_themes || DEFAULT_SITE_CONFIG.festival_themes;
+        const activeKeys = Array.isArray(ft.active_themes)
+            ? ft.active_themes.filter((k) => FESTIVAL_THEMES_META.some((m) => m.key === k))
+            : [];
+        const customImages = (ft.custom_enabled && Array.isArray(ft.custom_images))
+            ? ft.custom_images.filter((item) => Boolean(safeFestivalSpriteUrl(item?.url, true)))
+            : [];
+        const customGreeting = String(ft.custom_greeting || '').trim();
+
+        // Greeting Ribbon Banner (Premium SVG icons + text, zero emojis)
+        const bannerEl = document.getElementById('site-festival-banner');
+        if (bannerEl) {
+            const hasBuiltInBanner = activeKeys.length > 0;
+            const hasCustomBanner = customImages.length > 0 && Boolean(customGreeting);
+            if (ft.enabled && ft.show_banner !== false && (hasBuiltInBanner || hasCustomBanner)) {
+                const metas = activeKeys.map((k) => FESTIVAL_THEMES_META.find((m) => m.key === k)).filter(Boolean);
+                const segments = metas.map((m) => (
+                    `<span class="festival-banner-item">${getFestivalSvgIcon(m.key, 19)}<span>${escapeHtml(m.greeting)}</span></span>`
+                ));
+                if (hasCustomBanner) {
+                    const customIconSvg = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--accent-emerald-bright)" stroke-width="2.2" class="festival-svg-icon" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`;
+                    segments.push(`<span class="festival-banner-item">${customIconSvg}<span>${escapeHtml(customGreeting)}</span></span>`);
+                }
+                const primaryMeta = metas[0];
+                bannerEl.style.background = primaryMeta ? primaryMeta.gradient : 'linear-gradient(90deg, rgba(16,185,129,0.2), rgba(6,182,212,0.18), rgba(168,85,247,0.18))';
+                bannerEl.style.borderBottomColor = primaryMeta?.accent ? `${primaryMeta.accent}44` : 'rgba(16,185,129,0.3)';
+                bannerEl.innerHTML = `<div class="festival-banner-inner">${segments.join('<span class="festival-banner-sep" aria-hidden="true"></span>')}</div>`;
+                bannerEl.style.display = 'flex';
+            } else {
+                bannerEl.style.display = 'none';
+            }
+        }
+
+        const isMobileViewport = window.innerWidth <= 600;
+        if (!ft.enabled || (!activeKeys.length && !customImages.length) || (isMobileViewport && ft.mobile_enabled === false)) {
+            stopFestivalThemeCanvas();
+            return;
+        }
+
+        const canvas = document.getElementById('festival-canvas');
+        if (!canvas) return;
+        canvas.style.display = 'block';
+        canvas.style.zIndex = ft.over_modals ? '10060' : '85';
+
+        festivalEngine.settings = {
+            thickness: Math.min(2.6, Math.max(0.4, Number(ft.thickness) || 1.0)),
+            speed: Math.min(3.0, Math.max(0.25, Number(ft.speed) || 1.0)),
+            density: Math.min(100, Math.max(10, Number(ft.density) || 55)),
+            opacity: Math.min(100, Math.max(15, Number(ft.opacity) || 85)) / 100,
+            wind: Math.min(100, Math.max(0, Number(ft.wind) ?? 45)) / 100
+        };
+
+        const customDir = ft.custom_direction || 'down';
+        const customSpin = ft.custom_spin !== false ? '1' : '0';
+        const customSig = customImages.map((item) => item.url).join('|') + `@${customDir}@${customSpin}`;
+        const keySig = `${activeKeys.slice().sort().join(',')}#${customSig}`;
+        if (festivalEngine.activeKeySig !== keySig || !festivalEngine.sprites.length) {
+            festivalEngine.activeKeySig = keySig;
+            let combined = [];
+            activeKeys.forEach((k) => {
+                combined = combined.concat(buildFestivalThemeSprites(k));
+            });
+            if (customImages.length) {
+                combined = combined.concat(buildCustomFestivalSprites(customImages, customDir, ft.custom_spin !== false));
+            }
+            festivalEngine.sprites = combined;
+            festivalEngine.particles = [];
+        }
+
+        const resizeCanvas = () => {
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            const w = window.innerWidth;
+            const h = window.innerHeight;
+            if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+                canvas.width = Math.floor(w * dpr);
+                canvas.height = Math.floor(h * dpr);
+                canvas.style.width = `${w}px`;
+                canvas.style.height = `${h}px`;
+            }
+            return { w, h, dpr };
+        };
+
+        const { w, h } = resizeCanvas();
+        const mobileFactor = isMobileViewport ? 0.55 : 1;
+        const targetCount = Math.max(6, Math.round((festivalEngine.settings.density / 100) * 78 * mobileFactor));
+        while (festivalEngine.particles.length < targetCount) {
+            festivalEngine.particles.push(spawnFestivalParticle(w, h, festivalEngine.sprites, true));
+        }
+        if (festivalEngine.particles.length > targetCount) {
+            festivalEngine.particles.length = targetCount;
+        }
+
+        if (!festivalEngine.boundVisibility) {
+            festivalEngine.boundVisibility = true;
+            document.addEventListener('visibilitychange', () => {
+                festivalEngine.lastTs = performance.now();
+            });
+            window.addEventListener('resize', () => {
+                if (state.siteConfig?.festival_themes?.enabled || state.festivalDraft?.enabled) {
+                    syncFestivalThemeEngine(state.festivalDraft || state.siteConfig?.festival_themes);
+                }
+            });
+        }
+
+        if (festivalEngine.rafId) return;
+
+        festivalEngine.lastTs = performance.now();
+        const tick = (now) => {
+            const cEl = document.getElementById('festival-canvas');
+            if (!cEl || cEl.style.display === 'none' || !festivalEngine.sprites.length) {
+                festivalEngine.rafId = null;
+                return;
+            }
+            if (document.hidden) {
+                festivalEngine.lastTs = now;
+                festivalEngine.rafId = requestAnimationFrame(tick);
+                return;
+            }
+
+            const dt = Math.min(0.05, Math.max(0.004, (now - festivalEngine.lastTs) / 1000));
+            festivalEngine.lastTs = now;
+
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            const vw = window.innerWidth;
+            const vh = window.innerHeight;
+            if (cEl.width !== Math.floor(vw * dpr) || cEl.height !== Math.floor(vh * dpr)) {
+                cEl.width = Math.floor(vw * dpr);
+                cEl.height = Math.floor(vh * dpr);
+            }
+
+            const ctx = cEl.getContext('2d');
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            ctx.clearRect(0, 0, vw, vh);
+
+            const s = festivalEngine.settings;
+            const basePxSize = 26 * s.thickness;
+            const baseSpeedPx = 68 * s.speed;
+            const tSec = now * 0.001;
+            const margin = 65;
+
+            for (let i = 0; i < festivalEngine.particles.length; i++) {
+                const p = festivalEngine.particles[i];
+                const dirSign = p.sp.dir === 'up' ? -1 : 1;
+                p.y += dirSign * baseSpeedPx * p.speedMul * dt;
+                const sway = Math.sin(tSec * p.swayFreq + p.phase) * p.swayAmp * s.wind;
+                p.x += (s.wind * 16 * dt) + sway * dt;
+                p.rot += p.rotSpeed * dt;
+
+                if (p.x > vw + margin) p.x = -margin;
+                if (p.x < -margin) p.x = vw + margin;
+
+                if ((dirSign === 1 && p.y > vh + margin) || (dirSign === -1 && p.y < -margin)) {
+                    const fresh = spawnFestivalParticle(vw, vh, festivalEngine.sprites, false);
+                    festivalEngine.particles[i] = fresh;
+                    continue;
+                }
+
+                const drawSize = basePxSize * p.baseScale;
+                if (p.sp.isCustomImg) {
+                    const entry = p.sp.imgEntry;
+                    if (!entry || !entry.ready) continue;
+                    const aspect = entry.aspect || 1;
+                    const dw = aspect >= 1 ? drawSize : drawSize * aspect;
+                    const dh = aspect >= 1 ? drawSize / aspect : drawSize;
+                    ctx.save();
+                    ctx.globalAlpha = Math.min(1, Math.max(0.05, s.opacity * p.alphaMul));
+                    ctx.translate(p.x, p.y);
+                    if (p.rot !== 0) ctx.rotate(p.rot);
+                    ctx.drawImage(entry.img, -dw / 2, -dh / 2, dw, dh);
+                    ctx.restore();
+                } else {
+                    ctx.save();
+                    ctx.globalAlpha = Math.min(1, Math.max(0.05, s.opacity * p.alphaMul));
+                    ctx.translate(p.x, p.y);
+                    if (p.rot !== 0) ctx.rotate(p.rot);
+                    ctx.drawImage(p.sp.canvas, -drawSize / 2, -drawSize / 2, drawSize, drawSize);
+                    ctx.restore();
+                }
+            }
+
+            festivalEngine.rafId = requestAnimationFrame(tick);
+        };
+        festivalEngine.rafId = requestAnimationFrame(tick);
+    }
+
+    function buildFestivalDraftFromConfig() {
+        const cur = (state.siteConfig && state.siteConfig.festival_themes) || DEFAULT_SITE_CONFIG.festival_themes;
+        return {
+            enabled: Boolean(cur.enabled),
+            active_themes: Array.isArray(cur.active_themes) ? [...cur.active_themes] : [],
+            custom_enabled: Boolean(cur.custom_enabled),
+            custom_direction: (cur.custom_direction === 'up' || cur.custom_direction === 'mix') ? cur.custom_direction : 'down',
+            custom_spin: cur.custom_spin !== false,
+            custom_greeting: String(cur.custom_greeting || '').trim(),
+            custom_images: Array.isArray(cur.custom_images) ? cur.custom_images.map((item) => ({ ...item })) : [],
+            thickness: Number(cur.thickness) || 1.0,
+            speed: Number(cur.speed) || 1.0,
+            density: Number(cur.density) || 55,
+            opacity: Number(cur.opacity) || 85,
+            wind: Number.isFinite(Number(cur.wind)) ? Number(cur.wind) : 45,
+            show_banner: cur.show_banner !== false,
+            over_modals: Boolean(cur.over_modals),
+            mobile_enabled: cur.mobile_enabled !== false
+        };
+    }
+
+    function renderAdminFestivalThemesPane(pane) {
+        if (!pane) return;
+        if (!state.festivalDraft) {
+            state.festivalDraft = buildFestivalDraftFromConfig();
+        }
+        const d = state.festivalDraft;
+        const activeCount = d.active_themes.length + (d.custom_enabled && d.custom_images.length ? 1 : 0);
+        const customImgs = Array.isArray(d.custom_images) ? d.custom_images : [];
+
+        pane.innerHTML = `
+            <div class="admin-pane-enter admin-list-stack">
+                <div class="admin-section-head">
+                    <div>
+                        <h3>Festival Themes Studio</h3>
+                        <p>Turn ON any Sri Lankan or seasonal festival theme, OR upload your own custom PNG / SVG / Icon files in bulk to fall or float across your website! Tune Thickness, Speed, Density &amp; Opacity live.</p>
+                    </div>
+                    <div class="festival-head-actions">
+                        <button type="button" class="btn btn-ghost btn-compact" onclick="resetFestivalDraftDefaults()">Reset Tuning</button>
+                        <button type="button" class="btn btn-danger-soft btn-compact" onclick="turnOffAllFestivalsDraft()">Turn All OFF</button>
+                        <button type="button" class="btn btn-primary btn-compact" id="save-festival-top-btn" onclick="saveFestivalThemesForm()">Save &amp; Publish</button>
+                    </div>
+                </div>
+
+                <!-- Master Toggle & Atmosphere Options -->
+                <div class="admin-card-box admin-list-stack">
+                    <label class="admin-switch-row" for="ft-enabled">
+                        <span>
+                            <strong>Enable Festival Themes on Website</strong>
+                            <small>${d.enabled && activeCount ? `Live Preview Active: ${activeCount} theme/custom pack(s) running` : 'Turn ON and enable one or more festivals or custom PNG icons below'}</small>
+                        </span>
+                        <span class="sl-switch">
+                            <input type="checkbox" id="ft-enabled" ${d.enabled ? 'checked' : ''} onchange="onFestivalDraftFieldChange('enabled', this.checked)" />
+                            <span class="sl-switch-slider"></span>
+                        </span>
+                    </label>
+                    <div class="festival-sub-toggles">
+                        <label class="admin-switch-row" for="ft-banner">
+                            <span>
+                                <strong>Festive Greeting Ribbon</strong>
+                                <small>Show top seasonal greeting strip matching active festival(s)</small>
+                            </span>
+                            <span class="sl-switch">
+                                <input type="checkbox" id="ft-banner" ${d.show_banner !== false ? 'checked' : ''} onchange="onFestivalDraftFieldChange('show_banner', this.checked)" />
+                                <span class="sl-switch-slider"></span>
+                            </span>
+                        </label>
+                        <label class="admin-switch-row" for="ft-over-modals">
+                            <span>
+                                <strong>Float Over Modals</strong>
+                                <small>Keep particles floating above popup modals too (click-through)</small>
+                            </span>
+                            <span class="sl-switch">
+                                <input type="checkbox" id="ft-over-modals" ${d.over_modals ? 'checked' : ''} onchange="onFestivalDraftFieldChange('over_modals', this.checked)" />
+                                <span class="sl-switch-slider"></span>
+                            </span>
+                        </label>
+                        <label class="admin-switch-row" for="ft-mobile">
+                            <span>
+                                <strong>Enable on Mobile Phones</strong>
+                                <small>Automatically optimizes particle count for smooth mobile performance</small>
+                            </span>
+                            <span class="sl-switch">
+                                <input type="checkbox" id="ft-mobile" ${d.mobile_enabled !== false ? 'checked' : ''} onchange="onFestivalDraftFieldChange('mobile_enabled', this.checked)" />
+                                <span class="sl-switch-slider"></span>
+                            </span>
+                        </label>
+                    </div>
+                </div>
+
+                <!-- Physics & Visual Tuning (Thickness, Speed, Density, Opacity, Wind) -->
+                <div class="admin-card-box">
+                    <h4 style="margin:0 0 12px;">Theme Particle Tuning (Thickness, Speed &amp; Density)</h4>
+                    <div class="festival-sliders-grid">
+                        <div class="festival-slider-item">
+                            <div class="festival-slider-head">
+                                <label for="ft-thickness">Thickness / Size</label>
+                                <span id="ft-thickness-val" class="festival-slider-badge">${Math.round(d.thickness * 100)}%</span>
+                            </div>
+                            <input type="range" id="ft-thickness" class="festival-range" min="0.4" max="2.6" step="0.05" value="${d.thickness}" oninput="onFestivalSliderInput('thickness', this.value, 'ft-thickness-val', v => Math.round(v * 100) + '%')" />
+                        </div>
+                        <div class="festival-slider-item">
+                            <div class="festival-slider-head">
+                                <label for="ft-speed">Fall / Float Speed</label>
+                                <span id="ft-speed-val" class="festival-slider-badge">${Math.round(d.speed * 100)}%</span>
+                            </div>
+                            <input type="range" id="ft-speed" class="festival-range" min="0.25" max="3.0" step="0.05" value="${d.speed}" oninput="onFestivalSliderInput('speed', this.value, 'ft-speed-val', v => Math.round(v * 100) + '%')" />
+                        </div>
+                        <div class="festival-slider-item">
+                            <div class="festival-slider-head">
+                                <label for="ft-density">Density / Amount</label>
+                                <span id="ft-density-val" class="festival-slider-badge">${Math.round(d.density)}%</span>
+                            </div>
+                            <input type="range" id="ft-density" class="festival-range" min="10" max="100" step="5" value="${d.density}" oninput="onFestivalSliderInput('density', this.value, 'ft-density-val', v => Math.round(v) + '%')" />
+                        </div>
+                        <div class="festival-slider-item">
+                            <div class="festival-slider-head">
+                                <label for="ft-opacity">Opacity / Brightness</label>
+                                <span id="ft-opacity-val" class="festival-slider-badge">${Math.round(d.opacity)}%</span>
+                            </div>
+                            <input type="range" id="ft-opacity" class="festival-range" min="15" max="100" step="5" value="${d.opacity}" oninput="onFestivalSliderInput('opacity', this.value, 'ft-opacity-val', v => Math.round(v) + '%')" />
+                        </div>
+                        <div class="festival-slider-item">
+                            <div class="festival-slider-head">
+                                <label for="ft-wind">Wind / Sway Drift</label>
+                                <span id="ft-wind-val" class="festival-slider-badge">${Math.round(d.wind)}%</span>
+                            </div>
+                            <input type="range" id="ft-wind" class="festival-range" min="0" max="100" step="5" value="${d.wind}" oninput="onFestivalSliderInput('wind', this.value, 'ft-wind-val', v => Math.round(v) + '%')" />
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Custom Uploaded PNG / SVG / Icon Particles Studio -->
+                <div class="admin-card-box admin-list-stack">
+                    <div class="festival-custom-head">
+                        <div>
+                            <h4 style="margin:0;">Custom Uploaded PNG / Icons / Stickers (${customImgs.length})</h4>
+                            <small style="color:var(--text-secondary);">Upload multiple transparent PNG, SVG, WebP, or icon images at once to fall or float across the screen</small>
+                        </div>
+                        <label class="sl-switch" title="Enable Custom Uploaded Particles">
+                            <input type="checkbox" id="ft-custom-enabled" ${d.custom_enabled ? 'checked' : ''} onchange="onFestivalDraftFieldChange('custom_enabled', this.checked); if (this.checked) onFestivalDraftFieldChange('enabled', true);" />
+                            <span class="sl-switch-slider"></span>
+                        </label>
+                    </div>
+
+                    <div class="festival-custom-controls-row">
+                        <label for="ft-custom-files" class="btn btn-primary btn-compact" style="margin:0; cursor:pointer;">+ Upload Multiple PNG / Icons</label>
+                        <input type="file" id="ft-custom-files" multiple accept="image/*,.png,.webp,.svg,.gif,.jpg,.jpeg,.ico,.avif" style="display:none;" onchange="handleFestivalCustomFilesSelected(this)" />
+                        ${customImgs.length ? `<button type="button" class="btn btn-danger-soft btn-compact" onclick="clearAllFestivalCustomImages()">Clear All (${customImgs.length})</button>` : ''}
+                        <div class="festival-custom-dir-select">
+                            <select id="ft-custom-dir" class="form-control" onchange="onFestivalDraftFieldChange('custom_direction', this.value)" aria-label="Custom particle direction">
+                                <option value="down" ${d.custom_direction === 'down' ? 'selected' : ''}>Fall Down (Top &rarr; Bottom)</option>
+                                <option value="up" ${d.custom_direction === 'up' ? 'selected' : ''}>Float Up (Bottom &rarr; Top)</option>
+                                <option value="mix" ${d.custom_direction === 'mix' ? 'selected' : ''}>Mix (Both Directions)</option>
+                            </select>
+                        </div>
+                        <label class="admin-switch-row" for="ft-custom-spin" style="padding:6px 10px; flex:0 0 auto;">
+                            <span style="margin-right:8px;">
+                                <strong style="font-size:0.8rem;">Gentle Spin</strong>
+                            </span>
+                            <span class="sl-switch">
+                                <input type="checkbox" id="ft-custom-spin" ${d.custom_spin !== false ? 'checked' : ''} onchange="onFestivalDraftFieldChange('custom_spin', this.checked)" />
+                                <span class="sl-switch-slider"></span>
+                            </span>
+                        </label>
+                    </div>
+
+                    <div class="festival-custom-url-row">
+                        <input type="url" id="ft-custom-url-input" class="form-control" placeholder="Or paste PNG / SVG / icon image URL (https://...)" />
+                        <button type="button" class="btn btn-ghost btn-compact" onclick="addFestivalCustomImageUrl()">+ Add Link</button>
+                    </div>
+
+                    <div class="form-group" style="margin:0;">
+                        <label for="ft-custom-greeting" style="font-size:0.78rem;">Optional Greeting Ribbon Text (for Custom Upload Theme)</label>
+                        <input type="text" id="ft-custom-greeting" class="form-control" placeholder="e.g. Special Season Sale — Shop Local Products!" maxlength="140" value="${escapeHtml(d.custom_greeting || '')}" oninput="onFestivalCustomGreetingInput(this.value)" />
+                    </div>
+
+                    ${customImgs.length ? `
+                        <div class="festival-custom-grid">
+                            ${customImgs.map((imgItem, idx) => `
+                                <div class="festival-custom-tile">
+                                    <button type="button" class="festival-custom-remove" onclick="removeFestivalCustomImage('${escapeHtml(imgItem.id)}')" title="Remove">&times;</button>
+                                    <div class="festival-custom-thumb">
+                                        <img src="${escapeHtml(imgItem.url)}" alt="${escapeHtml(imgItem.label || `Icon ${idx + 1}`)}" />
+                                    </div>
+                                    <div class="festival-custom-label" title="${escapeHtml(imgItem.label || `Icon ${idx + 1}`)}">${escapeHtml(imgItem.label || `Icon ${idx + 1}`)}</div>
+                                </div>
+                            `).join('')}
+                        </div>
+                    ` : `
+                        <div class="festival-custom-empty">
+                            No custom PNG/icons uploaded yet. Click <strong>"+ Upload Multiple PNG / Icons"</strong> to select 1, 5, 10, or 20+ transparent icons/stickers at once!
+                        </div>
+                    `}
+                </div>
+
+                <!-- Individual Sri Lankan & Seasonal Festivals ON/OFF Grid -->
+                <div class="admin-card-box">
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
+                        <h4 style="margin:0;">Built-in Sri Lankan &amp; Seasonal Festivals (${d.active_themes.length} / ${FESTIVAL_THEMES_META.length} Selected)</h4>
+                        <span style="font-size:0.78rem; color:var(--text-secondary);">Toggle any festival ON to preview live instantly</span>
+                    </div>
+                    <div class="festival-cards-grid">
+                        ${FESTIVAL_THEMES_META.map((m) => {
+                            const isOn = d.active_themes.includes(m.key);
+                            return `
+                                <div class="festival-card ${isOn ? 'is-active' : ''}" style="--ft-accent:${m.accent};">
+                                    <div class="festival-card-top">
+                                        <div class="festival-card-icon">${getFestivalSvgIcon(m.key, 26)}</div>
+                                        <div class="festival-card-titles">
+                                            <div class="festival-card-name">${escapeHtml(m.name)}</div>
+                                            <div class="festival-card-local">${escapeHtml(m.localName)}</div>
+                                        </div>
+                                        <label class="sl-switch" title="Toggle ${escapeHtml(m.name)} ON/OFF">
+                                            <input type="checkbox" ${isOn ? 'checked' : ''} onchange="toggleFestivalThemeDraft('${m.key}', this.checked)" />
+                                            <span class="sl-switch-slider"></span>
+                                        </label>
+                                    </div>
+                                    <p class="festival-card-desc">${escapeHtml(m.desc)}</p>
+                                    <div class="festival-card-foot">
+                                        <span class="badge ${isOn ? 'badge-verified' : 'badge-source'}">${isOn ? 'ON' : 'OFF'}</span>
+                                        <button type="button" class="btn btn-ghost btn-compact" onclick="useOnlyFestivalThemeDraft('${m.key}')">Activate Only This</button>
+                                    </div>
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
+                </div>
+
+                <div class="popup-ad-admin-footer">
+                    <button type="button" class="btn btn-primary" id="save-festival-bottom-btn" onclick="saveFestivalThemesForm()">Save &amp; Publish Festival Themes</button>
+                </div>
+            </div>
+        `;
+        pane.querySelectorAll('select.form-control').forEach(initPremiumSelect);
+    }
+
+    window.handleFestivalCustomFilesSelected = async function handleFestivalCustomFilesSelected(inp) {
+        const files = Array.from(inp?.files || []);
+        if (!files.length) return;
+        if (!state.festivalDraft) state.festivalDraft = buildFestivalDraftFromConfig();
+
+        let added = 0;
+        for (let i = 0; i < files.length; i++) {
+            const file = files[i];
+            if (!file) continue;
+            const extMatch = String(file.name || '').toLowerCase().match(/\.([a-z0-9]+)$/);
+            const rawExt = extMatch ? extMatch[1] : '';
+            try {
+                let finalBlob = file;
+                let finalExt = rawExt || 'png';
+                if ((rawExt === 'svg' || rawExt === 'gif') && file.size <= 900 * 1024) {
+                    finalBlob = file;
+                    finalExt = rawExt;
+                } else {
+                    const comp = await compressImageSource(file, 280, 280, 0.9, true, { maxBytes: 120 * 1024 });
+                    finalBlob = comp.blob;
+                    finalExt = comp.ext || 'webp';
+                }
+                const previewUrl = URL.createObjectURL(finalBlob);
+                const id = `cf_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`;
+                state.pendingFestivalCustomFiles[id] = {
+                    blob: finalBlob,
+                    ext: finalExt,
+                    previewUrl,
+                    label: file.name || `icon_${i + 1}.${finalExt}`
+                };
+                state.festivalDraft.custom_images.push({
+                    id,
+                    url: previewUrl,
+                    label: file.name || `Icon ${state.festivalDraft.custom_images.length + 1}`
+                });
+                added++;
+            } catch (err) {
+                console.warn('Skipping custom festival image:', file.name, err);
+            }
+        }
+        if (inp) inp.value = '';
+        if (added > 0) {
+            state.festivalDraft.custom_enabled = true;
+            state.festivalDraft.enabled = true;
+            syncFestivalThemeEngine(state.festivalDraft);
+            renderAdminFestivalThemesPane(document.getElementById('admin-main-pane'));
+            showToast(`Added ${added} custom image(s)! Live preview active — click Save & Publish to keep permanently.`);
+        } else {
+            showToast('Could not read the selected image files.', 'error');
+        }
+    };
+
+    window.addFestivalCustomImageUrl = function addFestivalCustomImageUrl() {
+        const inp = document.getElementById('ft-custom-url-input');
+        const clean = safeImageUrl(inp?.value || '');
+        if (!clean) {
+            showToast('Please enter a valid http:// or https:// image URL.', 'warn');
+            return;
+        }
+        if (!state.festivalDraft) state.festivalDraft = buildFestivalDraftFromConfig();
+        const id = `cu_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        const nameGuess = clean.split('/').pop()?.split('?')[0] || 'Custom Icon';
+        state.festivalDraft.custom_images.push({
+            id,
+            url: clean,
+            label: nameGuess.slice(0, 40)
+        });
+        state.festivalDraft.custom_enabled = true;
+        state.festivalDraft.enabled = true;
+        if (inp) inp.value = '';
+        syncFestivalThemeEngine(state.festivalDraft);
+        renderAdminFestivalThemesPane(document.getElementById('admin-main-pane'));
+        showToast('Added custom image link!');
+    };
+
+    window.removeFestivalCustomImage = function removeFestivalCustomImage(id) {
+        if (!state.festivalDraft) state.festivalDraft = buildFestivalDraftFromConfig();
+        const pend = state.pendingFestivalCustomFiles?.[id];
+        if (pend?.previewUrl && pend.previewUrl.startsWith('blob:')) {
+            try { URL.revokeObjectURL(pend.previewUrl); } catch (e) {}
+        }
+        delete state.pendingFestivalCustomFiles[id];
+        state.festivalDraft.custom_images = (state.festivalDraft.custom_images || []).filter((item) => item.id !== id);
+        if (!state.festivalDraft.custom_images.length) {
+            state.festivalDraft.custom_enabled = false;
+        }
+        syncFestivalThemeEngine(state.festivalDraft);
+        renderAdminFestivalThemesPane(document.getElementById('admin-main-pane'));
+    };
+
+    window.clearAllFestivalCustomImages = function clearAllFestivalCustomImages() {
+        if (!state.festivalDraft) state.festivalDraft = buildFestivalDraftFromConfig();
+        Object.values(state.pendingFestivalCustomFiles || {}).forEach((item) => {
+            if (item?.previewUrl && item.previewUrl.startsWith('blob:')) {
+                try { URL.revokeObjectURL(item.previewUrl); } catch (e) {}
+            }
+        });
+        state.pendingFestivalCustomFiles = {};
+        state.festivalDraft.custom_images = [];
+        state.festivalDraft.custom_enabled = false;
+        syncFestivalThemeEngine(state.festivalDraft);
+        renderAdminFestivalThemesPane(document.getElementById('admin-main-pane'));
+        showToast('Cleared custom uploaded images in draft.');
+    };
+
+    window.onFestivalCustomGreetingInput = function onFestivalCustomGreetingInput(val) {
+        if (!state.festivalDraft) state.festivalDraft = buildFestivalDraftFromConfig();
+        state.festivalDraft.custom_greeting = String(val || '');
+        syncFestivalThemeEngine(state.festivalDraft);
+    };
+
+    window.onFestivalDraftFieldChange = function onFestivalDraftFieldChange(field, val) {
+        if (!state.festivalDraft) state.festivalDraft = buildFestivalDraftFromConfig();
+        state.festivalDraft[field] = val;
+        syncFestivalThemeEngine(state.festivalDraft);
+        renderAdminFestivalThemesPane(document.getElementById('admin-main-pane'));
+    };
+
+    window.onFestivalSliderInput = function onFestivalSliderInput(field, rawVal, badgeId, formatter) {
+        if (!state.festivalDraft) state.festivalDraft = buildFestivalDraftFromConfig();
+        const num = Number(rawVal);
+        state.festivalDraft[field] = Number.isFinite(num) ? num : state.festivalDraft[field];
+        const badge = document.getElementById(badgeId);
+        if (badge && typeof formatter === 'function') {
+            badge.textContent = formatter(state.festivalDraft[field]);
+        }
+        syncFestivalThemeEngine(state.festivalDraft);
+    };
+
+    window.toggleFestivalThemeDraft = function toggleFestivalThemeDraft(key, enabled) {
+        if (!state.festivalDraft) state.festivalDraft = buildFestivalDraftFromConfig();
+        const set = new Set(state.festivalDraft.active_themes || []);
+        if (enabled) {
+            set.add(key);
+            state.festivalDraft.enabled = true;
+        } else {
+            set.delete(key);
+        }
+        state.festivalDraft.active_themes = Array.from(set);
+        syncFestivalThemeEngine(state.festivalDraft);
+        renderAdminFestivalThemesPane(document.getElementById('admin-main-pane'));
+    };
+
+    window.useOnlyFestivalThemeDraft = function useOnlyFestivalThemeDraft(key) {
+        if (!state.festivalDraft) state.festivalDraft = buildFestivalDraftFromConfig();
+        state.festivalDraft.enabled = true;
+        state.festivalDraft.active_themes = [key];
+        syncFestivalThemeEngine(state.festivalDraft);
+        renderAdminFestivalThemesPane(document.getElementById('admin-main-pane'));
+        const meta = FESTIVAL_THEMES_META.find((m) => m.key === key);
+        showToast(`Previewing "${meta?.name || key}" — click Save & Publish to apply for all visitors!`);
+    };
+
+    window.turnOffAllFestivalsDraft = function turnOffAllFestivalsDraft() {
+        if (!state.festivalDraft) state.festivalDraft = buildFestivalDraftFromConfig();
+        state.festivalDraft.enabled = false;
+        state.festivalDraft.active_themes = [];
+        state.festivalDraft.custom_enabled = false;
+        syncFestivalThemeEngine(state.festivalDraft);
+        renderAdminFestivalThemesPane(document.getElementById('admin-main-pane'));
+        showToast('All festival & custom themes turned OFF in draft. Click Save & Publish to apply.');
+    };
+
+    window.resetFestivalDraftDefaults = function resetFestivalDraftDefaults() {
+        if (!state.festivalDraft) state.festivalDraft = buildFestivalDraftFromConfig();
+        state.festivalDraft.thickness = 1.0;
+        state.festivalDraft.speed = 1.0;
+        state.festivalDraft.density = 55;
+        state.festivalDraft.opacity = 85;
+        state.festivalDraft.wind = 45;
+        syncFestivalThemeEngine(state.festivalDraft);
+        renderAdminFestivalThemesPane(document.getElementById('admin-main-pane'));
+        showToast('Reset particle thickness, speed & density to default values.');
+    };
+
+    window.saveFestivalThemesForm = async function saveFestivalThemesForm() {
+        if (!state.adminSession?.admin?.is_super_admin) {
+            showToast('Only Super Admin can configure festival themes.', 'warn');
+            return;
+        }
+        if (!state.festivalDraft) state.festivalDraft = buildFestivalDraftFromConfig();
+        const topBtn = document.getElementById('save-festival-top-btn');
+        const botBtn = document.getElementById('save-festival-bottom-btn');
+        [topBtn, botBtn].forEach((b) => { if (b) { b.disabled = true; b.textContent = 'Saving...'; } });
+        try {
+            const finalCustomImages = [];
+            const draftImgs = Array.isArray(state.festivalDraft.custom_images) ? state.festivalDraft.custom_images : [];
+            const pendingKeys = draftImgs.filter((im) => Boolean(state.pendingFestivalCustomFiles?.[im.id]));
+            let uploadedCount = 0;
+
+            for (let i = 0; i < draftImgs.length; i++) {
+                const im = draftImgs[i];
+                const pend = state.pendingFestivalCustomFiles?.[im.id];
+                if (pend && pend.blob) {
+                    uploadedCount++;
+                    [topBtn, botBtn].forEach((b) => { if (b) b.textContent = `Uploading (${uploadedCount}/${pendingKeys.length})...`; });
+                    const publicUrl = await uploadProductImage(`festival_custom_${uploadedCount}`, pend.blob, pend.ext || 'png');
+                    if (pend.previewUrl && pend.previewUrl.startsWith('blob:')) {
+                        try { URL.revokeObjectURL(pend.previewUrl); } catch (e) {}
+                    }
+                    delete state.pendingFestivalCustomFiles[im.id];
+                    finalCustomImages.push({
+                        id: im.id,
+                        url: publicUrl,
+                        label: im.label || `Icon ${i + 1}`
+                    });
+                } else {
+                    const cleanUrl = safeImageUrl(im.url);
+                    if (cleanUrl) {
+                        finalCustomImages.push({
+                            id: im.id,
+                            url: cleanUrl,
+                            label: im.label || `Icon ${i + 1}`
+                        });
+                    }
+                }
+            }
+
+            const payload = {
+                enabled: Boolean(state.festivalDraft.enabled),
+                active_themes: Array.isArray(state.festivalDraft.active_themes) ? [...state.festivalDraft.active_themes] : [],
+                custom_enabled: Boolean(state.festivalDraft.custom_enabled && finalCustomImages.length),
+                custom_direction: (state.festivalDraft.custom_direction === 'up' || state.festivalDraft.custom_direction === 'mix') ? state.festivalDraft.custom_direction : 'down',
+                custom_spin: state.festivalDraft.custom_spin !== false,
+                custom_greeting: String(state.festivalDraft.custom_greeting || '').trim(),
+                custom_images: finalCustomImages,
+                thickness: Number(state.festivalDraft.thickness) || 1.0,
+                speed: Number(state.festivalDraft.speed) || 1.0,
+                density: Number(state.festivalDraft.density) || 55,
+                opacity: Number(state.festivalDraft.opacity) || 85,
+                wind: Number.isFinite(Number(state.festivalDraft.wind)) ? Number(state.festivalDraft.wind) : 45,
+                show_banner: state.festivalDraft.show_banner !== false,
+                over_modals: Boolean(state.festivalDraft.over_modals),
+                mobile_enabled: state.festivalDraft.mobile_enabled !== false
+            };
+            await saveSiteConfigPatch({ festival_themes: payload });
+            state.festivalDraft = buildFestivalDraftFromConfig();
+            syncFestivalThemeEngine(state.festivalDraft);
+            renderAdminFestivalThemesPane(document.getElementById('admin-main-pane'));
+            const activeTotal = payload.active_themes.length + (payload.custom_enabled ? 1 : 0);
+            showToast(payload.enabled && activeTotal
+                ? `Published ${activeTotal} festival / custom theme(s) globally!`
+                : 'Festival themes saved (currently OFF).');
+        } catch (err) {
+            showToast(`Save failed: ${err.message}`, 'error');
+        } finally {
+            if (topBtn) { topBtn.disabled = false; topBtn.textContent = 'Save & Publish'; }
+            if (botBtn) { botBtn.disabled = false; botBtn.textContent = 'Save & Publish Festival Themes'; }
         }
     };
 

@@ -1094,11 +1094,44 @@
         }
     }
 
-    async function loadCategoriesFromDB() {
+    const SS_TAXONOMY_CACHE_KEY = 'sl_taxonomy_cache_v1';
+    const TAXONOMY_CACHE_TTL_MS = 5 * 60 * 1000;
+
+    async function loadCategoriesFromDB(forceRefresh = true) {
         mergeCategories();
         mergeBrands();
         const cfg = getConfig();
         if (!cfg.isConfigured) return;
+
+        if (!forceRefresh) {
+            try {
+                const raw = sessionStorage.getItem(SS_TAXONOMY_CACHE_KEY);
+                if (raw) {
+                    const cached = JSON.parse(raw);
+                    if (cached && cached.ts && (Date.now() - cached.ts < TAXONOMY_CACHE_TTL_MS)) {
+                        if (cached.shortMap && typeof cached.shortMap === 'object') state.categoryShortLabels = cached.shortMap;
+                        if (cached.brandLogoMap && typeof cached.brandLogoMap === 'object') {
+                            state.brandLogos = cached.brandLogoMap;
+                            try { localStorage.setItem(LS_BRAND_LOGOS_KEY, JSON.stringify(cached.brandLogoMap)); } catch (e) {}
+                        }
+                        if (cached.taxonomyCounts) state.taxonomyCounts = cached.taxonomyCounts;
+                        if (Array.isArray(cached.categories) && cached.categories.length > 0) {
+                            state.categories = cached.categories;
+                            populateCategorySelect(document.getElementById('f-category')?.value || state.categories[0] || 'General', 'f-category');
+                            populateCategorySelect(document.getElementById('e-category')?.value || state.categories[0] || 'General', 'e-category');
+                            renderCategoryPills();
+                        }
+                        if (Array.isArray(cached.brands) && cached.brands.length > 0) {
+                            state.brands = cached.brands;
+                            populateBrandSelect(document.getElementById('f-brand')?.value || '', 'f-brand');
+                            populateBrandSelect(document.getElementById('e-brand')?.value || '', 'e-brand');
+                        }
+                        refreshVisibleCatalogViews();
+                        return;
+                    }
+                }
+            } catch (e) {}
+        }
 
         const managedCats = [];
         const managedBrands = [];
@@ -1217,6 +1250,16 @@
                 mergeBrands(managedBrands);
             }
             refreshVisibleCatalogViews();
+            try {
+                sessionStorage.setItem(SS_TAXONOMY_CACHE_KEY, JSON.stringify({
+                    ts: Date.now(),
+                    categories: state.categories,
+                    brands: state.brands,
+                    shortMap,
+                    brandLogoMap,
+                    taxonomyCounts: state.taxonomyCounts
+                }));
+            } catch (e) {}
         } catch (e) {}
     }
 
@@ -1421,7 +1464,7 @@
     window.refreshAll = function refreshAll(playSound = false) {
         loadSiteConfigFromDB();
         loadStats();
-        loadCategoriesFromDB();
+        loadCategoriesFromDB(playSound === true);
         window.reloadProducts(true);
         if (isProfilePageOpen() && !state.profileLoading) {
             window.refreshProfilePageData();
@@ -4227,6 +4270,7 @@
                 apikey: cfg.SUPABASE_ANON_KEY,
                 Authorization: `Bearer ${cfg.SUPABASE_ANON_KEY}`,
                 'Content-Type': mime,
+                'cache-control': '31536000',
                 'x-upsert': 'false'
             },
             body: blob
@@ -6029,7 +6073,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             }
 
             if (!loadedViaRpc) {
-                const { data: allProds } = await supaFetch('/rest/v1/sl_products?select=*&order=created_at.desc&limit=500', { method: 'GET', useAnon: true });
+                const { data: allProds } = await supaFetch('/rest/v1/sl_products?select=barcode,name,brand,category,size,unit,image_url,verified,created_at,submitted_by_email,submitted_by_name&order=created_at.desc&limit=500', { method: 'GET', useAnon: true });
                 const rows = Array.isArray(allProds) ? allProds : [];
                 const myProducts = rows.filter((p) => matchesProfileProduct(p, info));
 
@@ -9654,6 +9698,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                 apikey: cfg.SUPABASE_ANON_KEY,
                 Authorization: `Bearer ${cfg.SUPABASE_ANON_KEY}`,
                 'Content-Type': mime,
+                'cache-control': '31536000',
                 'x-upsert': 'false'
             },
             body: file
@@ -11331,7 +11376,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                     <div class="festival-custom-head">
                         <div>
                             <h4 style="margin:0;">Custom Uploaded PNG / GIF / Icons / Stickers (${customImgs.length})</h4>
-                            <small style="color:var(--text-secondary);">Upload multiple animated GIF, transparent PNG, SVG, WebP, or icon images at once to fall or float across the screen</small>
+                            <small style="color:var(--text-secondary);">Upload multiple animated GIF, transparent PNG, SVG, WebP, or icon images at once to fall or float across the screen <span style="opacity:0.8;">(Tip: compact GIFs under 400 KB save Supabase egress)</span></small>
                         </div>
                         <label class="sl-switch" title="Enable Custom Uploaded Particles">
                             <input type="checkbox" id="ft-custom-enabled" ${d.custom_enabled ? 'checked' : ''} onchange="onFestivalDraftFieldChange('custom_enabled', this.checked); if (this.checked) onFestivalDraftFieldChange('enabled', true);" />

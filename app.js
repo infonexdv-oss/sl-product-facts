@@ -4234,6 +4234,12 @@
 
         if (!resp.ok) {
             const txt = await resp.text();
+            if (/InvalidMimeType|invalid_mime_type|"415"/i.test(txt)) {
+                throw new Error(`Supabase bucket rejected "${mime}". Run the latest supabase-admin-auth.sql in Supabase SQL Editor to enable GIF / SVG uploads.`);
+            }
+            if (resp.status === 413 || /Payload too large|EntityTooLarge|exceeded the maximum allowed size/i.test(txt)) {
+                throw new Error('Image exceeds the Supabase bucket size limit (update product-images bucket to 5 MB via supabase-admin-auth.sql).');
+            }
             throw new Error(`Image upload failed (${resp.status}): ${txt}`);
         }
 
@@ -11656,6 +11662,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                         try { URL.revokeObjectURL(pend.previewUrl); } catch (e) {}
                     }
                     delete state.pendingFestivalCustomFiles[im.id];
+                    im.url = publicUrl;
                     finalCustomImages.push({
                         id: im.id,
                         url: publicUrl,

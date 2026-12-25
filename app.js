@@ -10198,6 +10198,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
 
     const festivalEngine = {
         rafId: null,
+        running: false,
         particles: [],
         sprites: [],
         activeKeySig: '',
@@ -10206,6 +10207,67 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         settings: null,
         imageCache: new Map()
     };
+
+    function getFestivalDomLayer(createIfMissing = false) {
+        let layer = document.getElementById('festival-dom-layer');
+        if (!layer && createIfMissing && document.body) {
+            layer = document.createElement('div');
+            layer.id = 'festival-dom-layer';
+            layer.className = 'festival-dom-layer';
+            layer.setAttribute('aria-hidden', 'true');
+            const canvas = document.getElementById('festival-canvas');
+            if (canvas && canvas.parentNode) {
+                canvas.parentNode.insertBefore(layer, canvas.nextSibling);
+            } else {
+                document.body.appendChild(layer);
+            }
+        }
+        return layer;
+    }
+
+    function removeFestivalParticleEl(p) {
+        if (p && p.el) {
+            if (p.el.parentNode) p.el.parentNode.removeChild(p.el);
+            p.el = null;
+        }
+    }
+
+    function clearFestivalDomLayer() {
+        for (let i = 0; i < festivalEngine.particles.length; i++) {
+            const p = festivalEngine.particles[i];
+            if (p) p.el = null;
+        }
+        const layer = getFestivalDomLayer(false);
+        if (layer) layer.innerHTML = '';
+    }
+
+    function attachFestivalParticleEl(p, domLayer) {
+        if (!p || !p.sp || !p.sp.isCustomImg || !domLayer || !p.sp.url) return null;
+        const el = document.createElement('img');
+        el.className = 'festival-dom-particle';
+        el.alt = '';
+        el.draggable = false;
+        el.style.visibility = 'hidden';
+        el.style.transform = 'translate3d(-9999px, -9999px, 0)';
+        const entry = p.sp.imgEntry;
+        el.onload = () => {
+            if (entry && !entry.ready) {
+                entry.ready = true;
+                entry.aspect = (el.naturalWidth && el.naturalHeight) ? (el.naturalWidth / el.naturalHeight) : 1;
+            }
+        };
+        el.onerror = () => {
+            el.style.visibility = 'hidden';
+        };
+        el.src = p.sp.url;
+        domLayer.appendChild(el);
+        p.el = el;
+        p._visible = false;
+        p._lastDw = 0;
+        p._lastDh = 0;
+        p._lastOpacity = -1;
+        return el;
+    }
 
     function safeFestivalSpriteUrl(url, allowBlob = false) {
         const s = String(url || '').trim();
@@ -10244,6 +10306,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             const dir = dirMode === 'mix' ? (idx % 2 === 0 ? 'down' : 'up') : (dirMode === 'up' ? 'up' : 'down');
             out.push({
                 isCustomImg: true,
+                url: safeU,
                 imgEntry,
                 dir,
                 spin
@@ -10818,6 +10881,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
     }
 
     function stopFestivalThemeCanvas() {
+        festivalEngine.running = false;
         if (festivalEngine.rafId) {
             cancelAnimationFrame(festivalEngine.rafId);
             festivalEngine.rafId = null;
@@ -10828,17 +10892,22 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
             canvas.style.display = 'none';
         }
+        clearFestivalDomLayer();
+        const domLayer = getFestivalDomLayer(false);
+        if (domLayer) {
+            domLayer.style.display = 'none';
+        }
         festivalEngine.particles = [];
     }
 
-    function spawnFestivalParticle(w, h, spritePool, randomY = false) {
+    function spawnFestivalParticle(w, h, spritePool, randomY = false, domLayer = null) {
         const sp = spritePool[Math.floor(Math.random() * spritePool.length)];
         const baseScale = 0.55 + Math.random() * 0.75;
         const margin = 60;
         const y = randomY
             ? Math.random() * (h + margin * 2) - margin
             : (sp.dir === 'up' ? h + margin + Math.random() * 40 : -margin - Math.random() * 40);
-        return {
+        const p = {
             sp,
             x: Math.random() * w,
             y,
@@ -10847,10 +10916,19 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             swayAmp: 10 + Math.random() * 26,
             swayFreq: 0.7 + Math.random() * 1.1,
             phase: Math.random() * Math.PI * 2,
-            rot: Math.random() * Math.PI * 2,
+            rot: sp.spin ? Math.random() * Math.PI * 2 : 0,
             rotSpeed: ((Math.random() - 0.5) * 1.2) * sp.spin,
-            alphaMul: 0.68 + Math.random() * 0.32
+            alphaMul: 0.68 + Math.random() * 0.32,
+            el: null,
+            _visible: false,
+            _lastDw: 0,
+            _lastDh: 0,
+            _lastOpacity: -1
         };
+        if (sp.isCustomImg && domLayer) {
+            attachFestivalParticleEl(p, domLayer);
+        }
+        return p;
     }
 
     function syncFestivalThemeEngine(rawFtConfig) {
@@ -10894,10 +10972,34 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         }
 
         const canvas = document.getElementById('festival-canvas');
-        if (!canvas) return;
-        canvas.style.display = 'block';
-        canvas.style.zIndex = ft.over_modals ? '10060' : '85';
+        const domLayer = getFestivalDomLayer(true);
+        if (!canvas && !domLayer) return;
 
+        const hasBuiltInSprites = activeKeys.length > 0;
+        const hasCustomDomSprites = customImages.length > 0;
+        const zIdx = ft.over_modals ? '10060' : '85';
+
+        if (canvas) {
+            if (hasBuiltInSprites) {
+                canvas.style.display = 'block';
+                canvas.style.zIndex = zIdx;
+            } else {
+                const cCtx = canvas.getContext('2d');
+                if (cCtx) cCtx.clearRect(0, 0, canvas.width, canvas.height);
+                canvas.style.display = 'none';
+            }
+        }
+        if (domLayer) {
+            if (hasCustomDomSprites) {
+                domLayer.style.display = 'block';
+                domLayer.style.zIndex = zIdx;
+            } else {
+                clearFestivalDomLayer();
+                domLayer.style.display = 'none';
+            }
+        }
+
+        festivalEngine.running = true;
         festivalEngine.settings = {
             thickness: Math.min(2.6, Math.max(0.4, Number(ft.thickness) || 1.0)),
             speed: Math.min(3.0, Math.max(0.25, Number(ft.speed) || 1.0)),
@@ -10912,6 +11014,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         const keySig = `${activeKeys.slice().sort().join(',')}#${customSig}`;
         if (festivalEngine.activeKeySig !== keySig || !festivalEngine.sprites.length) {
             festivalEngine.activeKeySig = keySig;
+            clearFestivalDomLayer();
             let combined = [];
             activeKeys.forEach((k) => {
                 combined = combined.concat(buildFestivalThemeSprites(k));
@@ -10927,7 +11030,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             const dpr = Math.min(window.devicePixelRatio || 1, 2);
             const w = window.innerWidth;
             const h = window.innerHeight;
-            if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+            if (canvas && hasBuiltInSprites && (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr))) {
                 canvas.width = Math.floor(w * dpr);
                 canvas.height = Math.floor(h * dpr);
                 canvas.style.width = `${w}px`;
@@ -10940,9 +11043,12 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         const mobileFactor = isMobileViewport ? 0.55 : 1;
         const targetCount = Math.max(6, Math.round((festivalEngine.settings.density / 100) * 78 * mobileFactor));
         while (festivalEngine.particles.length < targetCount) {
-            festivalEngine.particles.push(spawnFestivalParticle(w, h, festivalEngine.sprites, true));
+            festivalEngine.particles.push(spawnFestivalParticle(w, h, festivalEngine.sprites, true, domLayer));
         }
         if (festivalEngine.particles.length > targetCount) {
+            for (let i = targetCount; i < festivalEngine.particles.length; i++) {
+                removeFestivalParticleEl(festivalEngine.particles[i]);
+            }
             festivalEngine.particles.length = targetCount;
         }
 
@@ -10962,8 +11068,15 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
 
         festivalEngine.lastTs = performance.now();
         const tick = (now) => {
+            if (!festivalEngine.running || !festivalEngine.sprites.length) {
+                festivalEngine.rafId = null;
+                return;
+            }
             const cEl = document.getElementById('festival-canvas');
-            if (!cEl || cEl.style.display === 'none' || !festivalEngine.sprites.length) {
+            const dLayer = getFestivalDomLayer(false);
+            const hasCanvas = Boolean(cEl && cEl.style.display !== 'none');
+            const hasDom = Boolean(dLayer && dLayer.style.display !== 'none');
+            if (!hasCanvas && !hasDom) {
                 festivalEngine.rafId = null;
                 return;
             }
@@ -10976,17 +11089,19 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             const dt = Math.min(0.05, Math.max(0.004, (now - festivalEngine.lastTs) / 1000));
             festivalEngine.lastTs = now;
 
-            const dpr = Math.min(window.devicePixelRatio || 1, 2);
             const vw = window.innerWidth;
             const vh = window.innerHeight;
-            if (cEl.width !== Math.floor(vw * dpr) || cEl.height !== Math.floor(vh * dpr)) {
-                cEl.width = Math.floor(vw * dpr);
-                cEl.height = Math.floor(vh * dpr);
+            let ctx = null;
+            if (hasCanvas) {
+                const dpr = Math.min(window.devicePixelRatio || 1, 2);
+                if (cEl.width !== Math.floor(vw * dpr) || cEl.height !== Math.floor(vh * dpr)) {
+                    cEl.width = Math.floor(vw * dpr);
+                    cEl.height = Math.floor(vh * dpr);
+                }
+                ctx = cEl.getContext('2d');
+                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                ctx.clearRect(0, 0, vw, vh);
             }
-
-            const ctx = cEl.getContext('2d');
-            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-            ctx.clearRect(0, 0, vw, vh);
 
             const s = festivalEngine.settings;
             const basePxSize = 26 * s.thickness;
@@ -11006,27 +11121,61 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                 if (p.x < -margin) p.x = vw + margin;
 
                 if ((dirSign === 1 && p.y > vh + margin) || (dirSign === -1 && p.y < -margin)) {
-                    const fresh = spawnFestivalParticle(vw, vh, festivalEngine.sprites, false);
+                    const fresh = spawnFestivalParticle(vw, vh, festivalEngine.sprites, false, null);
+                    if (p.el && fresh.sp.isCustomImg && p.sp.url === fresh.sp.url) {
+                        fresh.el = p.el;
+                        fresh.el.style.transform = 'translate3d(-9999px, -9999px, 0)';
+                    } else {
+                        removeFestivalParticleEl(p);
+                        if (fresh.sp.isCustomImg && dLayer) {
+                            attachFestivalParticleEl(fresh, dLayer);
+                        }
+                    }
                     festivalEngine.particles[i] = fresh;
                     continue;
                 }
 
                 const drawSize = basePxSize * p.baseScale;
+                const alpha = Math.min(1, Math.max(0.05, s.opacity * p.alphaMul));
                 if (p.sp.isCustomImg) {
                     const entry = p.sp.imgEntry;
-                    if (!entry || !entry.ready) continue;
+                    if (!p.el && dLayer) {
+                        attachFestivalParticleEl(p, dLayer);
+                    }
+                    const el = p.el;
+                    if (!el) continue;
+                    if (!entry || !entry.ready) {
+                        if (p._visible) {
+                            el.style.visibility = 'hidden';
+                            p._visible = false;
+                        }
+                        continue;
+                    }
+                    if (!p._visible) {
+                        el.style.visibility = 'visible';
+                        p._visible = true;
+                    }
                     const aspect = entry.aspect || 1;
                     const dw = aspect >= 1 ? drawSize : drawSize * aspect;
                     const dh = aspect >= 1 ? drawSize / aspect : drawSize;
+                    if (Math.abs(dw - p._lastDw) > 0.15 || Math.abs(dh - p._lastDh) > 0.15) {
+                        el.style.width = `${dw.toFixed(1)}px`;
+                        el.style.height = `${dh.toFixed(1)}px`;
+                        p._lastDw = dw;
+                        p._lastDh = dh;
+                    }
+                    if (Math.abs(alpha - p._lastOpacity) > 0.01) {
+                        el.style.opacity = alpha.toFixed(3);
+                        p._lastOpacity = alpha;
+                    }
+                    const tx = p.x - dw / 2;
+                    const ty = p.y - dh / 2;
+                    el.style.transform = p.rot !== 0
+                        ? `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) rotate(${p.rot.toFixed(4)}rad)`
+                        : `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0)`;
+                } else if (ctx) {
                     ctx.save();
-                    ctx.globalAlpha = Math.min(1, Math.max(0.05, s.opacity * p.alphaMul));
-                    ctx.translate(p.x, p.y);
-                    if (p.rot !== 0) ctx.rotate(p.rot);
-                    ctx.drawImage(entry.img, -dw / 2, -dh / 2, dw, dh);
-                    ctx.restore();
-                } else {
-                    ctx.save();
-                    ctx.globalAlpha = Math.min(1, Math.max(0.05, s.opacity * p.alphaMul));
+                    ctx.globalAlpha = alpha;
                     ctx.translate(p.x, p.y);
                     if (p.rot !== 0) ctx.rotate(p.rot);
                     ctx.drawImage(p.sp.canvas, -drawSize / 2, -drawSize / 2, drawSize, drawSize);
@@ -11175,8 +11324,8 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                 <div class="admin-card-box admin-list-stack">
                     <div class="festival-custom-head">
                         <div>
-                            <h4 style="margin:0;">Custom Uploaded PNG / Icons / Stickers (${customImgs.length})</h4>
-                            <small style="color:var(--text-secondary);">Upload multiple transparent PNG, SVG, WebP, or icon images at once to fall or float across the screen</small>
+                            <h4 style="margin:0;">Custom Uploaded PNG / GIF / Icons / Stickers (${customImgs.length})</h4>
+                            <small style="color:var(--text-secondary);">Upload multiple animated GIF, transparent PNG, SVG, WebP, or icon images at once to fall or float across the screen</small>
                         </div>
                         <label class="sl-switch" title="Enable Custom Uploaded Particles">
                             <input type="checkbox" id="ft-custom-enabled" ${d.custom_enabled ? 'checked' : ''} onchange="onFestivalDraftFieldChange('custom_enabled', this.checked); if (this.checked) onFestivalDraftFieldChange('enabled', true);" />
@@ -11185,8 +11334,8 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                     </div>
 
                     <div class="festival-custom-controls-row">
-                        <label for="ft-custom-files" class="btn btn-primary btn-compact" style="margin:0; cursor:pointer;">+ Upload Multiple PNG / Icons</label>
-                        <input type="file" id="ft-custom-files" multiple accept="image/*,.png,.webp,.svg,.gif,.jpg,.jpeg,.ico,.avif" style="display:none;" onchange="handleFestivalCustomFilesSelected(this)" />
+                        <label for="ft-custom-files" class="btn btn-primary btn-compact" style="margin:0; cursor:pointer;">+ Upload Multiple GIF / PNG / Icons</label>
+                        <input type="file" id="ft-custom-files" multiple accept="image/*,.gif,.png,.webp,.svg,.jpg,.jpeg,.ico,.avif" style="display:none;" onchange="handleFestivalCustomFilesSelected(this)" />
                         ${customImgs.length ? `<button type="button" class="btn btn-danger-soft btn-compact" onclick="clearAllFestivalCustomImages()">Clear All (${customImgs.length})</button>` : ''}
                         <div class="festival-custom-dir-select">
                             <select id="ft-custom-dir" class="form-control" onchange="onFestivalDraftFieldChange('custom_direction', this.value)" aria-label="Custom particle direction">
@@ -11207,7 +11356,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                     </div>
 
                     <div class="festival-custom-url-row">
-                        <input type="url" id="ft-custom-url-input" class="form-control" placeholder="Or paste PNG / SVG / icon image URL (https://...)" />
+                        <input type="url" id="ft-custom-url-input" class="form-control" placeholder="Or paste GIF / PNG / SVG / icon image URL (https://...)" />
                         <button type="button" class="btn btn-ghost btn-compact" onclick="addFestivalCustomImageUrl()">+ Add Link</button>
                     </div>
 
@@ -11276,23 +11425,50 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         pane.querySelectorAll('select.form-control').forEach(initPremiumSelect);
     }
 
+    async function isAnimatedWebpFile(file) {
+        try {
+            const buf = new Uint8Array(await file.slice(0, 32).arrayBuffer());
+            if (buf.length < 21) return false;
+            const riff = String.fromCharCode(buf[0], buf[1], buf[2], buf[3]);
+            const webp = String.fromCharCode(buf[8], buf[9], buf[10], buf[11]);
+            const chunk = String.fromCharCode(buf[12], buf[13], buf[14], buf[15]);
+            return riff === 'RIFF' && webp === 'WEBP' && chunk === 'VP8X' && (buf[20] & 0x02) !== 0;
+        } catch (e) {
+            return false;
+        }
+    }
+
     window.handleFestivalCustomFilesSelected = async function handleFestivalCustomFilesSelected(inp) {
         const files = Array.from(inp?.files || []);
         if (!files.length) return;
         if (!state.festivalDraft) state.festivalDraft = buildFestivalDraftFromConfig();
 
+        const MAX_ANIMATED_BYTES = 5 * 1024 * 1024;
         let added = 0;
+        let skippedTooLarge = 0;
         for (let i = 0; i < files.length; i++) {
             const file = files[i];
             if (!file) continue;
             const extMatch = String(file.name || '').toLowerCase().match(/\.([a-z0-9]+)$/);
             const rawExt = extMatch ? extMatch[1] : '';
+            const mime = String(file.type || '').toLowerCase();
+            const isGif = rawExt === 'gif' || mime === 'image/gif';
+            const isSvg = rawExt === 'svg' || mime === 'image/svg+xml';
+            const isWebp = rawExt === 'webp' || mime === 'image/webp';
             try {
                 let finalBlob = file;
                 let finalExt = rawExt || 'png';
-                if ((rawExt === 'svg' || rawExt === 'gif') && file.size <= 900 * 1024) {
+                const isAnimWebp = isWebp ? await isAnimatedWebpFile(file) : false;
+                if (isGif || isAnimWebp) {
+                    if (file.size > MAX_ANIMATED_BYTES) {
+                        skippedTooLarge++;
+                        continue;
+                    }
                     finalBlob = file;
-                    finalExt = rawExt;
+                    finalExt = isGif ? 'gif' : 'webp';
+                } else if (isSvg && file.size <= 1024 * 1024) {
+                    finalBlob = file;
+                    finalExt = 'svg';
                 } else {
                     const comp = await compressImageSource(file, 280, 280, 0.9, true, { maxBytes: 120 * 1024 });
                     finalBlob = comp.blob;
@@ -11322,7 +11498,10 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             state.festivalDraft.enabled = true;
             syncFestivalThemeEngine(state.festivalDraft);
             renderAdminFestivalThemesPane(document.getElementById('admin-main-pane'));
-            showToast(`Added ${added} custom image(s)! Live preview active — click Save & Publish to keep permanently.`);
+            const warnNote = skippedTooLarge ? ` (${skippedTooLarge} animated file(s) skipped over 5 MB)` : '';
+            showToast(`Added ${added} custom image(s)! Live preview active — click Save & Publish to keep permanently.${warnNote}`);
+        } else if (skippedTooLarge > 0) {
+            showToast('Animated GIF/WebP files must be under 5 MB so they play smoothly without compression.', 'warn');
         } else {
             showToast('Could not read the selected image files.', 'error');
         }

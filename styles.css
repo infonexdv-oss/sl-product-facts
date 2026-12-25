@@ -5654,7 +5654,8 @@ body.admin-page-active #profile-page-view {
 }
 
 /* ================= FESTIVAL THEMES CANVAS, BANNER & ADMIN STUDIO ================= */
-#festival-canvas {
+#festival-canvas,
+.festival-dom-layer {
     position: fixed;
     inset: 0;
     width: 100%;
@@ -5662,6 +5663,20 @@ body.admin-page-active #profile-page-view {
     pointer-events: none;
     z-index: 85;
     display: none;
+    overflow: hidden;
+}
+
+.festival-dom-particle {
+    position: absolute;
+    top: 0;
+    left: 0;
+    pointer-events: none;
+    user-select: none;
+    -webkit-user-drag: none;
+    transform-origin: center center;
+    will-change: transform;
+    object-fit: contain;
+    display: block;
 }
 
 .festival-banner {

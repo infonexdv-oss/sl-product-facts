@@ -4479,14 +4479,14 @@
         }
 
         if (btn) btn.disabled = true;
-        if (btnTxt) btnTxt.innerHTML = '<span style="display:inline-block; animation:aiSpin 0.8s linear infinite;">&#10022;</span> Removing...';
+        if (btnTxt) btnTxt.innerHTML = '<span style="display:inline-block; animation:aiSpin 1.6s linear infinite;">&#10022;</span> Removing...';
         setAiBgVisualState(previewEl, btn, true, false);
         let didRemove = false;
 
         try {
             const [result] = await Promise.all([
                 removeImageBackgroundAI(sourceInput),
-                new Promise((r) => setTimeout(r, 650))
+                new Promise((r) => setTimeout(r, 950))
             ]);
             const cfg = getConfig();
             const compressed = await compressImageSource(result.dataUrl, cfg.IMAGE_MAX_WIDTH, cfg.IMAGE_MAX_HEIGHT, cfg.IMAGE_QUALITY, true);
@@ -8368,14 +8368,14 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             return;
         }
         if (btn) btn.disabled = true;
-        if (btnTxt) btnTxt.innerHTML = '<span style="display:inline-block; animation:aiSpin 0.8s linear infinite;">&#10022;</span> Removing...';
+        if (btnTxt) btnTxt.innerHTML = '<span style="display:inline-block; animation:aiSpin 1.6s linear infinite;">&#10022;</span> Removing...';
         setAiBgVisualState(previewEl, btn, true, false);
         let didRemove = false;
 
         try {
             const [result] = await Promise.all([
                 removeImageBackgroundAI(sourceInput),
-                new Promise((r) => setTimeout(r, 650))
+                new Promise((r) => setTimeout(r, 950))
             ]);
             const comp = await compressImageSource(result.dataUrl, 360, 360, 0.9, true);
             const objUrl = URL.createObjectURL(comp.blob);

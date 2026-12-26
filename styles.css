@@ -6299,3 +6299,30 @@ body.admin-page-active #profile-page-view {
         grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
     }
 }
+
+/* Lock photo upload, URL, undo, clear, and modal Save controls during AI BG removal */
+.dropzone.is-bg-locked .dropzone-label-text,
+.dropzone.is-bg-locked .btn-capture,
+.dropzone.is-bg-locked label[for],
+.dropzone.is-bg-locked .dropzone-actions button,
+.dropzone.is-bg-locked .dropzone-url-clear,
+#tax-brand-logo-group.is-bg-locked label[for],
+#tax-brand-logo-group.is-bg-locked .dropzone-label-text,
+#tax-brand-logo-group.is-bg-locked button,
+.is-bg-locked-control:disabled {
+    opacity: 0.52 !important;
+    pointer-events: none !important;
+    cursor: not-allowed !important;
+}
+
+.dropzone.is-bg-locked .dropzone-preview,
+#tax-brand-logo-group.is-bg-locked .dropzone-preview {
+    pointer-events: none !important;
+    cursor: wait !important;
+}
+
+.dropzone.is-bg-locked input[type="text"]:disabled,
+#tax-brand-logo-group.is-bg-locked input[type="text"]:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}

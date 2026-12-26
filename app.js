@@ -300,6 +300,8 @@
         editOrigImageUrl: '',
         editImageJobId: 0,
         editImagePromise: null,
+        brandLogoRawFile: null,
+        bgRemovalLocks: { add: false, edit: false, tax: false },
         scannerInstance: null,
         scannerTarget: 'search',
         scannerTorchOn: false,
@@ -2477,6 +2479,10 @@
 
     window.submitEditProduct = async function submitEditProduct(e) {
         e.preventDefault();
+        if (state.bgRemovalLocks?.edit) {
+            showToast('Please wait until background removal finishes before saving.', 'warn');
+            return;
+        }
         const p = state.selectedProduct;
         if (!p || !p.barcode) return;
 
@@ -2992,6 +2998,11 @@
     };
 
     window.handleDropzonePreviewClick = function handleDropzonePreviewClick(event, mode = 'add') {
+        const lockKey = mode === 'edit' ? 'edit' : 'add';
+        if (state.bgRemovalLocks?.[lockKey]) {
+            if (event) { event.preventDefault(); event.stopPropagation(); }
+            return;
+        }
         const isEdit = mode === 'edit';
         const prefix = isEdit ? 'e' : 'f';
         const previewEl = document.getElementById(`${prefix}-image-preview`);
@@ -3807,6 +3818,11 @@
 
     async function processSelectedImage(fileOrBlob, mode = 'add') {
         if (!fileOrBlob) return;
+        const lockKey = mode === 'edit' ? 'edit' : 'add';
+        if (state.bgRemovalLocks?.[lockKey]) {
+            showToast('Please wait until background removal finishes.', 'warn');
+            return;
+        }
 
         const isEdit = mode === 'edit';
         const jobKey = isEdit ? 'editImageJobId' : 'addImageJobId';
@@ -3898,6 +3914,11 @@
     }
 
     window.syncProductImageUrlInput = function syncProductImageUrlInput(mode = 'add', rawVal) {
+        const lockKey = mode === 'edit' ? 'edit' : 'add';
+        if (state.bgRemovalLocks?.[lockKey]) {
+            showToast('Please wait until background removal finishes.', 'warn');
+            return;
+        }
         const isEdit = mode === 'edit';
         const prefix = isEdit ? 'e' : 'f';
         const urlInput = document.getElementById(`${prefix}-image-url`);
@@ -4014,6 +4035,11 @@
     };
 
     window.clearProductImageUrl = function clearProductImageUrl(mode = 'add') {
+        const lockKey = mode === 'edit' ? 'edit' : 'add';
+        if (state.bgRemovalLocks?.[lockKey]) {
+            showToast('Please wait until background removal finishes.', 'warn');
+            return;
+        }
         const prefix = mode === 'edit' ? 'e' : 'f';
         const urlInput = document.getElementById(`${prefix}-image-url`);
         if (urlInput) urlInput.value = '';
@@ -4021,12 +4047,20 @@
     };
 
     window.prepareNativeCamera = function prepareNativeCamera(mode = 'add') {
+        const lockKey = mode === 'edit' ? 'edit' : 'add';
+        if (state.bgRemovalLocks?.[lockKey]) return;
         if (mode === 'add') saveAddProductDraft(true);
         const inputEl = document.getElementById(mode === 'edit' ? 'e-camera-capture' : 'f-camera-capture');
         if (inputEl) inputEl.value = '';
     };
 
     window.handleImageSelected = async function handleImageSelected(inputEl, mode = 'add') {
+        const lockKey = mode === 'edit' ? 'edit' : 'add';
+        if (state.bgRemovalLocks?.[lockKey]) {
+            if (inputEl) inputEl.value = '';
+            showToast('Please wait until background removal finishes.', 'warn');
+            return;
+        }
         const file = inputEl && inputEl.files && inputEl.files[0];
         if (!file) return;
         try {
@@ -4035,6 +4069,70 @@
             if (inputEl) inputEl.value = '';
         }
     };
+
+    function setBgRemovalModalLock(mode = 'add', locked = false) {
+        const key = (mode === 'edit' || mode === 'tax') ? mode : 'add';
+        if (!state.bgRemovalLocks) state.bgRemovalLocks = { add: false, edit: false, tax: false };
+        state.bgRemovalLocks[key] = Boolean(locked);
+
+        if (key === 'tax') {
+            const groupEl = document.getElementById('tax-brand-logo-group');
+            const fileEl = document.getElementById('tax-brand-logo-file');
+            const urlEl = document.getElementById('tax-brand-logo-url');
+            const undoBtn = document.getElementById('tax-undo-bg-btn');
+            const clearBtn = document.getElementById('tax-brand-logo-clear');
+            const submitBtn = document.getElementById('tax-submit-btn');
+
+            if (groupEl) groupEl.classList.toggle('is-bg-locked', Boolean(locked));
+            [fileEl, urlEl, undoBtn, clearBtn].forEach((el) => {
+                if (el) el.disabled = Boolean(locked);
+            });
+            if (submitBtn) {
+                if (locked) {
+                    if (!submitBtn.dataset.bgOrigText) submitBtn.dataset.bgOrigText = submitBtn.textContent || 'Save';
+                    submitBtn.disabled = true;
+                    submitBtn.textContent = 'Removing BG...';
+                } else {
+                    submitBtn.disabled = false;
+                    if (submitBtn.dataset.bgOrigText) {
+                        submitBtn.textContent = submitBtn.dataset.bgOrigText;
+                        delete submitBtn.dataset.bgOrigText;
+                    }
+                }
+            }
+            return;
+        }
+
+        const isEdit = key === 'edit';
+        const prefix = isEdit ? 'e' : 'f';
+        const dzEl = document.getElementById(`${prefix}-image-dropzone`);
+        const fileEl = document.getElementById(`${prefix}-image-file`);
+        const camEl = document.getElementById(`${prefix}-camera-capture`);
+        const urlEl = document.getElementById(`${prefix}-image-url`);
+        const urlClrEl = document.getElementById(`${prefix}-image-url-clear`);
+        const undoBtn = document.getElementById(`${prefix}-undo-bg-btn`);
+        const submitBtn = document.getElementById(`${prefix}-submit-btn`);
+
+        if (dzEl) dzEl.classList.toggle('is-bg-locked', Boolean(locked));
+        [fileEl, camEl, urlEl, urlClrEl, undoBtn].forEach((el) => {
+            if (el) el.disabled = Boolean(locked);
+        });
+        if (submitBtn) {
+            if (locked) {
+                if (!submitBtn.dataset.bgOrigText) {
+                    submitBtn.dataset.bgOrigText = submitBtn.textContent || (isEdit ? 'Save Changes' : 'Save Product');
+                }
+                submitBtn.disabled = true;
+                submitBtn.textContent = 'Removing BG...';
+            } else {
+                if (submitBtn.dataset.bgOrigText) {
+                    submitBtn.textContent = submitBtn.dataset.bgOrigText;
+                    delete submitBtn.dataset.bgOrigText;
+                }
+                submitBtn.disabled = !isEdit ? Boolean(state.barcodeExists) : false;
+            }
+        }
+    }
 
     function bindImageDropzone(dropzoneId, mode) {
         const dz = document.getElementById(dropzoneId);
@@ -4047,10 +4145,12 @@
         };
         dz.addEventListener('dragenter', (ev) => {
             prevent(ev);
+            if (state.bgRemovalLocks?.[mode === 'edit' ? 'edit' : 'add']) return;
             dz.classList.add('drag-over');
         });
         dz.addEventListener('dragover', (ev) => {
             prevent(ev);
+            if (state.bgRemovalLocks?.[mode === 'edit' ? 'edit' : 'add']) return;
             dz.classList.add('drag-over');
         });
         dz.addEventListener('dragleave', (ev) => {
@@ -4060,6 +4160,10 @@
         dz.addEventListener('drop', (ev) => {
             prevent(ev);
             dz.classList.remove('drag-over');
+            if (state.bgRemovalLocks?.[mode === 'edit' ? 'edit' : 'add']) {
+                showToast('Please wait until background removal finishes.', 'warn');
+                return;
+            }
             const file = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
             if (file) processSelectedImage(file, mode);
         });
@@ -4575,6 +4679,8 @@
     }
 
     window.removePhotoBackground = async function removePhotoBackground(mode = 'add') {
+        const lockKey = mode === 'edit' ? 'edit' : 'add';
+        if (state.bgRemovalLocks?.[lockKey]) return;
         const isEdit = mode === 'edit';
         const prefix = isEdit ? 'e' : 'f';
         const btn = document.getElementById(`${prefix}-ai-bg-btn`);
@@ -4598,6 +4704,7 @@
 
         if (btn) btn.disabled = true;
         if (btnTxt) btnTxt.innerHTML = '<span style="display:inline-block; animation:aiSpin 1.6s linear infinite;">&#10022;</span> Removing...';
+        setBgRemovalModalLock(lockKey, true);
         setAiBgVisualState(previewEl, btn, true, false);
         let didRemove = false;
 
@@ -4632,6 +4739,7 @@
         } catch (err) {
             showToast(`BG removal failed: ${err.message}`, 'error');
         } finally {
+            setBgRemovalModalLock(lockKey, false);
             setAiBgVisualState(previewEl, btn, false, didRemove);
             if (btn) btn.disabled = false;
             if (btnTxt) btnTxt.innerHTML = '&#10022; Remove BG';
@@ -4639,6 +4747,8 @@
     };
 
     window.restoreOriginalPhoto = function restoreOriginalPhoto(mode = 'add') {
+        const lockKey = mode === 'edit' ? 'edit' : 'add';
+        if (state.bgRemovalLocks?.[lockKey]) return;
         const isEdit = mode === 'edit';
         const prefix = isEdit ? 'e' : 'f';
         const metaEl = document.getElementById(`${prefix}-image-meta`);
@@ -4715,6 +4825,10 @@
 
     window.submitNewProduct = async function submitNewProduct(e) {
         e.preventDefault();
+        if (state.bgRemovalLocks?.add) {
+            showToast('Please wait until background removal finishes before saving.', 'warn');
+            return;
+        }
         if (state.barcodeExists) {
             showToast('This barcode already exists in the database.', 'warn');
             return;
@@ -8429,6 +8543,11 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
     }
 
     window.handleBrandLogoSelected = async function handleBrandLogoSelected(input) {
+        if (state.bgRemovalLocks?.tax) {
+            if (input) input.value = '';
+            showToast('Please wait until background removal finishes.', 'warn');
+            return;
+        }
         const file = input && input.files && input.files[0];
         if (!file) return;
         const metaEl = document.getElementById('tax-brand-logo-meta');
@@ -8462,6 +8581,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             state.brandLogoExt = ext;
             state.brandLogoPreviewUrl = objUrl;
             state.brandLogoOrigBlob = blob;
+            state.brandLogoRawFile = isSvg ? null : file;
             state.brandLogoOrigExt = ext;
             state.brandLogoOrigUrl = objUrl;
             const urlInp = document.getElementById('tax-brand-logo-url');
@@ -8477,11 +8597,19 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
     };
 
     window.removeBrandLogoBackground = async function removeBrandLogoBackground() {
+        if (state.bgRemovalLocks?.tax) return;
         const btn = document.getElementById('tax-ai-bg-btn');
         const btnTxt = document.getElementById('tax-ai-bg-text');
         const previewEl = document.getElementById('tax-brand-logo-preview');
         const urlVal = safeBrandLogoUrl(document.getElementById('tax-brand-logo-url')?.value || '');
-        const sourceInput = state.brandLogoBlob || state.brandLogoOrigUrl || urlVal;
+        const alreadyCutout = Boolean(
+            state.brandLogoBlob &&
+            state.brandLogoOrigBlob &&
+            state.brandLogoBlob !== state.brandLogoOrigBlob
+        );
+        const sourceInput = alreadyCutout
+            ? (state.brandLogoBlob || state.brandLogoRawFile || state.brandLogoOrigUrl || urlVal)
+            : (state.brandLogoRawFile || state.brandLogoBlob || state.brandLogoOrigUrl || urlVal);
 
         if (!sourceInput) {
             showToast('Please upload or choose a brand logo first.', 'warn');
@@ -8489,6 +8617,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         }
         if (btn) btn.disabled = true;
         if (btnTxt) btnTxt.innerHTML = '<span style="display:inline-block; animation:aiSpin 1.6s linear infinite;">&#10022;</span> Removing...';
+        setBgRemovalModalLock('tax', true);
         setAiBgVisualState(previewEl, btn, true, false);
         let didRemove = false;
 
@@ -8511,6 +8640,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         } catch (err) {
             showToast(`BG removal failed: ${err.message}`, 'error');
         } finally {
+            setBgRemovalModalLock('tax', false);
             setAiBgVisualState(previewEl, btn, false, didRemove);
             if (btn) btn.disabled = false;
             if (btnTxt) btnTxt.innerHTML = '&#10022; Remove BG';
@@ -8518,6 +8648,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
     };
 
     window.restoreOriginalBrandLogo = function restoreOriginalBrandLogo() {
+        if (state.bgRemovalLocks?.tax) return;
         state.brandLogoBlob = state.brandLogoOrigBlob || null;
         state.brandLogoExt = state.brandLogoOrigExt || 'webp';
         const src = state.brandLogoOrigUrl || '';
@@ -8529,16 +8660,20 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
     };
 
     window.syncBrandLogoUrlPreview = function syncBrandLogoUrlPreview(val) {
+        if (state.bgRemovalLocks?.tax) return;
         state.brandLogoBlob = null;
         state.brandLogoOrigBlob = null;
+        state.brandLogoRawFile = null;
         const clean = safeBrandLogoUrl(val);
         state.brandLogoOrigUrl = clean;
         setBrandLogoPreviewUI(clean, clean ? 'Using provided logo URL' : 'PNG, SVG, WebP, JPG • Auto-optimized', false);
     };
 
     window.clearBrandLogoInput = function clearBrandLogoInput() {
+        if (state.bgRemovalLocks?.tax) return;
         state.brandLogoBlob = null;
         state.brandLogoOrigBlob = null;
+        state.brandLogoRawFile = null;
         state.brandLogoOrigUrl = '';
         if (state.brandLogoPreviewUrl && state.brandLogoPreviewUrl.startsWith('blob:')) {
             try { URL.revokeObjectURL(state.brandLogoPreviewUrl); } catch (e) {}
@@ -8552,6 +8687,10 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
     };
 
     window.handleBrandLogoPreviewClick = function handleBrandLogoPreviewClick(event) {
+        if (state.bgRemovalLocks?.tax) {
+            if (event) { event.preventDefault(); event.stopPropagation(); }
+            return;
+        }
         const imgEl = document.querySelector('#tax-brand-logo-preview img');
         if (!imgEl || !imgEl.getAttribute('src')) {
             document.getElementById('tax-brand-logo-file')?.click();
@@ -8594,6 +8733,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         if (logoGroup) logoGroup.style.display = isBrand ? 'flex' : 'none';
         state.brandLogoBlob = null;
         state.brandLogoOrigBlob = null;
+        state.brandLogoRawFile = null;
         if (state.brandLogoPreviewUrl && state.brandLogoPreviewUrl.startsWith('blob:')) {
             try { URL.revokeObjectURL(state.brandLogoPreviewUrl); } catch (e) {}
         }
@@ -8617,6 +8757,10 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
 
     window.submitTaxonomyEditForm = async function submitTaxonomyEditForm(e) {
         e.preventDefault();
+        if (state.bgRemovalLocks?.tax) {
+            showToast('Please wait until background removal finishes before saving.', 'warn');
+            return;
+        }
         const kind = document.getElementById('tax-kind').value;
         const mode = document.getElementById('tax-mode').value;
         const oldName = document.getElementById('tax-old-name').value;

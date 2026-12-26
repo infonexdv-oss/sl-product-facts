@@ -964,6 +964,14 @@
         grid.innerHTML = Array.from({ length: count }).map(() => '<div class="skeleton"></div>').join('');
     }
 
+    let catalogLoadSeq = 0;
+    let pendingCatalogReset = false;
+
+    function getLiveFilterQuery(raw, minLen = 2) {
+        const clean = String(raw || '').trim();
+        return clean.length >= minLen ? clean : '';
+    }
+
     window.reloadProducts = async function reloadProducts(reset = true) {
         const cfg = getConfig();
         if (!cfg.isConfigured) {
@@ -971,8 +979,12 @@
             return;
         }
 
-        if (state.loading) return;
+        if (state.loading) {
+            if (reset) pendingCatalogReset = true;
+            return;
+        }
         state.loading = true;
+        const mySeq = ++catalogLoadSeq;
 
         if (reset) {
             state.offset = 0;
@@ -1017,17 +1029,23 @@
             const { data } = await supaFetch(`/rest/v1/sl_products?${params.toString()}`, {
                 method: 'GET'
             });
+            if (mySeq !== catalogLoadSeq || pendingCatalogReset) return;
             const rows = Array.isArray(data) ? data : [];
             state.products = reset ? rows : [...state.products, ...rows];
             state.offset += rows.length;
             state.hasMore = rows.length === cfg.PAGE_SIZE;
             renderProducts();
         } catch (err) {
+            if (mySeq !== catalogLoadSeq || pendingCatalogReset) return;
             console.error('Catalog load error:', err);
             showToast(`Failed to load products: ${err.message}`, 'error');
             renderErrorState(err.message);
         } finally {
             state.loading = false;
+            if (pendingCatalogReset) {
+                pendingCatalogReset = false;
+                window.reloadProducts(true);
+            }
         }
     };
 
@@ -1676,13 +1694,30 @@
         clearTimeout(searchAutoLookupTimer);
         clearTimeout(searchAutoNotFoundTimer);
 
-        if (!clean) {
+        const liveQ = getLiveFilterQuery(clean, 2);
+        if (!liveQ) {
             searchLookupSeq += 1;
             if (state.search) {
                 state.search = '';
                 window.reloadProducts(true);
             }
+            return;
         }
+
+        searchAutoLookupTimer = setTimeout(() => {
+            const latestClean = getLiveFilterQuery(document.getElementById('search-input')?.value, 2);
+            if (!latestClean) {
+                if (state.search) {
+                    state.search = '';
+                    window.reloadProducts(true);
+                }
+                return;
+            }
+            if (state.search !== latestClean) {
+                state.search = latestClean;
+                window.reloadProducts(true);
+            }
+        }, 280);
     };
 
     window.handleSearchSubmit = function handleSearchSubmit(e) {
@@ -4863,7 +4898,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         let focusIdx = -1;
 
         const renderList = () => {
-            const q = searchInput.value.trim().toLowerCase();
+            const q = getLiveFilterQuery(searchInput.value, 2).toLowerCase();
             const opts = Array.from(sel.options);
             const alwaysSearchable = sel.dataset && sel.dataset.searchable === '1';
             searchWrap.style.display = (alwaysSearchable || opts.length >= 7) ? 'block' : 'none';
@@ -6240,7 +6275,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         }
 
         const act = state.profileActivity || { products: [], categories: [], brands: [], requests: [] };
-        const q = String(state.profileSearch || '').trim().toLowerCase();
+        const q = getLiveFilterQuery(state.profileSearch, 2).toLowerCase();
         const tab = state.profileTab || 'uploaded';
 
         if (tab === 'uploaded' || tab === 'verified') {
@@ -6494,7 +6529,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             }
         }
 
-        const q = String(searchEl?.value || '').trim().toLowerCase();
+        const q = getLiveFilterQuery(searchEl?.value, 2).toLowerCase();
 
         if (isCats) {
             const counts = state.taxonomyCounts?.categories || {};
@@ -7648,7 +7683,8 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         const isCats = state.adminTaxSubTab === 'categories';
         const items = isCats ? state.categories : state.brands;
         const countsMap = isCats ? state.taxonomyCounts.categories : state.taxonomyCounts.brands;
-        const q = String(state.adminTaxSearch || '').trim().toLowerCase();
+        const rawSearch = String(state.adminTaxSearch || '').trim();
+        const q = getLiveFilterQuery(rawSearch, 2).toLowerCase();
 
         const filtered = items
             .map((name, idx) => ({ name, idx }))
@@ -7659,7 +7695,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             });
 
         const clearBtn = document.getElementById('admin-tax-search-clear');
-        if (clearBtn) clearBtn.style.display = q ? 'inline-flex' : 'none';
+        if (clearBtn) clearBtn.style.display = rawSearch ? 'inline-flex' : 'none';
 
         if (!filtered.length) {
             box.innerHTML = `<div class="admin-card-box" style="grid-column: 1 / -1; text-align:center; color:var(--text-muted); padding:24px;">No ${isCats ? 'categories' : 'brands'} matched "<strong>${escapeHtml(state.adminTaxSearch)}</strong>".</div>`;
@@ -7843,7 +7879,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             return;
         }
 
-        const q = String(query || '').trim().toLowerCase();
+        const q = getLiveFilterQuery(query, 2).toLowerCase();
         const filtered = products.filter((p) => {
             if (!q) return true;
             return (
@@ -8380,6 +8416,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
 
         const isProdTab = state.adminProdSubTab === 'products';
         if (isProdTab) {
+            adminProdLastQuery = '';
             await loadAdminProductsList('');
         } else {
             await loadAdminReportsList();
@@ -8426,7 +8463,8 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
 
     window.setAdminProdStatusFilter = async function setAdminProdStatusFilter(status) {
         state.adminProdStatusFilter = status || 'all';
-        const q = document.getElementById('admin-prod-search')?.value || '';
+        const q = getLiveFilterQuery(document.getElementById('admin-prod-search')?.value, 2);
+        adminProdLastQuery = q;
         document.querySelectorAll('.admin-prod-filter-pills .pill').forEach((btn) => {
             const label = btn.textContent.toLowerCase();
             const isMatch = (state.adminProdStatusFilter === 'all' && label === 'all')
@@ -8439,10 +8477,16 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
     };
 
     let adminProdSearchTimer = null;
+    let adminProdLastQuery = '';
     window.onAdminProdSearch = function onAdminProdSearch(val) {
+        const liveQ = getLiveFilterQuery(val, 2);
         clearTimeout(adminProdSearchTimer);
+        if (!liveQ && adminProdLastQuery === '') return;
         adminProdSearchTimer = setTimeout(async () => {
-            await loadAdminProductsList(val);
+            const latestQ = getLiveFilterQuery(document.getElementById('admin-prod-search')?.value ?? val, 2);
+            if (!latestQ && adminProdLastQuery === '') return;
+            adminProdLastQuery = latestQ;
+            await loadAdminProductsList(latestQ);
             renderAdminProductsRows();
         }, 280);
     };
@@ -8993,7 +9037,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         const sel = document.getElementById('ad-product-select');
         if (!sel) return;
         const cleanSel = String(selectedBarcode || '').trim();
-        const q = String(filterQuery || '').trim().toLowerCase();
+        const q = getLiveFilterQuery(filterQuery, 2).toLowerCase();
         let list = Array.isArray(state.popupAdCatalogProducts) ? state.popupAdCatalogProducts : [];
         if (q) {
             list = list.filter((p) => {
@@ -11760,7 +11804,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
 
     // ================= SUB-ADMIN USERS & WEBSITE USERS MANAGER =================
     function renderRegisteredWebsiteUsersRows() {
-        const q = String(state.websiteUserSearch || '').trim().toLowerCase();
+        const q = getLiveFilterQuery(state.websiteUserSearch, 2).toLowerCase();
         const webUsers = (state.websiteUsersCache || []).filter((w) => {
             if (!q) return true;
             return (

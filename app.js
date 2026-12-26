@@ -972,6 +972,24 @@
         return clean.length >= minLen ? clean : '';
     }
 
+    function dedupeProductsByBarcode(list = []) {
+        const map = new Map();
+        (Array.isArray(list) ? list : []).forEach((item) => {
+            if (!item || !item.barcode) return;
+            const key = String(item.barcode).trim();
+            if (!key || map.has(key)) return;
+            map.set(key, item);
+        });
+        return Array.from(map.values());
+    }
+
+    function resolveCatalogOrderParam(sortVal) {
+        const s = String(sortVal || 'created_at.desc').trim();
+        if (s === 'verified.desc') return 'verified.desc,created_at.desc,barcode.asc';
+        if (s === 'name.asc') return 'name.asc,barcode.asc';
+        return 'created_at.desc,barcode.asc';
+    }
+
     window.reloadProducts = async function reloadProducts(reset = true) {
         const cfg = getConfig();
         if (!cfg.isConfigured) {
@@ -999,7 +1017,7 @@
 
         const params = new URLSearchParams();
         params.set('select', '*');
-        params.set('order', state.sort);
+        params.set('order', resolveCatalogOrderParam(state.sort));
         params.set('limit', String(cfg.PAGE_SIZE));
         params.set('offset', String(state.offset));
 
@@ -1031,7 +1049,7 @@
             });
             if (mySeq !== catalogLoadSeq || pendingCatalogReset) return;
             const rows = Array.isArray(data) ? data : [];
-            state.products = reset ? rows : [...state.products, ...rows];
+            state.products = dedupeProductsByBarcode(reset ? rows : [...state.products, ...rows]);
             state.offset += rows.length;
             state.hasMore = rows.length === cfg.PAGE_SIZE;
             renderProducts();
@@ -5298,6 +5316,10 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             if (res && res.ok) {
                 state.products = state.products.filter((x) => String(x.barcode) !== String(p.barcode));
                 state.adminProductsCache = (state.adminProductsCache || []).filter((x) => String(x.barcode) !== String(p.barcode));
+                if (state.profileActivity && Array.isArray(state.profileActivity.products)) {
+                    state.profileActivity.products = state.profileActivity.products.filter((x) => String(x.barcode) !== String(p.barcode));
+                    if (isProfilePageOpen()) renderProfileTabBody();
+                }
                 if (isAdminPanelPageOpen() && state.adminPanelTab === 'products') renderAdminProductsRows();
                 if (document.getElementById('taxonomy-detail-modal')?.classList.contains('open') && state.taxDetailState) {
                     state.taxDetailState.products = state.taxDetailState.products.filter((x) => String(x.barcode) !== String(p.barcode));
@@ -6094,7 +6116,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                 });
                 if (rpcRes && rpcRes.ok) {
                     state.profileActivity = {
-                        products: Array.isArray(rpcRes.products) ? rpcRes.products : [],
+                        products: dedupeProductsByBarcode(Array.isArray(rpcRes.products) ? rpcRes.products : []),
                         categories: Array.isArray(rpcRes.categories) ? rpcRes.categories : [],
                         brands: Array.isArray(rpcRes.brands) ? rpcRes.brands : [],
                         requests: Array.isArray(rpcRes.requests) ? rpcRes.requests : []
@@ -7969,13 +7991,13 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             const params = new URLSearchParams();
             params.set('select', '*');
             params.set(col, `ilike.*${cleanFilter}*`);
-            params.set('order', 'name.asc');
+            params.set('order', 'name.asc,barcode.asc');
             params.set('limit', '500');
             const { data } = await supaFetch(`/rest/v1/sl_products?${params.toString()}`, { method: 'GET', useAnon: true });
             const targetLower = name.trim().toLowerCase();
-            const exact = (Array.isArray(data) ? data : []).filter((row) =>
+            const exact = dedupeProductsByBarcode((Array.isArray(data) ? data : []).filter((row) =>
                 String(row && row[col] || '').trim().toLowerCase() === targetLower
-            );
+            ));
             if (state.taxDetailState && state.taxDetailState.name === name && state.taxDetailState.kind === kind) {
                 state.taxDetailState.products = exact;
                 state.taxDetailState.loading = false;
@@ -8495,7 +8517,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         try {
             const params = new URLSearchParams();
             params.set('select', '*');
-            params.set('order', 'created_at.desc');
+            params.set('order', 'created_at.desc,barcode.asc');
             params.set('limit', '50');
             if (state.adminProdStatusFilter === 'verified') {
                 params.set('verified', 'eq.true');
@@ -8507,7 +8529,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                 params.set('or', `(name.ilike.*${clean}*,brand.ilike.*${clean}*,barcode.ilike.*${clean}*)`);
             }
             const { data } = await supaFetch(`/rest/v1/sl_products?${params.toString()}`, { method: 'GET', useAnon: true });
-            state.adminProductsCache = Array.isArray(data) ? data : [];
+            state.adminProductsCache = dedupeProductsByBarcode(Array.isArray(data) ? data : []);
         } catch (e) {
             state.adminProductsCache = [];
         }

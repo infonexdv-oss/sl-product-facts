@@ -2023,6 +2023,174 @@
         return String(p?.source || '').toLowerCase() === 'admin' ? 'Admin' : 'Guest';
     }
 
+    const LS_PRODUCT_UPDATE_HISTORY_KEY = 'sl_product_update_history_v1';
+
+    function getCurrentEditorDisplayName() {
+        if (state.adminSession?.admin) {
+            const adm = state.adminSession.admin;
+            return String(adm.display_name || adm.full_name || adm.username || 'Admin').trim() || 'Admin';
+        }
+        if (state.userSession?.user) {
+            const u = state.userSession.user;
+            const meta = u.user_metadata || {};
+            const name = meta.full_name || meta.name || u.full_name || u.username || (u.email ? String(u.email).split('@')[0] : '');
+            return String(name || 'User').trim() || 'User';
+        }
+        return 'Guest';
+    }
+
+    function buildProductUpdateChangesList(oldProd, nextVals) {
+        if (!oldProd || !nextVals) return [];
+        const changes = [];
+        const str = (v) => String(v ?? '').trim();
+        if (str(nextVals.barcode) && str(nextVals.barcode) !== str(oldProd.barcode)) {
+            changes.push(`Barcode: ${str(oldProd.barcode)} → ${str(nextVals.barcode)}`);
+        }
+        if (str(nextVals.name) !== str(oldProd.name)) {
+            changes.push(`Name: ${str(oldProd.name) || '—'} → ${str(nextVals.name)}`);
+        }
+        if (str(nextVals.brand) !== str(oldProd.brand)) {
+            changes.push(`Brand: ${str(oldProd.brand) || 'None'} → ${str(nextVals.brand) || 'None'}`);
+        }
+        if (str(nextVals.category || 'General') !== str(oldProd.category || 'General')) {
+            changes.push(`Category: ${str(oldProd.category || 'General')} → ${str(nextVals.category || 'General')}`);
+        }
+        if (str(nextVals.size) !== str(oldProd.size)) {
+            changes.push(`Size: ${str(oldProd.size) || '—'} → ${str(nextVals.size) || '—'}`);
+        }
+        if (str(nextVals.unit || 'Pcs') !== str(oldProd.unit || 'Pcs')) {
+            changes.push(`Unit: ${str(oldProd.unit || 'Pcs')} → ${str(nextVals.unit || 'Pcs')}`);
+        }
+        const oldMrp = (oldProd.mrp !== null && oldProd.mrp !== undefined && Number(oldProd.mrp) > 0) ? Number(oldProd.mrp) : null;
+        const newMrp = (nextVals.mrp !== null && nextVals.mrp !== undefined && Number(nextVals.mrp) > 0) ? Number(nextVals.mrp) : null;
+        if (oldMrp !== newMrp) {
+            changes.push(`MRP: ${oldMrp !== null ? 'Rs. ' + oldMrp : '—'} → ${newMrp !== null ? 'Rs. ' + newMrp : '—'}`);
+        }
+        if (str(nextVals.country || 'Sri Lanka') !== str(oldProd.country || 'Sri Lanka')) {
+            changes.push(`Origin: ${str(oldProd.country || 'Sri Lanka')} → ${str(nextVals.country || 'Sri Lanka')}`);
+        }
+        if (str(nextVals.description) !== str(oldProd.description)) {
+            changes.push('Description updated');
+        }
+        if (nextVals.imageUrl && str(nextVals.imageUrl) !== str(oldProd.image_url)) {
+            changes.push('Product photo updated');
+        }
+        if (typeof nextVals.verified === 'boolean' && nextVals.verified !== Boolean(oldProd.verified)) {
+            changes.push(`Status: ${nextVals.verified ? 'Verified' : 'Unverified'}`);
+        }
+        return changes;
+    }
+
+    function readLocalUpdateHistoryMap() {
+        try {
+            const raw = JSON.parse(localStorage.getItem(LS_PRODUCT_UPDATE_HISTORY_KEY) || '{}');
+            return (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+        } catch (e) {
+            return {};
+        }
+    }
+
+    function normalizeUpdateHistoryArray(arr) {
+        if (!Array.isArray(arr)) return [];
+        const out = [];
+        const seen = new Set();
+        arr.forEach((item) => {
+            if (!item || typeof item !== 'object') return;
+            const by = String(item.by || item.updated_by || 'User').trim() || 'User';
+            const at = String(item.at || item.updated_at || '').trim();
+            const changes = Array.isArray(item.changes)
+                ? item.changes.map((c) => String(c || '').trim()).filter(Boolean)
+                : [];
+            const summary = String(item.summary || changes.join(' • ') || 'Product updated').trim();
+            if (!summary) return;
+            const tsBucket = at ? Math.round((Date.parse(at) || 0) / 10000) : 0;
+            const dedupKey = `${tsBucket}::${by.toLowerCase()}::${summary.toLowerCase()}`;
+            if (seen.has(dedupKey)) return;
+            seen.add(dedupKey);
+            out.push({ by, at, summary, changes: changes.length ? changes : [summary] });
+        });
+        out.sort((a, b) => (Date.parse(b.at || '') || 0) - (Date.parse(a.at || '') || 0));
+        return out.slice(0, 25);
+    }
+
+    function getMergedProductUpdateHistory(p) {
+        if (!p) return [];
+        const bc = String(p.barcode || '').trim();
+        const dbList = Array.isArray(p.update_history) ? p.update_history : [];
+        const localMap = readLocalUpdateHistoryMap();
+        const localList = (bc && Array.isArray(localMap[bc])) ? localMap[bc] : [];
+        return normalizeUpdateHistoryArray([...dbList, ...localList]);
+    }
+
+    function recordProductUpdateHistoryLocally(productObj, oldBarcode, pendingEntry) {
+        if (!productObj || !pendingEntry || !Array.isArray(pendingEntry.changes) || !pendingEntry.changes.length) return;
+        const dbHistory = normalizeUpdateHistoryArray(productObj.update_history || []);
+        const newTs = Date.parse(pendingEntry.at) || Date.now();
+        const hasInDb = dbHistory.some((h) => {
+            const hTs = Date.parse(h.at || '') || 0;
+            return Math.abs(hTs - newTs) < 60000 && h.summary.toLowerCase() === pendingEntry.summary.toLowerCase();
+        });
+        if (!hasInDb) {
+            const newBc = String(productObj.barcode || '').trim();
+            const map = readLocalUpdateHistoryMap();
+            const prevLocal = [
+                ...(oldBarcode && oldBarcode !== newBc && Array.isArray(map[oldBarcode]) ? map[oldBarcode] : []),
+                ...(Array.isArray(map[newBc]) ? map[newBc] : [])
+            ];
+            if (oldBarcode && oldBarcode !== newBc) delete map[oldBarcode];
+            const mergedLocal = normalizeUpdateHistoryArray([pendingEntry, ...prevLocal]);
+            map[newBc] = mergedLocal;
+            const keys = Object.keys(map);
+            if (keys.length > 80) delete map[keys[0]];
+            try { localStorage.setItem(LS_PRODUCT_UPDATE_HISTORY_KEY, JSON.stringify(map)); } catch (e) {}
+            productObj.update_history = normalizeUpdateHistoryArray([pendingEntry, ...dbHistory, ...prevLocal]);
+        } else {
+            productObj.update_history = dbHistory;
+        }
+    }
+
+    function buildProductUpdateHistoryHtml(p) {
+        const list = getMergedProductUpdateHistory(p);
+        if (!list.length) return '';
+        const rowsHtml = list.map((entry, idx) => {
+            const isLatest = idx === 0;
+            const byName = escapeHtml(entry.by || 'User');
+            const dateStr = escapeHtml(formatAddedDateTime(entry.at));
+            const chipsHtml = (entry.changes && entry.changes.length ? entry.changes : [entry.summary])
+                .map((ch) => `<span class="detail-update-chip">${escapeHtml(ch)}</span>`)
+                .join('');
+            return `
+                <div class="detail-update-row ${isLatest ? 'is-latest' : ''}">
+                    <div class="detail-update-row-top">
+                        <div class="detail-update-editor">
+                            <span class="detail-update-dot ${byName.toLowerCase() === 'guest' ? 'is-guest' : 'is-user'}" aria-hidden="true"></span>
+                            <strong>${byName}</strong>
+                            ${isLatest && list.length > 1 ? '<span class="detail-update-latest-tag">Latest</span>' : ''}
+                        </div>
+                        <span class="detail-update-date">${dateStr}</span>
+                    </div>
+                    <div class="detail-update-changes">${chipsHtml}</div>
+                </div>
+            `;
+        }).join('');
+
+        return `
+            <div class="detail-update-history" id="detail-update-history">
+                <div class="detail-update-head">
+                    <div class="detail-update-title">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+                        <span>Update History</span>
+                        <span class="detail-update-count">${list.length}</span>
+                    </div>
+                    <span class="detail-update-order-hint">Latest on top</span>
+                </div>
+                <div class="detail-update-list">
+                    ${rowsHtml}
+                </div>
+            </div>
+        `;
+    }
+
     function formatAddedDateTime(isoStr) {
         if (!isoStr) return '—';
         const d = new Date(isoStr);
@@ -2173,6 +2341,7 @@
                     ` : ''}
                 </div>
             </div>
+            ${buildProductUpdateHistoryHtml(p)}
         `;
     }
 
@@ -2369,12 +2538,33 @@
             const cleanMrp = Number.isFinite(mrpVal) && mrpVal > 0 ? mrpVal : null;
 
             btn.textContent = 'Updating...';
+            const verVal = (hasAdminService('product_edit') && state.adminSession?.token && hasAdminService('product_verify'))
+                ? Boolean(document.getElementById('e-verified')?.checked)
+                : null;
+            const editorName = getCurrentEditorDisplayName();
+            const pendingChanges = buildProductUpdateChangesList(p, {
+                barcode: targetBarcode,
+                name: cleanName,
+                brand: cleanBrand,
+                category: chosenCategory,
+                size: cleanSize,
+                unit: cleanUnit,
+                description: cleanDesc,
+                imageUrl: newImageUrl,
+                mrp: cleanMrp,
+                country: cleanCountry,
+                verified: verVal === null ? Boolean(p.verified) : verVal
+            });
+            const pendingHistoryEntry = pendingChanges.length ? {
+                by: editorName,
+                at: new Date().toISOString(),
+                changes: pendingChanges,
+                summary: pendingChanges.join(' • ')
+            } : null;
+
             let updatedProduct = null;
 
             if (hasAdminService('product_edit') && state.adminSession?.token) {
-                const verVal = hasAdminService('product_verify')
-                    ? Boolean(document.getElementById('e-verified')?.checked)
-                    : null;
                 const { data: admRes } = await supaFetch('/rest/v1/rpc/admin_update_product', {
                     method: 'POST',
                     useAnon: true,
@@ -2401,23 +2591,25 @@
                     throw new Error((admRes && admRes.message) || 'Admin update rejected');
                 }
             } else {
+                const rpcPayload = {
+                    p_barcode: oldBarcode,
+                    p_name: cleanName,
+                    p_brand: cleanBrand,
+                    p_category: chosenCategory,
+                    p_size: cleanSize,
+                    p_unit: cleanUnit,
+                    p_description: cleanDesc,
+                    p_image_url: newImageUrl,
+                    p_mrp: cleanMrp,
+                    p_country: cleanCountry,
+                    p_user_token: state.userSession?.user_token || null,
+                    p_updated_by: editorName
+                };
                 try {
                     const { data: rpcRes } = await supaFetch('/rest/v1/rpc/update_sl_product', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            p_barcode: oldBarcode,
-                            p_name: cleanName,
-                            p_brand: cleanBrand,
-                            p_category: chosenCategory,
-                            p_size: cleanSize,
-                            p_unit: cleanUnit,
-                            p_description: cleanDesc,
-                            p_image_url: newImageUrl,
-                            p_mrp: cleanMrp,
-                            p_country: cleanCountry,
-                            p_user_token: state.userSession?.user_token || null
-                        })
+                        body: JSON.stringify(rpcPayload)
                     });
                     if (rpcRes && rpcRes.ok && rpcRes.product) {
                         updatedProduct = rpcRes.product;
@@ -2425,35 +2617,56 @@
                         throw new Error((rpcRes && rpcRes.message) || 'Update rejected');
                     }
                 } catch (rpcErr) {
-                    if (rpcErr.status === 404 || String(rpcErr.message || '').includes('PGRST202') || String(rpcErr.message || '').includes('update_sl_product')) {
-                        const patchBody = {
-                            name: cleanName,
-                            brand: cleanBrand,
-                            category: chosenCategory,
-                            size: cleanSize,
-                            unit: cleanUnit,
-                            description: cleanDesc,
-                            mrp: cleanMrp,
-                            country: cleanCountry
-                        };
-                        if (newImageUrl) patchBody.image_url = newImageUrl;
-                        const { data: patchRows } = await supaFetch(`/rest/v1/sl_products?barcode=eq.${encodeURIComponent(oldBarcode)}`, {
-                            method: 'PATCH',
-                            headers: {
-                                'Content-Type': 'application/json',
-                                'Prefer': 'return=representation'
-                            },
-                            body: JSON.stringify(patchBody)
-                        });
-                        if (Array.isArray(patchRows) && patchRows.length > 0) {
-                            updatedProduct = patchRows[0];
-                        } else {
-                            throw new Error('Edit permission not enabled in Supabase yet. Run sl-product-facts/supabase-admin-auth.sql in Supabase SQL Editor.');
+                    const errTxt = String(rpcErr.message || '');
+                    if (rpcErr.status === 404 || errTxt.includes('PGRST202') || errTxt.includes('update_sl_product')) {
+                        let legacyOk = false;
+                        try {
+                            const { p_updated_by: _omitEditor, ...legacyRpcPayload } = rpcPayload;
+                            const { data: legacyRes } = await supaFetch('/rest/v1/rpc/update_sl_product', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify(legacyRpcPayload)
+                            });
+                            if (legacyRes && legacyRes.ok && legacyRes.product) {
+                                updatedProduct = legacyRes.product;
+                                legacyOk = true;
+                            }
+                        } catch (legacyErr) {}
+
+                        if (!legacyOk) {
+                            const patchBody = {
+                                name: cleanName,
+                                brand: cleanBrand,
+                                category: chosenCategory,
+                                size: cleanSize,
+                                unit: cleanUnit,
+                                description: cleanDesc,
+                                mrp: cleanMrp,
+                                country: cleanCountry
+                            };
+                            if (newImageUrl) patchBody.image_url = newImageUrl;
+                            const { data: patchRows } = await supaFetch(`/rest/v1/sl_products?barcode=eq.${encodeURIComponent(oldBarcode)}`, {
+                                method: 'PATCH',
+                                headers: {
+                                    'Content-Type': 'application/json',
+                                    'Prefer': 'return=representation'
+                                },
+                                body: JSON.stringify(patchBody)
+                            });
+                            if (Array.isArray(patchRows) && patchRows.length > 0) {
+                                updatedProduct = patchRows[0];
+                            } else {
+                                throw new Error('Edit permission not enabled in Supabase yet. Run sl-product-facts/supabase-admin-auth.sql in Supabase SQL Editor.');
+                            }
                         }
                     } else {
                         throw rpcErr;
                     }
                 }
+            }
+
+            if (pendingHistoryEntry) {
+                recordProductUpdateHistoryLocally(updatedProduct, oldBarcode, pendingHistoryEntry);
             }
 
             const idx = state.products.findIndex(item => String(item.barcode) === oldBarcode);
@@ -5267,6 +5480,12 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                 })
             });
             if (res && res.ok && res.product) {
+                recordProductUpdateHistoryLocally(res.product, p.barcode, {
+                    by: getCurrentEditorDisplayName(),
+                    at: new Date().toISOString(),
+                    changes: [`Status: ${nextState ? 'Verified' : 'Unverified'}`],
+                    summary: `Status: ${nextState ? 'Verified' : 'Unverified'}`
+                });
                 const idx = state.products.findIndex((x) => String(x.barcode) === String(p.barcode));
                 if (idx !== -1) state.products[idx] = res.product;
                 const admIdx = (state.adminProductsCache || []).findIndex((x) => String(x.barcode) === String(p.barcode));

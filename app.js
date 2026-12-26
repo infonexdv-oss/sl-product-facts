@@ -4431,6 +4431,36 @@
         return { dataUrl: await trimTransparentCutout(localCutout, 1080), engine: 'Offline Smart Cutout' };
     }
 
+    function setAiBgVisualState(previewEl, btnEl, isActive, flashDone = false) {
+        const dropzoneEl = previewEl ? previewEl.closest('.dropzone') : null;
+        if (btnEl) btnEl.classList.toggle('is-removing', Boolean(isActive));
+        if (dropzoneEl) dropzoneEl.classList.toggle('is-ai-removing', Boolean(isActive));
+        if (!previewEl) return;
+
+        previewEl.querySelectorAll('.ai-bg-scan-overlay').forEach((el) => el.remove());
+        previewEl.classList.toggle('is-ai-removing', Boolean(isActive));
+
+        if (isActive) {
+            previewEl.classList.remove('is-ai-done');
+            const ov = document.createElement('div');
+            ov.className = 'ai-bg-scan-overlay';
+            ov.setAttribute('aria-hidden', 'true');
+            ov.innerHTML = `
+                <div class="ai-bg-scan-aurora"></div>
+                <div class="ai-bg-scan-beam"></div>
+                <span class="ai-bg-spark s1">&#10022;</span>
+                <span class="ai-bg-spark s2">&#10022;</span>
+                <span class="ai-bg-spark s3">&#10022;</span>
+            `;
+            previewEl.appendChild(ov);
+        } else if (flashDone) {
+            previewEl.classList.remove('is-ai-done');
+            void previewEl.offsetWidth;
+            previewEl.classList.add('is-ai-done');
+            setTimeout(() => previewEl.classList.remove('is-ai-done'), 800);
+        }
+    }
+
     window.removePhotoBackground = async function removePhotoBackground(mode = 'add') {
         const isEdit = mode === 'edit';
         const prefix = isEdit ? 'e' : 'f';
@@ -4450,9 +4480,14 @@
 
         if (btn) btn.disabled = true;
         if (btnTxt) btnTxt.innerHTML = '<span style="display:inline-block; animation:aiSpin 0.8s linear infinite;">&#10022;</span> Removing...';
+        setAiBgVisualState(previewEl, btn, true, false);
+        let didRemove = false;
 
         try {
-            const result = await removeImageBackgroundAI(sourceInput);
+            const [result] = await Promise.all([
+                removeImageBackgroundAI(sourceInput),
+                new Promise((r) => setTimeout(r, 650))
+            ]);
             const cfg = getConfig();
             const compressed = await compressImageSource(result.dataUrl, cfg.IMAGE_MAX_WIDTH, cfg.IMAGE_MAX_HEIGHT, cfg.IMAGE_QUALITY, true);
             const objUrl = URL.createObjectURL(compressed.blob);
@@ -4472,10 +4507,12 @@
             const kb = (compressed.blob.size / 1024).toFixed(1);
             if (metaEl) metaEl.textContent = `BG Removed (${result.engine}): ${compressed.width}×${compressed.height}px (${kb} KB ${compressed.ext.toUpperCase()})`;
             updatePhotoButtons(mode, { hasImage: true, canUndo: true });
+            didRemove = true;
             showToast(`Background removed cleanly using ${result.engine}!`);
         } catch (err) {
             showToast(`BG removal failed: ${err.message}`, 'error');
         } finally {
+            setAiBgVisualState(previewEl, btn, false, didRemove);
             if (btn) btn.disabled = false;
             if (btnTxt) btnTxt.innerHTML = '&#10022; Remove BG';
         }
@@ -8322,6 +8359,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
     window.removeBrandLogoBackground = async function removeBrandLogoBackground() {
         const btn = document.getElementById('tax-ai-bg-btn');
         const btnTxt = document.getElementById('tax-ai-bg-text');
+        const previewEl = document.getElementById('tax-brand-logo-preview');
         const urlVal = safeBrandLogoUrl(document.getElementById('tax-brand-logo-url')?.value || '');
         const sourceInput = state.brandLogoBlob || state.brandLogoOrigUrl || urlVal;
 
@@ -8331,9 +8369,14 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         }
         if (btn) btn.disabled = true;
         if (btnTxt) btnTxt.innerHTML = '<span style="display:inline-block; animation:aiSpin 0.8s linear infinite;">&#10022;</span> Removing...';
+        setAiBgVisualState(previewEl, btn, true, false);
+        let didRemove = false;
 
         try {
-            const result = await removeImageBackgroundAI(sourceInput);
+            const [result] = await Promise.all([
+                removeImageBackgroundAI(sourceInput),
+                new Promise((r) => setTimeout(r, 650))
+            ]);
             const comp = await compressImageSource(result.dataUrl, 360, 360, 0.9, true);
             const objUrl = URL.createObjectURL(comp.blob);
             state.brandLogoBlob = comp.blob;
@@ -8343,10 +8386,12 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             if (urlInp) urlInp.value = '';
             const kb = (comp.blob.size / 1024).toFixed(1);
             setBrandLogoPreviewUI(objUrl, `BG Removed (${result.engine}): ${kb} KB ${comp.ext.toUpperCase()}`, true);
+            didRemove = true;
             showToast(`Logo background removed using ${result.engine}!`);
         } catch (err) {
             showToast(`BG removal failed: ${err.message}`, 'error');
         } finally {
+            setAiBgVisualState(previewEl, btn, false, didRemove);
             if (btn) btn.disabled = false;
             if (btnTxt) btnTxt.innerHTML = '&#10022; Remove BG';
         }

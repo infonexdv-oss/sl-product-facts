@@ -1506,27 +1506,11 @@ main.container {
     to { transform: rotate(360deg); }
 }
 
-@keyframes aiBgBtnShimmer {
-    0% { background-position: 0% 50%; }
-    50% { background-position: 100% 50%; }
-    100% { background-position: 0% 50%; }
-}
-
-@keyframes aiBgAuroraSweep {
-    0% { transform: translate(-80%, -80%) rotate(18deg); opacity: 0.25; }
-    50% { transform: translate(15%, 15%) rotate(18deg); opacity: 0.7; }
-    100% { transform: translate(85%, 85%) rotate(18deg); opacity: 0.25; }
-}
-
-@keyframes aiBgBeamSweep {
-    0% { top: -8%; opacity: 0.45; }
-    50% { top: 96%; opacity: 0.95; }
-    100% { top: -8%; opacity: 0.45; }
-}
-
-@keyframes aiBgSparkle {
-    0% { transform: scale(0.7) rotate(0deg); opacity: 0.2; }
-    100% { transform: scale(1.05) rotate(35deg); opacity: 0.78; }
+@keyframes aiBgWipePass {
+    0% { transform: translateX(-115%); opacity: 0.9; }
+    12% { opacity: 1; }
+    88% { opacity: 1; }
+    100% { transform: translateX(225%); opacity: 0.85; }
 }
 
 @keyframes aiBgDoneFlash {
@@ -1535,32 +1519,26 @@ main.container {
 }
 
 .btn-ai-bg.is-removing {
-    background: linear-gradient(120deg, #10b981, #06b6d4, #6366f1, #a855f7, #10b981);
-    background-size: 240% 240%;
-    animation: aiBgBtnShimmer 2.8s ease infinite;
-    box-shadow: 0 4px 12px rgba(99, 102, 241, 0.28);
-    opacity: 0.95;
+    background: linear-gradient(135deg, #0ea5e9 0%, #7c3aed 100%);
+    opacity: 0.92;
 }
 
 .dropzone.is-ai-removing {
     border-style: solid;
-    border-color: rgba(56, 189, 248, 0.52);
-    background: rgba(56, 189, 248, 0.03);
-    box-shadow: 0 0 10px rgba(56, 189, 248, 0.1);
+    border-color: rgba(139, 92, 246, 0.55);
 }
 
 .dropzone-preview.is-ai-removing {
     border-color: rgba(56, 189, 248, 0.72);
-    box-shadow: 0 0 8px rgba(56, 189, 248, 0.26);
 }
 
 .dropzone-preview.is-ai-removing img {
-    filter: brightness(1.02);
-    transition: filter 0.35s ease;
+    filter: brightness(0.78) contrast(1.06);
+    transition: filter 0.3s ease;
 }
 
 .dropzone-preview.is-ai-done {
-    animation: aiBgDoneFlash 0.8s ease-out;
+    animation: aiBgDoneFlash 0.75s ease-out;
 }
 
 .ai-bg-scan-overlay {
@@ -1570,57 +1548,42 @@ main.container {
     pointer-events: none;
     overflow: hidden;
     border-radius: inherit;
-    background: transparent;
+    background: rgba(8, 12, 24, 0.22);
 }
 
-.ai-bg-scan-aurora {
+.ai-bg-scan-curtain {
     position: absolute;
-    inset: -60%;
+    top: -4%;
+    bottom: -4%;
+    left: 0;
+    width: 48%;
     background: linear-gradient(
-        118deg,
-        transparent 28%,
-        rgba(16, 185, 129, 0.16) 42%,
-        rgba(6, 182, 212, 0.26) 50%,
-        rgba(168, 85, 247, 0.2) 58%,
-        transparent 72%
+        180deg,
+        rgba(6, 182, 212, 0.95) 0%,
+        rgba(14, 165, 233, 0.9) 22%,
+        rgba(124, 58, 237, 0.95) 55%,
+        rgba(139, 92, 246, 0.94) 80%,
+        rgba(6, 182, 212, 0.92) 100%
     );
-    filter: blur(4px);
-    animation: aiBgAuroraSweep 2.6s ease-in-out infinite;
+    -webkit-mask-image: linear-gradient(
+        90deg,
+        rgba(0, 0, 0, 0) 0%,
+        rgba(0, 0, 0, 0.16) 24%,
+        rgba(0, 0, 0, 0.62) 64%,
+        rgba(0, 0, 0, 0.98) 97%,
+        rgba(0, 0, 0, 1) 100%
+    );
+    mask-image: linear-gradient(
+        90deg,
+        rgba(0, 0, 0, 0) 0%,
+        rgba(0, 0, 0, 0.16) 24%,
+        rgba(0, 0, 0, 0.62) 64%,
+        rgba(0, 0, 0, 0.98) 97%,
+        rgba(0, 0, 0, 1) 100%
+    );
+    box-shadow: inset -1.5px 0 0 rgba(56, 189, 248, 0.85);
+    animation: aiBgWipePass 2.1s cubic-bezier(0.38, 0.04, 0.35, 0.96) infinite;
 }
-
-.ai-bg-scan-beam {
-    position: absolute;
-    left: 0;
-    right: 0;
-    height: 3px;
-    background: linear-gradient(90deg, rgba(16, 185, 129, 0.85), rgba(56, 189, 248, 0.95), rgba(168, 85, 247, 0.9));
-    box-shadow: 0 0 6px rgba(56, 189, 248, 0.55);
-    animation: aiBgBeamSweep 2.3s cubic-bezier(0.45, 0, 0.55, 1) infinite;
-}
-
-.ai-bg-scan-beam::after {
-    content: "";
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 100%;
-    height: 14px;
-    background: linear-gradient(180deg, transparent, rgba(56, 189, 248, 0.16));
-    pointer-events: none;
-}
-
-.ai-bg-spark {
-    position: absolute;
-    color: rgba(255, 255, 255, 0.9);
-    font-size: 9px;
-    line-height: 1;
-    text-shadow: 0 0 4px rgba(6, 182, 212, 0.75);
-    animation: aiBgSparkle 1.4s ease-in-out infinite alternate;
-}
-
-.ai-bg-spark.s1 { top: 12%; left: 16%; animation-delay: 0s; }
-.ai-bg-spark.s2 { top: 64%; right: 14%; font-size: 13px; animation-delay: 0.25s; }
-.ai-bg-spark.s3 { bottom: 14%; left: 26%; font-size: 9px; animation-delay: 0.45s; }
 
 .dropzone:hover,
 .dropzone.drag-over {

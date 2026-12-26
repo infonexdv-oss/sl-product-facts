@@ -287,6 +287,7 @@
         compressedImageBlob: null,
         compressedImageExt: 'webp',
         addOrigBlob: null,
+        addRawFile: null,
         addOrigExt: 'webp',
         addOrigPreviewUrl: '',
         addImageJobId: 0,
@@ -294,6 +295,7 @@
         editCompressedImageBlob: null,
         editCompressedImageExt: 'webp',
         editOrigBlob: null,
+        editRawFile: null,
         editOrigExt: 'webp',
         editOrigImageUrl: '',
         editImageJobId: 0,
@@ -2370,6 +2372,7 @@
         state.editCompressedImageBlob = null;
         state.editCompressedImageExt = 'webp';
         state.editOrigBlob = null;
+        state.editRawFile = null;
         state.editOrigExt = 'webp';
         if (state.editOrigImageUrl && state.editOrigImageUrl.startsWith('blob:')) {
             try { URL.revokeObjectURL(state.editOrigImageUrl); } catch (e) {}
@@ -2824,6 +2827,7 @@
         window.toggleNewCategoryInput(false, 'f');
         state.compressedImageBlob = null;
         state.addOrigBlob = null;
+        state.addRawFile = null;
         state.addDraftPhotoDataUrl = '';
         if (state.addOrigPreviewUrl && state.addOrigPreviewUrl.startsWith('blob:')) {
             try { URL.revokeObjectURL(state.addOrigPreviewUrl); } catch (e) {}
@@ -3568,7 +3572,7 @@
 
     async function encodeCanvasWithinLimit(canvas, initialQuality, preserveAlpha, maxBytes = MAX_UPLOAD_IMAGE_BYTES) {
         const hasAlpha = preserveAlpha && canvasHasTransparency(canvas);
-        const qualitySteps = [initialQuality, 0.72, 0.60, 0.48, 0.36].filter((q, idx, arr) => q > 0 && arr.indexOf(q) === idx);
+        const qualitySteps = [initialQuality, 0.88, 0.82, 0.72, 0.60, 0.48, 0.36].filter((q, idx, arr) => q > 0 && arr.indexOf(q) === idx);
 
         // 1. Try WebP across quality steps
         for (const q of qualitySteps) {
@@ -3823,6 +3827,8 @@
 
         const task = (async () => {
             try {
+                if (isEdit) state.editRawFile = fileOrBlob;
+                else state.addRawFile = fileOrBlob;
                 const compressed = await compressImageSource(
                     fileOrBlob,
                     cfg.IMAGE_MAX_WIDTH,
@@ -3948,11 +3954,13 @@
             state.editImagePromise = null;
             state.editCompressedImageBlob = null;
             state.editOrigBlob = null;
+            state.editRawFile = null;
         } else {
             state.addImageJobId += 1;
             state.addImagePromise = null;
             state.compressedImageBlob = null;
             state.addOrigBlob = null;
+            state.addRawFile = null;
             state.addDraftPhotoDataUrl = '';
         }
 
@@ -4167,12 +4175,25 @@
         if (typeof imageInput === 'string' && imageInput.startsWith('data:image/')) {
             dataUrl = imageInput;
         } else if (imageInput instanceof Blob || imageInput instanceof File) {
-            dataUrl = await new Promise((resolve, reject) => {
-                const r = new FileReader();
-                r.onload = (e) => resolve(e.target.result);
-                r.onerror = () => reject(new Error('Failed to read image file.'));
-                r.readAsDataURL(imageInput);
-            });
+            try {
+                const decodedRaw = await decodeImageInput(imageInput, 1280, 1280);
+                let rawCanvas = null;
+                try {
+                    const resizedRaw = drawResizedToCanvas(decodedRaw.source, decodedRaw.width, decodedRaw.height, 1280, 1280, true);
+                    rawCanvas = resizedRaw.canvas;
+                    dataUrl = rawCanvas.toDataURL('image/png');
+                } finally {
+                    try { decodedRaw.cleanup(); } catch (e) {}
+                    if (rawCanvas) { rawCanvas.width = 1; rawCanvas.height = 1; }
+                }
+            } catch (rawErr) {
+                dataUrl = await new Promise((resolve, reject) => {
+                    const r = new FileReader();
+                    r.onload = (e) => resolve(e.target.result);
+                    r.onerror = () => reject(new Error('Failed to read image file.'));
+                    r.readAsDataURL(imageInput);
+                });
+            }
         } else if (typeof imageInput === 'string') {
             const readBlobAsDataUrl = (blob) => new Promise((resolve, reject) => {
                 const r = new FileReader();
@@ -4203,19 +4224,19 @@
             }
         }
 
-        const preparedDataUrl = await prepareImageForAI(dataUrl, 1080).catch(() => dataUrl);
-        const timeoutMs = 25000;
+        const preparedDataUrl = await prepareImageForAI(dataUrl, 1280).catch(() => dataUrl);
 
-        // 1. Try local background-removal proxy if served alongside a backend (/api/remove-bg-ai)
-        if (window.location && /^https?:$/i.test(window.location.protocol)) {
+        // 1. Try local background-removal proxy ONLY if running on localhost/desktop Node server
+        const isLocalHost = window.location && /^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname || '');
+        if (isLocalHost) {
             try {
                 const ac = new AbortController();
-                const t = setTimeout(() => ac.abort(), timeoutMs);
+                const t = setTimeout(() => ac.abort(), 30000);
                 try {
                     const proxyRes = await fetch('/api/remove-bg-ai', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ image: preparedDataUrl, timeoutMs }),
+                        body: JSON.stringify({ image: preparedDataUrl, timeoutMs: 30000 }),
                         signal: ac.signal
                     });
                     if (proxyRes.ok) {
@@ -4230,73 +4251,85 @@
             } catch (e) {}
         }
 
-        // 2. Direct browser BRIA RMBG-1.4 Hugging Face Space (Gradio 5 API)
-        if (preparedDataUrl.startsWith('data:image/')) {
+        // 2. Direct browser AI Hugging Face Spaces (multi-engine failover with proper PNG/slider extraction)
+        const tryGradioSpace = async (hfBase, endpoint, label, spaceTimeoutMs = 38000) => {
+            const ac = new AbortController();
+            const t = setTimeout(() => ac.abort(), spaceTimeoutMs);
             try {
-                const HF_BASE = 'https://briaai-bria-rmbg-1-4.hf.space';
-                const ac = new AbortController();
-                const t = setTimeout(() => ac.abort(), timeoutMs);
-                try {
-                    const parts = preparedDataUrl.split(',');
-                    const mime = parts[0].match(/:(.*?);/)?.[1] || 'image/png';
-                    const bin = atob(parts[1]);
-                    const bytes = new Uint8Array(bin.length);
-                    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-                    const fd = new FormData();
-                    fd.append('files', new Blob([bytes], { type: mime }), 'product.png');
-                    const upRes = await fetch(`${HF_BASE}/gradio_api/upload`, { method: 'POST', body: fd, signal: ac.signal });
-                    if (upRes.ok) {
-                        const upJson = await upRes.json();
-                        const filePath = Array.isArray(upJson) ? upJson[0] : null;
-                        if (filePath) {
-                            const callRes = await fetch(`${HF_BASE}/gradio_api/call/run`, {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({ data: [{ path: filePath, meta: { _type: 'gradio.FileData' } }] }),
-                                signal: ac.signal
-                            });
-                            if (callRes.ok) {
-                                const callJson = await callRes.json();
-                                if (callJson && callJson.event_id) {
-                                    const sseRes = await fetch(`${HF_BASE}/gradio_api/call/run/${encodeURIComponent(callJson.event_id)}`, { signal: ac.signal });
-                                    if (sseRes.ok) {
-                                        const sseText = await sseRes.text();
-                                        let resultUrl = null;
-                                        let lastEv = '';
-                                        for (const line of sseText.split(/\r?\n/)) {
-                                            if (line.startsWith('event:')) lastEv = line.slice(6).trim();
-                                            else if (line.startsWith('data:') && lastEv === 'complete') {
-                                                const parsed = JSON.parse(line.slice(5).trim());
-                                                const first = Array.isArray(parsed) ? parsed[0] : null;
-                                                const cand = Array.isArray(first) ? first[0] : first;
-                                                resultUrl = cand?.url || (cand?.path ? `${HF_BASE}/gradio_api/file=${cand.path}` : null);
-                                                break;
-                                            }
-                                        }
-                                        if (resultUrl) {
-                                            const imgRes = await fetch(resultUrl, { signal: ac.signal });
-                                            if (imgRes.ok) {
-                                                const resBlob = await imgRes.blob();
-                                                const cutoutDataUrl = await new Promise((resolve) => {
-                                                    const r = new FileReader();
-                                                    r.onloadend = () => resolve(r.result);
-                                                    r.readAsDataURL(resBlob);
-                                                });
-                                                return { dataUrl: await trimTransparentCutout(cutoutDataUrl, 1080), engine: 'BRIA RMBG-1.4 AI' };
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                const parts = preparedDataUrl.split(',');
+                const mime = parts[0].match(/:(.*?);/)?.[1] || 'image/png';
+                const bin = atob(parts[1]);
+                const bytes = new Uint8Array(bin.length);
+                for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                const fd = new FormData();
+                fd.append('files', new Blob([bytes], { type: mime }), 'product.png');
+                const upRes = await fetch(`${hfBase}/gradio_api/upload`, { method: 'POST', body: fd, signal: ac.signal });
+                if (!upRes.ok) return null;
+                const upJson = await upRes.json();
+                const filePath = Array.isArray(upJson) ? upJson[0] : null;
+                if (!filePath) return null;
+
+                const callRes = await fetch(`${hfBase}/gradio_api/call${endpoint}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ data: [{ path: filePath, orig_name: 'product.png', meta: { _type: 'gradio.FileData' } }] }),
+                    signal: ac.signal
+                });
+                if (!callRes.ok) return null;
+                const callJson = await callRes.json();
+                if (!callJson || !callJson.event_id) return null;
+
+                const sseRes = await fetch(`${hfBase}/gradio_api/call${endpoint}/${encodeURIComponent(callJson.event_id)}`, { signal: ac.signal });
+                if (!sseRes.ok) return null;
+                const sseText = await sseRes.text();
+                let resultUrl = null;
+                let lastEv = '';
+                for (const line of sseText.split(/\r?\n/)) {
+                    if (line.startsWith('event:')) lastEv = line.slice(6).trim();
+                    else if (line.startsWith('data:') && lastEv === 'complete') {
+                        const parsed = JSON.parse(line.slice(5).trim());
+                        const fileItem = Array.isArray(parsed) && parsed[1] && (parsed[1].url || parsed[1].path) ? parsed[1] : null;
+                        const first = Array.isArray(parsed) ? parsed[0] : null;
+                        let cand = fileItem;
+                        if (!cand && Array.isArray(first)) {
+                            cand = first.find((item) => item && /\.png(\?|$)/i.test(item.url || item.path || '')) || first[0];
+                        } else if (!cand) {
+                            cand = first;
                         }
+                        resultUrl = cand?.url || (cand?.path ? `${hfBase}/gradio_api/file=${cand.path}` : null);
+                        break;
                     }
-                } finally {
-                    clearTimeout(t);
                 }
-            } catch (e) {}
+                if (!resultUrl) return null;
+
+                const imgRes = await fetch(resultUrl, { signal: ac.signal });
+                if (!imgRes.ok) return null;
+                const resBlob = await imgRes.blob();
+                const cutoutDataUrl = await new Promise((resolve) => {
+                    const r = new FileReader();
+                    r.onloadend = () => resolve(r.result);
+                    r.readAsDataURL(resBlob);
+                });
+                return { dataUrl: await trimTransparentCutout(cutoutDataUrl, 1080), engine: label };
+            } finally {
+                clearTimeout(t);
+            }
+        };
+
+        if (preparedDataUrl.startsWith('data:image/')) {
+            const spaces = [
+                ['https://not-lain-background-removal.hf.space', '/image', 'RMBG-1.4 AI', 28000],
+                ['https://briaai-bria-rmbg-1-4.hf.space', '/run', 'BRIA RMBG-1.4 AI', 38000]
+            ];
+            for (const [base, ep, lbl, tMs] of spaces) {
+                try {
+                    const aiRes = await tryGradioSpace(base, ep, lbl, tMs);
+                    if (aiRes && aiRes.dataUrl) return aiRes;
+                } catch (e) {}
+            }
         }
 
-        // 3. Offline Smart Cutout Fallback (Canvas Border BFS Flood-Fill + Edge Feathering)
+        // 3. Offline Smart Cutout Fallback (Edge-Sealed Border Flood-Fill + Component Pruning + Edge Feathering)
         const localCutout = await new Promise((resolve, reject) => {
             const img = new Image();
             if (/^https?:\/\//i.test(preparedDataUrl)) img.crossOrigin = 'anonymous';
@@ -4306,7 +4339,7 @@
                     const ctx = canvas.getContext('2d', { willReadFrequently: true });
                     const origW = img.naturalWidth || img.width;
                     const origH = img.naturalHeight || img.height;
-                    const scale = (origW > 900 || origH > 900) ? Math.min(900 / origW, 900 / origH) : 1;
+                    const scale = (origW > 1080 || origH > 1080) ? Math.min(1080 / origW, 1080 / origH) : 1;
                     const w = Math.max(1, Math.round(origW * scale));
                     const h = Math.max(1, Math.round(origH * scale));
                     canvas.width = w;
@@ -4322,12 +4355,12 @@
                     };
 
                     const samples = [];
-                    const step = Math.max(1, Math.floor(Math.min(w, h) / 60));
+                    const step = Math.max(1, Math.floor(Math.min(w, h) / 64));
                     const addSample = (pxIdx) => {
                         if (pixels[pxIdx + 3] < 20) return;
                         const r = pixels[pxIdx], g = pixels[pxIdx + 1], b = pixels[pxIdx + 2];
                         for (let i = 0; i < samples.length; i++) {
-                            if (colorDist(r, g, b, samples[i].r, samples[i].g, samples[i].b) < 16) {
+                            if (colorDist(r, g, b, samples[i].r, samples[i].g, samples[i].b) < 15) {
                                 samples[i].r = (samples[i].r * samples[i].n + r) / (samples[i].n + 1);
                                 samples[i].g = (samples[i].g * samples[i].n + g) / (samples[i].n + 1);
                                 samples[i].b = (samples[i].b * samples[i].n + b) / (samples[i].n + 1);
@@ -4352,7 +4385,7 @@
                         return;
                     }
 
-                    const tolerance = 28;
+                    const tolerance = 24;
                     const minBgDist = (r, g, b) => {
                         let best = 999;
                         for (let i = 0; i < bgPalette.length; i++) {
@@ -4362,12 +4395,41 @@
                         return best;
                     };
 
+                    // Edge-Barrier Map: prevent BFS from tunneling across sharp product contours into interior white labels
+                    const rawEdge = new Uint8Array(total);
+                    const edgeThresh = 22;
+                    for (let y = 1; y < h - 1; y++) {
+                        for (let x = 1; x < w - 1; x++) {
+                            const idx = y * w + x;
+                            const p = idx * 4;
+                            const pR = p + 4, pD = (idx + w) * 4;
+                            const d1 = colorDist(pixels[p], pixels[p + 1], pixels[p + 2], pixels[pR], pixels[pR + 1], pixels[pR + 2]);
+                            const d2 = colorDist(pixels[p], pixels[p + 1], pixels[p + 2], pixels[pD], pixels[pD + 1], pixels[pD + 2]);
+                            if (d1 > edgeThresh || d2 > edgeThresh) {
+                                rawEdge[idx] = 1;
+                            }
+                        }
+                    }
+                    const barrier = new Uint8Array(total);
+                    for (let y = 1; y < h - 1; y++) {
+                        for (let x = 1; x < w - 1; x++) {
+                            const idx = y * w + x;
+                            if (rawEdge[idx]) {
+                                barrier[idx] = 1;
+                                barrier[idx - 1] = 1;
+                                barrier[idx + 1] = 1;
+                                barrier[idx - w] = 1;
+                                barrier[idx + w] = 1;
+                            }
+                        }
+                    }
+
                     const mask = new Uint8Array(total).fill(255);
                     const visited = new Uint8Array(total);
                     const queue = new Int32Array(total);
                     let head = 0, tail = 0;
                     const trySeed = (idx) => {
-                        if (visited[idx]) return;
+                        if (visited[idx] || barrier[idx]) return;
                         const p = idx * 4;
                         if (pixels[p + 3] < 20 || minBgDist(pixels[p], pixels[p + 1], pixels[p + 2]) <= tolerance) {
                             visited[idx] = 1;
@@ -4384,6 +4446,63 @@
                         if (cx < w - 1) trySeed(curr + 1);
                         if (cy > 0) trySeed(curr - w);
                         if (cy < h - 1) trySeed(curr + w);
+                    }
+
+                    // Peel 1-2px outer barrier halo where pixels strongly match background outside foreground core
+                    for (let pass = 0; pass < 2; pass++) {
+                        const peel = [];
+                        for (let y = 1; y < h - 1; y++) {
+                            for (let x = 1; x < w - 1; x++) {
+                                const idx = y * w + x;
+                                if (mask[idx] !== 255) continue;
+                                const adjBg = mask[idx - 1] === 0 || mask[idx + 1] === 0 || mask[idx - w] === 0 || mask[idx + w] === 0;
+                                if (!adjBg) continue;
+                                const p = idx * 4;
+                                if (minBgDist(pixels[p], pixels[p + 1], pixels[p + 2]) <= tolerance * 0.85) {
+                                    peel.push(idx);
+                                }
+                            }
+                        }
+                        for (let k = 0; k < peel.length; k++) mask[peel[k]] = 0;
+                    }
+
+                    // Connected-component pruning: remove tiny stray corner noise blobs (< 3% of main subject)
+                    const compLabel = new Int32Array(total);
+                    const compSizes = [0];
+                    const compTouchesCenter = [false];
+                    let nextComp = 1;
+                    const cxMin = w * 0.2, cxMax = w * 0.8, cyMin = h * 0.2, cyMax = h * 0.8;
+                    for (let i = 0; i < total; i++) {
+                        if (mask[i] !== 255 || compLabel[i] !== 0) continue;
+                        const lbl = nextComp++;
+                        let qH = 0, qT = 0, count = 0, inCenter = false;
+                        compLabel[i] = lbl;
+                        queue[qT++] = i;
+                        while (qH < qT) {
+                            const cur = queue[qH++];
+                            count++;
+                            const cx = cur % w, cy = Math.floor(cur / w);
+                            if (!inCenter && cx >= cxMin && cx <= cxMax && cy >= cyMin && cy <= cyMax) inCenter = true;
+                            if (cx > 0 && mask[cur - 1] === 255 && !compLabel[cur - 1]) { compLabel[cur - 1] = lbl; queue[qT++] = cur - 1; }
+                            if (cx < w - 1 && mask[cur + 1] === 255 && !compLabel[cur + 1]) { compLabel[cur + 1] = lbl; queue[qT++] = cur + 1; }
+                            if (cy > 0 && mask[cur - w] === 255 && !compLabel[cur - w]) { compLabel[cur - w] = lbl; queue[qT++] = cur - w; }
+                            if (cy < h - 1 && mask[cur + w] === 255 && !compLabel[cur + w]) { compLabel[cur + w] = lbl; queue[qT++] = cur + w; }
+                        }
+                        compSizes.push(count);
+                        compTouchesCenter.push(inCenter);
+                    }
+                    let maxCompSize = 0;
+                    for (let c = 1; c < compSizes.length; c++) {
+                        if (compSizes[c] > maxCompSize) maxCompSize = compSizes[c];
+                    }
+                    for (let i = 0; i < total; i++) {
+                        const lbl = compLabel[i];
+                        if (lbl > 0) {
+                            const sz = compSizes[lbl];
+                            if (sz < maxCompSize * 0.04 || (!compTouchesCenter[lbl] && sz < maxCompSize * 0.25)) {
+                                mask[i] = 0;
+                            }
+                        }
                     }
 
                     const featherRadius = 2;
@@ -4403,9 +4522,9 @@
                                 if (bgHits > 0) {
                                     const p = idx * 4;
                                     const dist = minBgDist(pixels[p], pixels[p + 1], pixels[p + 2]);
-                                    const colorWeight = Math.min(1, Math.max(0, (dist - tolerance * 0.6) / (tolerance * 0.9)));
-                                    const edgeWeight = 1 - (bgHits / totalChecks) * 0.55;
-                                    softMask[idx] = Math.round(Math.min(1, Math.max(0.15, colorWeight * 0.65 + edgeWeight * 0.35)) * 255);
+                                    const colorWeight = Math.min(1, Math.max(0, (dist - tolerance * 0.55) / (tolerance * 0.95)));
+                                    const edgeWeight = 1 - (bgHits / totalChecks) * 0.5;
+                                    softMask[idx] = Math.round(Math.min(1, Math.max(0.18, colorWeight * 0.65 + edgeWeight * 0.35)) * 255);
                                 }
                             }
                         }
@@ -4445,13 +4564,7 @@
             const ov = document.createElement('div');
             ov.className = 'ai-bg-scan-overlay';
             ov.setAttribute('aria-hidden', 'true');
-            ov.innerHTML = `
-                <div class="ai-bg-scan-aurora"></div>
-                <div class="ai-bg-scan-beam"></div>
-                <span class="ai-bg-spark s1">&#10022;</span>
-                <span class="ai-bg-spark s2">&#10022;</span>
-                <span class="ai-bg-spark s3">&#10022;</span>
-            `;
+            ov.innerHTML = '<div class="ai-bg-scan-curtain"></div>';
             previewEl.appendChild(ov);
         } else if (flashDone) {
             previewEl.classList.remove('is-ai-done');
@@ -4469,9 +4582,14 @@
         const metaEl = document.getElementById(`${prefix}-image-meta`);
         const previewEl = document.getElementById(`${prefix}-image-preview`);
 
+        const alreadyCutout = Boolean(previewEl && previewEl.classList.contains('transparent-bg'));
         const sourceInput = isEdit
-            ? (state.editCompressedImageBlob || state.editOrigImageUrl || safeImageUrl(state.selectedProduct?.image_url))
-            : (state.compressedImageBlob || state.addOrigPreviewUrl);
+            ? (alreadyCutout
+                ? (state.editCompressedImageBlob || state.editRawFile || state.editOrigBlob || state.editOrigImageUrl || safeImageUrl(state.selectedProduct?.image_url))
+                : (state.editRawFile || state.editOrigBlob || state.editOrigImageUrl || state.editCompressedImageBlob || safeImageUrl(state.selectedProduct?.image_url)))
+            : (alreadyCutout
+                ? (state.compressedImageBlob || state.addRawFile || state.addOrigBlob || state.addOrigPreviewUrl)
+                : (state.addRawFile || state.addOrigBlob || state.addOrigPreviewUrl || state.compressedImageBlob));
 
         if (!sourceInput) {
             showToast('Please choose a product photo first.', 'warn');
@@ -4489,7 +4607,9 @@
                 new Promise((r) => setTimeout(r, 950))
             ]);
             const cfg = getConfig();
-            const compressed = await compressImageSource(result.dataUrl, cfg.IMAGE_MAX_WIDTH, cfg.IMAGE_MAX_HEIGHT, cfg.IMAGE_QUALITY, true);
+            const cutoutMaxDim = Math.max(1080, Number(cfg.IMAGE_MAX_WIDTH) || 720);
+            const cutoutQuality = Math.max(0.92, Number(cfg.IMAGE_QUALITY) || 0.82);
+            const compressed = await compressImageSource(result.dataUrl, cutoutMaxDim, cutoutMaxDim, cutoutQuality, true, { maxBytes: 175 * 1024 });
             const objUrl = URL.createObjectURL(compressed.blob);
 
             if (isEdit) {
@@ -8377,7 +8497,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                 removeImageBackgroundAI(sourceInput),
                 new Promise((r) => setTimeout(r, 950))
             ]);
-            const comp = await compressImageSource(result.dataUrl, 360, 360, 0.9, true);
+            const comp = await compressImageSource(result.dataUrl, 512, 512, 0.92, true, { maxBytes: 140 * 1024 });
             const objUrl = URL.createObjectURL(comp.blob);
             state.brandLogoBlob = comp.blob;
             state.brandLogoExt = comp.ext;

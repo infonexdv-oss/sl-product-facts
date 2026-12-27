@@ -7411,7 +7411,15 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         return /^https?:\/\/.+/i.test(String(rawUrl || '').trim());
     }
 
-    function normalizeSinglePopupAd(item = {}, idx = 0) {
+    function safePopupAdMediaUrl(url, allowActiveBlob = false) {
+        const direct = safeImageUrl(url);
+        if (direct) return direct;
+        const s = String(url || '').trim();
+        if (allowActiveBlob && /^blob:/i.test(s) && s === state.popupAdPreviewUrl) return s;
+        return '';
+    }
+
+    function normalizeSinglePopupAd(item = {}, idx = 0, allowActiveBlob = false) {
         const rawType = String(item?.cta_type || '').trim();
         const barcode = String(item?.cta_product_barcode || '').trim();
         const cta_type = (rawType === 'product' || (rawType !== 'url' && barcode)) ? 'product' : 'url';
@@ -7423,7 +7431,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             badge: String(item?.badge || '').trim(),
             title: String(item?.title || '').trim(),
             subtitle: String(item?.subtitle || '').trim(),
-            image_url: safeImageUrl(item?.image_url),
+            image_url: safePopupAdMediaUrl(item?.image_url, allowActiveBlob),
             cta_type,
             cta_label: String(item?.cta_label || '').trim() || (cta_type === 'product' ? 'View Product' : 'Visit Link'),
             cta_url: String(item?.cta_url || '').trim(),
@@ -7434,8 +7442,8 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         };
     }
 
-    function isPopupAdRenderable(ad = {}) {
-        const cleanImg = safeImageUrl(ad.image_url);
+    function isPopupAdRenderable(ad = {}, allowActiveBlob = false) {
+        const cleanImg = safePopupAdMediaUrl(ad.image_url, allowActiveBlob);
         const cleanTitle = String(ad.title || '').trim();
         const cleanSub = String(ad.subtitle || '').trim();
         const hasCta = ad.cta_type === 'product'
@@ -7459,8 +7467,9 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         return onlyEnabled ? sorted.filter((ad) => ad.enabled && isPopupAdRenderable(ad)) : sorted;
     }
 
-    function renderAndOpenPopupAd(adConfig, seqMeta = null) {
-        const ad = normalizeSinglePopupAd(adConfig || {}, 0);
+    function renderAndOpenPopupAd(adConfig, seqMeta = null, options = {}) {
+        const allowBlob = Boolean(options.allowActiveBlob);
+        const ad = normalizeSinglePopupAd(adConfig || {}, 0, allowBlob);
         const titleEl = document.getElementById('popup-ad-title');
         const subEl = document.getElementById('popup-ad-subtitle');
         const mediaWrap = document.getElementById('popup-ad-media-wrap');
@@ -7473,7 +7482,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         const modalEl = document.getElementById('popup-ad-modal');
         if (!modalEl) return false;
 
-        const cleanImg = safeImageUrl(ad.image_url);
+        const cleanImg = safePopupAdMediaUrl(ad.image_url, allowBlob);
         const cleanTitle = ad.title;
         const cleanSub = ad.subtitle;
         const cleanBadge = ad.badge;
@@ -10132,7 +10141,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                             </div>
                             <div class="popup-ad-admin-upload-row">
                                 <label for="ad-image-file" class="btn btn-primary btn-compact" style="margin:0; cursor:pointer;">Upload Ad Image</label>
-                                <input type="file" id="ad-image-file" accept="image/*,.webp,.png,.jpg,.jpeg,.gif" style="display:none;" onchange="handlePopupAdImageSelected(this)" />
+                                <input type="file" id="ad-image-file" accept="image/*,.gif,.webp,.png,.jpg,.jpeg" style="display:none;" onchange="handlePopupAdImageSelected(this)" />
                                 <button type="button" id="ad-image-clear-btn" class="btn btn-danger-soft btn-compact" style="display:${state.popupAdPreviewUrl ? 'inline-flex' : 'none'};" onclick="clearPopupAdImage()">Remove Image</button>
                             </div>
                             <div class="form-group" style="margin:0;">
@@ -10364,9 +10373,13 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         state.popupAdShownThisLoad = true;
     }
 
+    function canManagePopupAds() {
+        return Boolean(state.adminSession?.admin?.is_super_admin || hasAdminService('tab_popup_ad'));
+    }
+
     window.togglePopupAdItemEnabled = async function togglePopupAdItemEnabled(id, enabled) {
-        if (!state.adminSession?.admin?.is_super_admin) {
-            showToast('Only Super Admin can configure website popup ads.', 'warn');
+        if (!canManagePopupAds()) {
+            showToast('You do not have permission to configure website popup ads.', 'warn');
             return;
         }
         const ads = getSortedPopupAds(state.siteConfig).map((a) => (a.id === id ? { ...a, enabled: Boolean(enabled) } : a));
@@ -10380,7 +10393,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
     };
 
     window.changePopupAdOrder = async function changePopupAdOrder(id, rawOrder) {
-        if (!state.adminSession?.admin?.is_super_admin) return;
+        if (!canManagePopupAds()) return;
         const targetOrder = Math.max(1, parseInt(rawOrder, 10) || 1);
         const ads = getSortedPopupAds(state.siteConfig);
         const idx = ads.findIndex((a) => a.id === id);
@@ -10399,7 +10412,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
     };
 
     window.movePopupAdOrder = async function movePopupAdOrder(id, delta) {
-        if (!state.adminSession?.admin?.is_super_admin) return;
+        if (!canManagePopupAds()) return;
         const ads = getSortedPopupAds(state.siteConfig);
         const idx = ads.findIndex((a) => a.id === id);
         const nextIdx = idx + Number(delta || 0);
@@ -10416,7 +10429,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
     };
 
     window.deletePopupAdItem = async function deletePopupAdItem(id) {
-        if (!state.adminSession?.admin?.is_super_admin) return;
+        if (!canManagePopupAds()) return;
         const ok = await showCustomConfirm({
             title: 'Delete Popup Ad',
             message: 'Remove this popup ad from the website ad sequence?',
@@ -10464,18 +10477,41 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         const file = inp?.files?.[0];
         if (!file) return;
         try {
-            const comp = await compressImageSource(file, 1080, 1080, 0.88, true);
-            state.popupAdPendingBlob = comp.blob;
-            state.popupAdPendingExt = comp.ext || 'webp';
+            const extMatch = String(file.name || '').toLowerCase().match(/\.([a-z0-9]+)$/);
+            const rawExt = extMatch ? extMatch[1] : '';
+            const mime = String(file.type || '').toLowerCase();
+            const isGif = rawExt === 'gif' || mime === 'image/gif';
+            const isWebp = rawExt === 'webp' || mime === 'image/webp';
+            const isAnimWebp = isWebp ? await isAnimatedWebpFile(file) : false;
+
+            let finalBlob = null;
+            let finalExt = 'webp';
+            if (isGif || isAnimWebp) {
+                if (file.size > 5 * 1024 * 1024) {
+                    throw new Error('Animated GIF/WebP must be 5 MB or smaller.');
+                }
+                finalBlob = file;
+                finalExt = isGif ? 'gif' : 'webp';
+            } else {
+                const comp = await compressImageSource(file, 1080, 1080, 0.88, true);
+                finalBlob = comp.blob;
+                finalExt = comp.ext || 'webp';
+            }
+
+            state.popupAdPendingBlob = finalBlob;
+            state.popupAdPendingExt = finalExt;
             if (state.popupAdPreviewUrl && state.popupAdPreviewUrl.startsWith('blob:')) {
                 try { URL.revokeObjectURL(state.popupAdPreviewUrl); } catch (e) {}
             }
-            state.popupAdPreviewUrl = URL.createObjectURL(comp.blob);
+            state.popupAdPreviewUrl = URL.createObjectURL(finalBlob);
             const urlInp = document.getElementById('ad-image-url');
             if (urlInp) urlInp.value = '';
             updatePopupAdPreviewBox(state.popupAdPreviewUrl);
-            showToast('Ad image ready! Click Save to upload.');
+            showToast((isGif || isAnimWebp)
+                ? 'Animated GIF ready (animation preserved)! Click Save to publish.'
+                : 'Ad image ready! Click Save to upload.');
         } catch (err) {
+            if (inp) inp.value = '';
             showToast(`Could not process image: ${err.message}`, 'error');
         }
     };
@@ -10538,7 +10574,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         const draft = readPopupAdFormDraft();
         state.popupAdIsPreview = 'single';
         state.popupAdSuppressNextQueue = true;
-        if (!renderAndOpenPopupAd(draft, null)) {
+        if (!renderAndOpenPopupAd(draft, null, { allowActiveBlob: true })) {
             showToast('Add an Ad Image, Title, Description, Web Link, or Linked Product first to preview.', 'warn');
         } else {
             playEventAudio('popup_ad_open');
@@ -10547,8 +10583,8 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
 
     window.savePopupAdForm = async function savePopupAdForm(e) {
         e.preventDefault();
-        if (!state.adminSession?.admin?.is_super_admin) {
-            showToast('Only Super Admin can configure website popup ads.', 'warn');
+        if (!canManagePopupAds()) {
+            showToast('You do not have permission to configure website popup ads.', 'warn');
             return;
         }
         const btn = document.getElementById('save-popup-ad-btn');

@@ -9151,6 +9151,212 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         }
     }
 
+    const REPORT_REASON_LABELS = {
+        wrong_name: 'Wrong Name',
+        wrong_image: 'Wrong / Blurry Photo',
+        wrong_brand: 'Wrong Brand',
+        wrong_category: 'Wrong Category',
+        spam: 'Spam / Fake Entry',
+        other: 'Other'
+    };
+
+    function formatReportTimestamp(isoStr) {
+        if (!isoStr) return 'Unknown time';
+        const dt = new Date(isoStr);
+        if (Number.isNaN(dt.getTime())) return String(isoStr);
+        return dt.toLocaleString('en-GB', {
+            day: '2-digit',
+            month: 'short',
+            year: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: true
+        });
+    }
+
+    function findLinkedProductForReport(barcode) {
+        const cleanBc = String(barcode || '').trim();
+        if (!cleanBc) return null;
+        return (state.adminProductsCache || []).find((p) => String(p?.barcode || '').trim() === cleanBc)
+            || (state.products || []).find((p) => String(p?.barcode || '').trim() === cleanBc)
+            || null;
+    }
+
+    function renderAdminReportDetailModalContent(report, linkedProduct) {
+        const badgeEl = document.getElementById('ard-status-badge');
+        const subEl = document.getElementById('ard-subtitle');
+        const bodyEl = document.getElementById('ard-body');
+        const footerEl = document.getElementById('ard-footer');
+        if (!report || !bodyEl || !footerEl) return;
+
+        const st = String(report.status || 'pending').toLowerCase();
+        const statusCls = st === 'pending' ? 'badge-sl' : (st === 'resolved' ? 'badge-verified' : 'badge-dismissed');
+        if (badgeEl) {
+            badgeEl.className = `badge ${statusCls}`;
+            badgeEl.textContent = st;
+        }
+        const reasonLabel = REPORT_REASON_LABELS[report.reason] || report.reason || 'Other';
+        if (subEl) {
+            subEl.textContent = `Submitted ${formatReportTimestamp(report.created_at)} • Barcode ${report.barcode || '-'}`;
+        }
+
+        const thumbUrl = safeImageUrl(linkedProduct?.image_url);
+        const displayName = linkedProduct?.name || report.product_name || report.barcode || 'Unknown Product';
+        const mrpText = (linkedProduct && linkedProduct.mrp !== null && linkedProduct.mrp !== undefined && linkedProduct.mrp !== '')
+            ? `Rs. ${Number(linkedProduct.mrp).toFixed(2)}`
+            : '';
+        const metaParts = [
+            linkedProduct?.brand || '',
+            linkedProduct?.category || '',
+            linkedProduct?.size ? `${linkedProduct.size}${linkedProduct.unit ? ' ' + linkedProduct.unit : ''}` : '',
+            mrpText
+        ].filter(Boolean);
+
+        bodyEl.innerHTML = `
+            <div class="ard-product-banner">
+                <div class="ard-product-thumb"${thumbUrl ? ` style="cursor:pointer;" title="Click to zoom photo" onclick="openAdminReportPhotoZoom()"` : ''}>
+                    ${thumbUrl
+                        ? `<img src="${escapeHtml(thumbUrl)}" alt="${escapeHtml(displayName)}" />`
+                        : '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color:var(--text-muted)"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>'
+                    }
+                </div>
+                <div class="ard-product-info">
+                    <div class="ard-product-title">
+                        <span>${escapeHtml(displayName)}</span>
+                        ${linkedProduct?.verified ? '<span class="badge badge-verified">✓ Verified</span>' : ''}
+                        ${linkedProduct && Number(linkedProduct.report_count) > 0 ? `<span class="badge badge-sl">${Number(linkedProduct.report_count)} total reports</span>` : ''}
+                    </div>
+                    <div class="ard-product-meta">
+                        <code>${escapeHtml(report.barcode || '')}</code>
+                        <button type="button" class="btn btn-ghost btn-compact" onclick="copyAdminReportBarcode('${escapeHtml(String(report.barcode || '').replace(/'/g, "\\'"))}')" title="Copy barcode" style="padding:2px 7px; font-size:0.7rem;">Copy</button>
+                        ${metaParts.length ? `<span>&bull; ${escapeHtml(metaParts.join(' • '))}</span>` : ''}
+                    </div>
+                </div>
+            </div>
+
+            <div class="ard-meta-grid">
+                <div class="ard-meta-cell">
+                    <div class="ard-meta-label">Issue Reason</div>
+                    <div class="ard-meta-value">
+                        ${escapeHtml(reasonLabel)}
+                        <span style="font-size:0.74rem; color:var(--text-muted); font-weight:500;">(${escapeHtml(report.reason || 'other')})</span>
+                    </div>
+                </div>
+                <div class="ard-meta-cell">
+                    <div class="ard-meta-label">Report Status</div>
+                    <div class="ard-meta-value" style="text-transform:capitalize;">${escapeHtml(st)}</div>
+                </div>
+                <div class="ard-meta-cell">
+                    <div class="ard-meta-label">Reported By</div>
+                    <div class="ard-meta-value">${escapeHtml(report.reported_by || 'anonymous')}</div>
+                </div>
+                <div class="ard-meta-cell">
+                    <div class="ard-meta-label">Submitted Date &amp; Time</div>
+                    <div class="ard-meta-value">${escapeHtml(formatReportTimestamp(report.created_at))}</div>
+                </div>
+                <div class="ard-meta-cell">
+                    <div class="ard-meta-label">Product Contributor</div>
+                    <div class="ard-meta-value">${escapeHtml(linkedProduct?.contributor_name || (linkedProduct ? 'Admin / Community' : 'Loading...'))}</div>
+                </div>
+                <div class="ard-meta-cell">
+                    <div class="ard-meta-label">Report Reference ID</div>
+                    <div class="ard-meta-value"><code style="font-size:0.76rem;">${escapeHtml(report.id || '-')}</code></div>
+                </div>
+            </div>
+
+            <div class="ard-box ${report.suggested_name ? 'is-suggestion' : ''}">
+                <div class="ard-meta-label">Suggested Fix / Correction</div>
+                <p class="ard-notes-text" style="${report.suggested_name ? 'font-weight:700;' : 'color:var(--text-muted);'}">
+                    ${report.suggested_name ? escapeHtml(report.suggested_name) : 'No suggested fix provided.'}
+                </p>
+            </div>
+
+            <div class="ard-box">
+                <div class="ard-meta-label">Reporter Notes / Details</div>
+                <p class="ard-notes-text" style="${report.notes ? '' : 'color:var(--text-muted);'}">
+                    ${report.notes ? escapeHtml(report.notes) : 'No additional notes provided.'}
+                </p>
+            </div>
+        `;
+
+        const canEditProd = hasAdminService('product_edit');
+        const safeId = escapeHtml(String(report.id || '').replace(/'/g, "\\'"));
+        footerEl.innerHTML = `
+            <div class="ard-footer-group">
+                <button type="button" class="btn btn-ghost btn-compact" onclick="openAdminReportLinkedProduct('view')" ${!linkedProduct ? 'disabled' : ''}>View Product</button>
+                ${canEditProd ? `<button type="button" class="btn btn-ghost btn-compact" onclick="openAdminReportLinkedProduct('edit')" ${!linkedProduct ? 'disabled' : ''}>Edit Product</button>` : ''}
+            </div>
+            <div class="ard-footer-group">
+                ${st === 'pending'
+                    ? `<button type="button" class="btn btn-primary btn-compact" onclick="resolveAdminReport('${safeId}', 'resolved', true)">Resolve</button>
+                       <button type="button" class="btn btn-ghost btn-compact" onclick="resolveAdminReport('${safeId}', 'dismissed', true)">Dismiss</button>`
+                    : `<button type="button" class="btn btn-ghost btn-compact" onclick="resolveAdminReport('${safeId}', 'pending', true)">Reopen Pending</button>`}
+                <button type="button" class="btn btn-ghost btn-compact" onclick="closeModal('admin-report-detail-modal')">Close</button>
+            </div>
+        `;
+    }
+
+    window.copyAdminReportBarcode = async function copyAdminReportBarcode(code) {
+        if (!code) return;
+        try {
+            await navigator.clipboard.writeText(code);
+            showToast(`Copied barcode ${code}`);
+        } catch (e) {
+            showToast(code);
+        }
+    };
+
+    window.openAdminReportPhotoZoom = function openAdminReportPhotoZoom() {
+        const p = state.selectedAdminReportProduct;
+        const img = safeImageUrl(p?.image_url);
+        if (!img) return;
+        openImageZoom({
+            src: img,
+            title: p?.name || 'Reported Product Photo',
+            subtitle: [p?.brand, p?.category, p?.barcode].filter(Boolean).join(' • '),
+            badge: 'Product Photo'
+        });
+    };
+
+    window.openAdminReportLinkedProduct = function openAdminReportLinkedProduct(action = 'view') {
+        const p = state.selectedAdminReportProduct;
+        if (!p) {
+            showToast('Product details are still loading or product no longer exists.', 'warn');
+            return;
+        }
+        if (action === 'edit') {
+            state.selectedProduct = p;
+            window.openEditFromDetail();
+            return;
+        }
+        renderProductDetailModal(p);
+        window.openModal('detail-modal');
+    };
+
+    window.openAdminReportDetail = async function openAdminReportDetail(idx) {
+        const report = (state.adminReportsCache || [])[idx];
+        if (!report) return;
+        state.selectedAdminReport = report;
+        let linked = findLinkedProductForReport(report.barcode);
+        state.selectedAdminReportProduct = linked;
+        renderAdminReportDetailModalContent(report, linked);
+        window.openModal('admin-report-detail-modal');
+
+        if (!linked && report.barcode) {
+            try {
+                const { data } = await supaFetch(`/rest/v1/sl_products?barcode=eq.${encodeURIComponent(report.barcode)}&select=*&limit=1`, {
+                    method: 'GET',
+                    useAnon: true
+                });
+                const fetched = Array.isArray(data) && data[0] ? data[0] : null;
+                if (fetched && state.selectedAdminReport && state.selectedAdminReport.id === report.id) {
+                    state.selectedAdminReportProduct = fetched;
+                    renderAdminReportDetailModalContent(state.selectedAdminReport, fetched);
+                }
+            } catch (e) {}
+        }
+    };
+
     function renderAdminReportsRows() {
         const box = document.getElementById('admin-reports-list');
         if (!box) return;
@@ -9159,28 +9365,37 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             box.innerHTML = '<div class="admin-card-box" style="text-align:center; color:var(--text-muted);">No product reports submitted yet.</div>';
             return;
         }
-        box.innerHTML = rows.map((r) => `
-            <div class="admin-row-card">
+        box.innerHTML = rows.map((r, idx) => {
+            const st = String(r.status || 'pending').toLowerCase();
+            const badgeCls = st === 'pending' ? 'badge-sl' : (st === 'resolved' ? 'badge-verified' : 'badge-dismissed');
+            const reasonLabel = REPORT_REASON_LABELS[r.reason] || r.reason || 'other';
+            const whenStr = r.created_at ? formatReportTimestamp(r.created_at) : '';
+            const safeId = escapeHtml(String(r.id || '').replace(/'/g, "\\'"));
+            return `
+            <div class="admin-row-card admin-prod-row-clickable" onclick="openAdminReportDetail(${idx})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openAdminReportDetail(${idx});}" role="button" tabindex="0" title="Click to view full report details">
                 <div class="admin-row-main">
                     <div class="admin-row-title">
                         <span>${escapeHtml(r.product_name || r.barcode)}</span>
-                        <span class="badge ${r.status === 'pending' ? 'badge-sl' : 'badge-verified'}">${escapeHtml(r.status)}</span>
+                        <span class="badge ${badgeCls}">${escapeHtml(st)}</span>
                     </div>
                     <div class="admin-row-sub">
-                        <code>${escapeHtml(r.barcode)}</code> &bull; Reason: <strong>${escapeHtml(r.reason)}</strong>
-                        ${r.suggested_name ? ` &bull; Suggested: ${escapeHtml(r.suggested_name)}` : ''}
+                        <code>${escapeHtml(r.barcode)}</code> &bull; Reason: <strong>${escapeHtml(reasonLabel)}</strong>
+                        ${r.reported_by ? ` &bull; By: <strong>${escapeHtml(r.reported_by)}</strong>` : ''}
+                        ${whenStr ? ` &bull; ${escapeHtml(whenStr)}` : ''}
+                        ${r.suggested_name ? ` &bull; Suggested: <strong>${escapeHtml(r.suggested_name)}</strong>` : ''}
                         ${r.notes ? `<br>${escapeHtml(r.notes)}` : ''}
                     </div>
                 </div>
                 <div class="admin-row-actions">
-                    ${r.status === 'pending' ? `<button type="button" class="btn btn-primary btn-compact" onclick="resolveAdminReport('${r.id}', 'resolved')">Resolve</button>` : ''}
-                    ${r.status === 'pending' ? `<button type="button" class="btn btn-ghost btn-compact" onclick="resolveAdminReport('${r.id}', 'dismissed')">Dismiss</button>` : ''}
+                    ${st === 'pending' ? `<button type="button" class="btn btn-primary btn-compact" onclick="event.stopPropagation(); resolveAdminReport('${safeId}', 'resolved')">Resolve</button>` : ''}
+                    ${st === 'pending' ? `<button type="button" class="btn btn-ghost btn-compact" onclick="event.stopPropagation(); resolveAdminReport('${safeId}', 'dismissed')">Dismiss</button>` : ''}
                 </div>
             </div>
-        `).join('');
+        `;
+        }).join('');
     }
 
-    window.resolveAdminReport = async function resolveAdminReport(id, status) {
+    window.resolveAdminReport = async function resolveAdminReport(id, status, refreshDetailModal = false) {
         try {
             await supaFetch('/rest/v1/rpc/admin_update_report_status', {
                 method: 'POST',
@@ -9190,6 +9405,15 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             });
             await loadAdminReportsList();
             renderAdminReportsRows();
+            if (refreshDetailModal) {
+                const updated = (state.adminReportsCache || []).find((r) => String(r.id) === String(id));
+                if (updated) {
+                    state.selectedAdminReport = updated;
+                    renderAdminReportDetailModalContent(updated, state.selectedAdminReportProduct || findLinkedProductForReport(updated.barcode));
+                } else {
+                    window.closeModal('admin-report-detail-modal');
+                }
+            }
             showToast(`Report marked ${status}.`);
         } catch (err) {
             showToast(err.message, 'error');

@@ -1237,6 +1237,24 @@
         </div>
     </div>
 
+    <!-- ================= ADMIN REPORT DETAIL MODAL ================= -->
+    <div id="admin-report-detail-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="ard-title" onclick="if (event.target === this) closeModal('admin-report-detail-modal')">
+        <div class="modal-card ard-modal-card" style="max-width: 620px;">
+            <div class="modal-header">
+                <div style="min-width:0;">
+                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                        <h2 id="ard-title" style="margin:0;">Issue Report Details</h2>
+                        <span id="ard-status-badge" class="badge badge-sl">pending</span>
+                    </div>
+                    <div id="ard-subtitle" style="font-size:0.78rem; color:var(--text-secondary); margin-top:3px;"></div>
+                </div>
+                <button type="button" class="btn btn-ghost btn-icon" onclick="closeModal('admin-report-detail-modal')" aria-label="Close">&times;</button>
+            </div>
+            <div id="ard-body" class="modal-body ard-body"></div>
+            <div id="ard-footer" class="modal-footer ard-footer"></div>
+        </div>
+    </div>
+
     <!-- ================= CUSTOM CONFIRMATION MODAL ================= -->
     <div id="sl-confirm-modal" class="modal-backdrop" role="dialog" aria-modal="true" onclick="if (event.target === this) resolveCustomConfirm(false)">
         <div class="modal-card" style="max-width: 440px;">

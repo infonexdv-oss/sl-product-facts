@@ -137,32 +137,44 @@
         { key: 'action_error', label: 'Warning / Duplicate / Error', desc: 'Plays when a duplicate barcode or validation error occurs' }
     ];
 
+    const SUPER_ADMIN_ONLY_SERVICES = new Set([
+        'access_controls',
+        'site_customize',
+        'manage_admins'
+    ]);
+
     const LEGACY_SERVICE_ALIASES = {
         category_add: 'category_manage',
         category_edit: 'category_manage',
         category_delete: 'category_manage',
         brand_add: 'brand_manage',
         brand_edit: 'brand_manage',
-        brand_delete: 'brand_manage'
+        brand_delete: 'brand_manage',
+        tab_overview: 'admin_panel_access',
+        tab_security: 'admin_panel_access'
     };
 
     const ADMIN_SERVICES_META = [
-        { key: 'product_add', label: 'Add Products', desc: 'Add products bypassing public locks' },
-        { key: 'product_edit', label: 'Edit Products', desc: 'Modify product metadata & images' },
-        { key: 'product_edit_barcode', label: 'Edit Barcode', desc: 'Unlock & rename product barcodes' },
-        { key: 'product_delete', label: 'Delete Products', desc: 'Permanently remove catalog items' },
-        { key: 'product_verify', label: 'Verify Products', desc: 'Toggle official ✓ Verified status' },
-        { key: 'category_add', label: 'Add Categories', desc: 'Create new categories inline or in directory' },
-        { key: 'category_edit', label: 'Edit Categories', desc: 'Rename categories & short labels' },
-        { key: 'category_delete', label: 'Delete Categories', desc: 'Remove unused categories' },
-        { key: 'brand_add', label: 'Add Brands', desc: 'Register new brands inline or in directory' },
-        { key: 'brand_edit', label: 'Edit Brands & Logos', desc: 'Rename brands & upload/remove logos' },
-        { key: 'brand_delete', label: 'Delete Brands', desc: 'Remove unused brands' },
-        { key: 'reports_manage', label: 'Manage Reports', desc: 'Review & resolve issue reports' },
-        { key: 'access_controls', label: 'Access Rules', desc: 'Control Add/Edit ON/OFF & audience' },
-        { key: 'site_customize', label: 'Website Customizer', desc: 'Branding, colors & custom blocks' },
-        { key: 'manage_admins', label: 'Manage Admins', desc: 'Add/delete admins & credentials' },
-        { key: 'admin_panel_access', label: 'Secret Admin Panel', desc: 'Allow unlocking the Admin Panel' }
+        { key: 'admin_panel_access', group: 'tabs', label: 'Secret Admin Panel', desc: 'Allow unlocking the Admin Panel' },
+        { key: 'tab_overview', group: 'tabs', label: 'Tab: Overview', desc: 'Show Overview tab in Admin Panel' },
+        { key: 'tab_taxonomy', group: 'tabs', label: 'Tab: Categories & Brands', desc: 'Show Categories & Brands tab in Admin Panel' },
+        { key: 'tab_products', group: 'tabs', label: 'Tab: Products & Reports', desc: 'Show Products & Community Reports tab' },
+        { key: 'tab_popup_ad', group: 'tabs', label: 'Tab: Popup Ad', desc: 'Show & configure startup Popup Ads tab' },
+        { key: 'tab_festival_themes', group: 'tabs', label: 'Tab: Festival Themes', desc: 'Show & manage Festival Themes tab' },
+        { key: 'tab_sound_effects', group: 'tabs', label: 'Tab: Sound & Music', desc: 'Show & manage Sound & Music effects tab' },
+        { key: 'tab_security', group: 'tabs', label: 'Tab: Security & Logins', desc: 'Show Security & own password tab' },
+        { key: 'product_add', group: 'actions', label: 'Add Products', desc: 'Add products bypassing public locks' },
+        { key: 'product_edit', group: 'actions', label: 'Edit Products', desc: 'Modify product metadata & images' },
+        { key: 'product_edit_barcode', group: 'actions', label: 'Edit Barcode', desc: 'Unlock & rename product barcodes' },
+        { key: 'product_delete', group: 'actions', label: 'Delete Products', desc: 'Permanently remove catalog items' },
+        { key: 'product_verify', group: 'actions', label: 'Verify Products', desc: 'Toggle official ✓ Verified status' },
+        { key: 'category_add', group: 'actions', label: 'Add Categories', desc: 'Create new categories inline or in directory' },
+        { key: 'category_edit', group: 'actions', label: 'Edit Categories', desc: 'Rename categories & short labels' },
+        { key: 'category_delete', group: 'actions', label: 'Delete Categories', desc: 'Remove unused categories' },
+        { key: 'brand_add', group: 'actions', label: 'Add Brands', desc: 'Register new brands inline or in directory' },
+        { key: 'brand_edit', group: 'actions', label: 'Edit Brands & Logos', desc: 'Rename brands & upload/remove logos' },
+        { key: 'brand_delete', group: 'actions', label: 'Delete Brands', desc: 'Remove unused brands' },
+        { key: 'reports_manage', group: 'actions', label: 'Manage Reports', desc: 'Review & resolve issue reports' }
     ];
 
     const ACCENT_PRESETS = {
@@ -320,6 +332,7 @@
         adminTaxSubTab: 'categories',
         adminTaxSearch: '',
         adminProdSubTab: 'products',
+        adminReportFilterTab: 'pending',
         adminUsersCache: [],
         websiteUsersCache: [],
         websiteUserSearch: '',
@@ -1053,6 +1066,7 @@
             });
             if (mySeq !== catalogLoadSeq || pendingCatalogReset) return;
             const rows = Array.isArray(data) ? data : [];
+            rows.forEach((row) => trackRealtimeProductTimestamp(row));
             state.products = dedupeProductsByBarcode(reset ? rows : [...state.products, ...rows]);
             state.offset += rows.length;
             state.hasMore = rows.length === cfg.PAGE_SIZE;
@@ -1256,10 +1270,10 @@
             state.taxonomyCounts = { categories: catCounts, brands: brandCounts };
 
             if (catRes.status === 'fulfilled' && Array.isArray(catRes.value?.data) && catRes.value.data.length > 0) {
-                // Use managed categories table + any product categories (excludes deleted categories)
+                // Use managed categories table + any product categories + any live realtime inserts during fetch
                 const seen = new Set();
                 const merged = [];
-                managedCats.forEach((item) => {
+                [...managedCats, ...(rtLiveCategories || [])].forEach((item) => {
                     const clean = String(item || '').trim().replace(/\s+/g, ' ');
                     if (!clean) return;
                     const key = clean.toLowerCase();
@@ -1270,13 +1284,13 @@
                 populateCategorySelect(document.getElementById('e-category')?.value || state.categories[0] || 'General', 'e-category');
                 renderCategoryPills();
             } else {
-                mergeCategories(managedCats);
+                mergeCategories([...managedCats, ...(rtLiveCategories || [])]);
             }
 
             if (brandRes.status === 'fulfilled' && Array.isArray(brandRes.value?.data) && brandRes.value.data.length > 0) {
                 const seenB = new Set();
                 const mergedB = [];
-                managedBrands.forEach((item) => {
+                [...managedBrands, ...(rtLiveBrands || [])].forEach((item) => {
                     const clean = String(item || '').trim().replace(/\s+/g, ' ');
                     if (!clean) return;
                     const key = clean.toLowerCase();
@@ -1287,7 +1301,7 @@
                 populateBrandSelect(document.getElementById('f-brand')?.value || '', 'f-brand');
                 populateBrandSelect(document.getElementById('e-brand')?.value || '', 'e-brand');
             } else {
-                mergeBrands(managedBrands);
+                mergeBrands([...managedBrands, ...(rtLiveBrands || [])]);
             }
             refreshVisibleCatalogViews();
             try {
@@ -1315,6 +1329,9 @@
             return `<option value="${escapeHtml(item)}">${escapeHtml(item)}</option>`;
         }).join('');
         const addNewOpt = allowAddNew ? `<option value="__ADD_NEW__">${escapeHtml(addLabel)}</option>` : '';
+        if (rawTarget === '__ADD_NEW__' && allowAddNew) {
+            matchedValue = '__ADD_NEW__';
+        }
         sel.innerHTML = emptyOpt + optionsHtml + addNewOpt;
         sel.value = matchedValue;
         refreshPremiumSelect(sel);
@@ -2677,6 +2694,9 @@
             if (pendingHistoryEntry) {
                 recordProductUpdateHistoryLocally(updatedProduct, oldBarcode, pendingHistoryEntry);
             }
+            markLocalRealtimeWrite('sl_products', updatedProduct.barcode || targetBarcode);
+            if (updatedProduct.category) markLocalRealtimeWrite('sl_categories', updatedProduct.category);
+            if (updatedProduct.brand) markLocalRealtimeWrite('sl_brands', updatedProduct.brand);
 
             const idx = state.products.findIndex(item => String(item.barcode) === oldBarcode);
             if (idx !== -1) {
@@ -2777,6 +2797,8 @@
         btn.disabled = true;
         try {
             const reporter = state.userSession?.user?.email
+                || state.userSession?.user?.username
+                || state.adminSession?.admin?.email
                 || state.adminSession?.admin?.username
                 || 'web_user';
             await supaFetch('/rest/v1/sl_product_reports', {
@@ -4969,6 +4991,9 @@
                 showToast(`Duplicate skipped: "${res.product?.name || check.barcode}" already registered.`, 'warn');
                 await window.checkBarcodeAvailability(check.barcode);
             } else if (res && res.ok) {
+                markLocalRealtimeWrite('sl_products', check.barcode);
+                if (chosenCategory) markLocalRealtimeWrite('sl_categories', chosenCategory);
+                if (chosenBrand) markLocalRealtimeWrite('sl_brands', chosenBrand);
                 state.addDraftPhotoDataUrl = '';
                 clearAddProductDraft();
                 playEventAudio('product_save');
@@ -5535,9 +5560,18 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
     function adminUserHasServiceKey(adminObj, serviceKey) {
         if (!adminObj) return false;
         if (adminObj.is_super_admin) return true;
+        if (SUPER_ADMIN_ONLY_SERVICES.has(serviceKey)) return false;
         const sv = adminObj.services || {};
         if (Object.prototype.hasOwnProperty.call(sv, serviceKey)) {
             return Boolean(sv[serviceKey] === true);
+        }
+        if (serviceKey === 'tab_taxonomy') {
+            return ['category_add', 'category_edit', 'category_delete', 'brand_add', 'brand_edit', 'brand_delete']
+                .some((k) => adminUserHasServiceKey(adminObj, k));
+        }
+        if (serviceKey === 'tab_products') {
+            return ['product_edit', 'product_delete', 'product_verify', 'reports_manage']
+                .some((k) => adminUserHasServiceKey(adminObj, k));
         }
         const legacyKey = LEGACY_SERVICE_ALIASES[serviceKey];
         if (legacyKey && Object.prototype.hasOwnProperty.call(sv, legacyKey)) {
@@ -5556,9 +5590,11 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         if (!adm) return false;
         if (adm.is_super_admin) return true;
         const workspaceKeys = [
+            'tab_overview', 'tab_taxonomy', 'tab_products',
+            'tab_popup_ad', 'tab_festival_themes', 'tab_sound_effects', 'tab_security',
             'category_add', 'category_edit', 'category_delete',
             'brand_add', 'brand_edit', 'brand_delete',
-            'reports_manage', 'access_controls', 'site_customize', 'manage_admins', 'admin_panel_access'
+            'reports_manage', 'admin_panel_access'
         ];
         return workspaceKeys.some((k) => hasAdminService(k));
     }
@@ -6879,8 +6915,8 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         if (!filteredReqs.length) {
             container.innerHTML = `
                 <div class="profile-empty-box">
-                    <h3>${q ? 'No matching requests' : 'No requests submitted yet'}</h3>
-                    <p>${q ? 'Try a different search keyword.' : 'Any product correction reports or requests you submit will appear here with their live status.'}</p>
+                    <h3>${q ? 'No matching requests' : 'No reports submitted from this account yet'}</h3>
+                    <p>${q ? 'Try a different search keyword.' : 'Any product correction reports you submit while signed in appear here with live status (Pending / Resolved / Dismissed).'}</p>
                 </div>
             `;
             return;
@@ -6893,16 +6929,22 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             spam: 'Spam / Duplicate',
             other: 'Other Request'
         };
+        const statusDisplayLabels = {
+            pending: 'Pending Review',
+            resolved: '✓ Resolved',
+            dismissed: 'Dismissed'
+        };
         container.innerHTML = `<div class="profile-requests-list">${filteredReqs.map((r) => {
             const st = String(r.status || 'pending').toLowerCase();
             const safeSt = (st === 'resolved' || st === 'dismissed') ? st : 'pending';
+            const statusText = statusDisplayLabels[safeSt] || safeSt;
             const reasonTxt = reasonLabels[r.reason] || r.reason || 'Report';
             return `
                 <article class="profile-request-card">
                     <div class="profile-request-main">
                         <div class="profile-request-title-row">
                             <span class="profile-request-title">${escapeHtml(r.product_name || r.barcode)}</span>
-                            <span class="profile-status-pill ${safeSt}">${escapeHtml(safeSt)}</span>
+                            <span class="profile-status-pill ${safeSt}">${escapeHtml(statusText)}</span>
                             <span class="badge badge-source">${escapeHtml(reasonTxt)}</span>
                         </div>
                         <div class="profile-request-meta">
@@ -7754,6 +7796,9 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         document.body.classList.add('admin-page-active');
         setRouteHash(`#admin/${state.adminPanelTab || 'overview'}`);
         window.scrollTo({ top: 0, behavior: 'instant' });
+        if (hasAdminService('reports_manage') && state.adminPanelTab !== 'products') {
+            loadAdminReportsList().catch(() => {});
+        }
         await renderActiveAdminPane();
     };
 
@@ -7761,16 +7806,16 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         const adm = state.adminSession?.admin || {};
         const isSuper = Boolean(adm.is_super_admin);
         const allTabs = [
-            { key: 'overview', label: 'Overview', show: isSuper || hasAdminService('admin_panel_access') },
-            { key: 'access', label: 'Access Rules', show: isSuper || hasAdminService('access_controls') },
-            { key: 'taxonomy', label: 'Categories & Brands', show: isSuper || hasAdminService('category_add') || hasAdminService('category_edit') || hasAdminService('category_delete') || hasAdminService('brand_add') || hasAdminService('brand_edit') || hasAdminService('brand_delete') },
-            { key: 'products', label: 'Products & Reports', show: isSuper || hasAdminService('product_edit') || hasAdminService('product_delete') || hasAdminService('product_verify') || hasAdminService('reports_manage') },
-            { key: 'customizer', label: 'Site Customizer', show: isSuper || hasAdminService('site_customize') },
-            { key: 'popup_ad', label: 'Popup Ad', show: isSuper },
-            { key: 'festival_themes', label: 'Festival Themes', show: isSuper },
-            { key: 'sound_effects', label: 'Sound & Music', show: isSuper },
-            { key: 'admins', label: 'Admin Users', show: isSuper || hasAdminService('manage_admins') },
-            { key: 'security', label: 'Security & Logins', show: isSuper || (adm.has_password !== false && hasAdminService('admin_panel_access')) }
+            { key: 'overview', label: 'Overview', show: isSuper || hasAdminService('tab_overview') },
+            { key: 'access', label: 'Access Rules', show: isSuper },
+            { key: 'taxonomy', label: 'Categories & Brands', show: isSuper || hasAdminService('tab_taxonomy') },
+            { key: 'products', label: 'Products & Reports', show: isSuper || hasAdminService('tab_products') },
+            { key: 'customizer', label: 'Site Customizer', show: isSuper },
+            { key: 'popup_ad', label: 'Popup Ad', show: isSuper || hasAdminService('tab_popup_ad') },
+            { key: 'festival_themes', label: 'Festival Themes', show: isSuper || hasAdminService('tab_festival_themes') },
+            { key: 'sound_effects', label: 'Sound & Music', show: isSuper || hasAdminService('tab_sound_effects') },
+            { key: 'admins', label: 'Admin Users', show: isSuper },
+            { key: 'security', label: 'Security & Logins', show: isSuper || (adm.has_password !== false && hasAdminService('tab_security')) }
         ];
         return allTabs.filter((t) => t.show);
     }
@@ -7790,8 +7835,10 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
     }
 
     window.switchAdminPanelTab = async function switchAdminPanelTab(tabKey) {
-        state.adminPanelTab = tabKey;
-        setRouteHash(`#admin/${tabKey}`);
+        const tabs = getVisibleAdminTabs();
+        const allowed = tabs.some((t) => t.key === tabKey);
+        state.adminPanelTab = allowed ? tabKey : (tabs[0]?.key || 'overview');
+        setRouteHash(`#admin/${state.adminPanelTab}`);
         renderAdminSidebar();
         await renderActiveAdminPane();
     };
@@ -7799,18 +7846,27 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
     async function renderActiveAdminPane() {
         const pane = document.getElementById('admin-main-pane');
         if (!pane) return;
+        const visible = getVisibleAdminTabs();
+        if (!visible.some((t) => t.key === state.adminPanelTab)) {
+            if (!visible.length) {
+                pane.innerHTML = '<div class="admin-card-box" style="text-align:center; color:var(--text-muted);">No Admin Panel tabs are enabled for this account.</div>';
+                return;
+            }
+            state.adminPanelTab = visible[0].key;
+            renderAdminSidebar();
+        }
         pane.innerHTML = '<div class="admin-pane-enter"><div class="skeleton" style="height:180px;"></div></div>';
 
         const tab = state.adminPanelTab;
         if (tab === 'overview') return renderAdminOverviewPane(pane);
-        if (tab === 'access') return renderAdminAccessPane(pane);
+        if (tab === 'access' && state.adminSession?.admin?.is_super_admin) return renderAdminAccessPane(pane);
         if (tab === 'taxonomy') return renderAdminTaxonomyPane(pane);
         if (tab === 'products') return renderAdminProductsPane(pane);
-        if (tab === 'customizer') return renderAdminCustomizerPane(pane);
+        if (tab === 'customizer' && state.adminSession?.admin?.is_super_admin) return renderAdminCustomizerPane(pane);
         if (tab === 'popup_ad') return renderAdminPopupAdPane(pane);
         if (tab === 'festival_themes') return renderAdminFestivalThemesPane(pane);
         if (tab === 'sound_effects') return renderAdminSoundEffectsPane(pane);
-        if (tab === 'admins') return renderAdminUsersPane(pane);
+        if (tab === 'admins' && state.adminSession?.admin?.is_super_admin) return renderAdminUsersPane(pane);
         if (tab === 'security') return renderAdminSecurityPane(pane);
     }
 
@@ -8849,6 +8905,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             });
 
             if (res && res.ok) {
+                markLocalRealtimeWrite(kind === 'category' ? 'sl_categories' : 'sl_brands', newName);
                 const lsKey = kind === 'category' ? LS_CATS_KEY : LS_BRANDS_KEY;
                 const savedLocal = getSavedCustomList(lsKey);
                 if (savedLocal.length > 0) {
@@ -8961,16 +9018,25 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
     async function renderAdminProductsPane(pane) {
         const canRep = hasAdminService('reports_manage');
         const canProd = hasAdminService('product_edit') || hasAdminService('product_delete') || hasAdminService('product_verify');
-        if (!canProd && canRep) state.adminProdSubTab = 'reports';
-        if (canProd && !canRep) state.adminProdSubTab = 'products';
+        const canBrowseProd = canProd || hasAdminService('tab_products');
+        if (!canBrowseProd && canRep) state.adminProdSubTab = 'reports';
+        if (canBrowseProd && !canRep) state.adminProdSubTab = 'products';
 
         const isProdTab = state.adminProdSubTab === 'products';
         if (isProdTab) {
             adminProdLastQuery = '';
-            await loadAdminProductsList('');
+            await Promise.all([
+                loadAdminProductsList(''),
+                canRep ? loadAdminReportsList() : Promise.resolve()
+            ]);
         } else {
             await loadAdminReportsList();
         }
+
+        const allReports = state.adminReportsCache || [];
+        const pendingReportsCount = allReports.filter((r) => String(r?.status || '').toLowerCase() === 'pending').length;
+        const resolvedReportsCount = allReports.filter((r) => String(r?.status || '').toLowerCase() !== 'pending').length;
+        const repFilter = state.adminReportFilterTab === 'resolved' ? 'resolved' : 'pending';
 
         pane.innerHTML = `
             <div class="admin-pane-enter">
@@ -8982,8 +9048,8 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                 </div>
 
                 <div class="admin-subtabs">
-                    ${canProd ? `<button type="button" class="admin-subtab-btn ${isProdTab ? 'active' : ''}" onclick="switchAdminProdSubTab('products')">Products Catalog</button>` : ''}
-                    ${canRep ? `<button type="button" class="admin-subtab-btn ${!isProdTab ? 'active' : ''}" onclick="switchAdminProdSubTab('reports')">Issue Reports (${(state.adminReportsCache || []).filter(r => r.status === 'pending').length})</button>` : ''}
+                    ${canBrowseProd ? `<button type="button" class="admin-subtab-btn ${isProdTab ? 'active' : ''}" onclick="switchAdminProdSubTab('products')">Products Catalog</button>` : ''}
+                    ${canRep ? `<button type="button" id="admin-prod-reports-subtab" class="admin-subtab-btn ${!isProdTab ? 'active' : ''}" onclick="switchAdminProdSubTab('reports')">Issue Reports (${pendingReportsCount})</button>` : ''}
                 </div>
 
                 ${isProdTab ? `
@@ -8997,6 +9063,16 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                     </div>
                     <div id="admin-prod-list" class="admin-list-stack"></div>
                 ` : `
+                    <div class="admin-report-filter-bar" role="tablist" aria-label="Report Status Filter">
+                        <button type="button" id="admin-rep-tab-pending" class="admin-report-filter-btn ${repFilter === 'pending' ? 'active' : ''}" onclick="switchAdminReportFilterTab('pending')">
+                            <span>Pending</span>
+                            <span class="admin-rep-tab-count is-pending" id="admin-rep-pending-cnt">${pendingReportsCount}</span>
+                        </button>
+                        <button type="button" id="admin-rep-tab-resolved" class="admin-report-filter-btn ${repFilter === 'resolved' ? 'active' : ''}" onclick="switchAdminReportFilterTab('resolved')">
+                            <span>Resolved</span>
+                            <span class="admin-rep-tab-count is-resolved" id="admin-rep-resolved-cnt">${resolvedReportsCount}</span>
+                        </button>
+                    </div>
                     <div id="admin-reports-list" class="admin-list-stack"></div>
                 `}
             </div>
@@ -9223,12 +9299,13 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                 <div class="ard-product-info">
                     <div class="ard-product-title">
                         <span>${escapeHtml(displayName)}</span>
+                        <button type="button" class="btn btn-ghost btn-compact ard-copy-btn" id="ard-copy-name-btn" data-copy="${escapeHtml(displayName)}" onclick="copyAdminReportValue(this, 'product name')" title="Copy product name">Copy</button>
                         ${linkedProduct?.verified ? '<span class="badge badge-verified">✓ Verified</span>' : ''}
                         ${linkedProduct && Number(linkedProduct.report_count) > 0 ? `<span class="badge badge-sl">${Number(linkedProduct.report_count)} total reports</span>` : ''}
                     </div>
                     <div class="ard-product-meta">
                         <code>${escapeHtml(report.barcode || '')}</code>
-                        <button type="button" class="btn btn-ghost btn-compact" onclick="copyAdminReportBarcode('${escapeHtml(String(report.barcode || '').replace(/'/g, "\\'"))}')" title="Copy barcode" style="padding:2px 7px; font-size:0.7rem;">Copy</button>
+                        <button type="button" class="btn btn-ghost btn-compact ard-copy-btn" id="ard-copy-barcode-btn" data-copy="${escapeHtml(report.barcode || '')}" onclick="copyAdminReportValue(this, 'barcode')" title="Copy barcode">Copy</button>
                         ${metaParts.length ? `<span>&bull; ${escapeHtml(metaParts.join(' • '))}</span>` : ''}
                     </div>
                 </div>
@@ -9296,14 +9373,29 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         `;
     }
 
-    window.copyAdminReportBarcode = async function copyAdminReportBarcode(code) {
-        if (!code) return;
+    window.copyAdminReportValue = async function copyAdminReportValue(btnOrVal, label = 'text') {
+        const isEl = btnOrVal && typeof btnOrVal === 'object' && btnOrVal.dataset !== undefined;
+        const val = isEl ? (btnOrVal.dataset.copy || '') : String(btnOrVal || '');
+        if (!val) return;
         try {
-            await navigator.clipboard.writeText(code);
-            showToast(`Copied barcode ${code}`);
+            await navigator.clipboard.writeText(val);
+            if (isEl) {
+                const orig = btnOrVal.dataset.origLabel || btnOrVal.textContent;
+                btnOrVal.dataset.origLabel = orig;
+                btnOrVal.textContent = 'Copied!';
+                clearTimeout(btnOrVal._copyTimer);
+                btnOrVal._copyTimer = setTimeout(() => {
+                    btnOrVal.textContent = orig;
+                }, 1200);
+            }
+            showToast(`Copied ${label}: ${val}`);
         } catch (e) {
-            showToast(code);
+            showToast(val);
         }
+    };
+
+    window.copyAdminReportBarcode = function copyAdminReportBarcode(code) {
+        return window.copyAdminReportValue(code, 'barcode');
     };
 
     window.openAdminReportPhotoZoom = function openAdminReportPhotoZoom() {
@@ -9333,8 +9425,11 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         window.openModal('detail-modal');
     };
 
-    window.openAdminReportDetail = async function openAdminReportDetail(idx) {
-        const report = (state.adminReportsCache || [])[idx];
+    window.openAdminReportDetail = async function openAdminReportDetail(idOrIdx) {
+        const all = state.adminReportsCache || [];
+        const report = typeof idOrIdx === 'number'
+            ? all[idOrIdx]
+            : all.find((r) => String(r.id) === String(idOrIdx));
         if (!report) return;
         state.selectedAdminReport = report;
         let linked = findLinkedProductForReport(report.barcode);
@@ -9357,22 +9452,41 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         }
     };
 
+    window.switchAdminReportFilterTab = function switchAdminReportFilterTab(tab) {
+        state.adminReportFilterTab = tab === 'resolved' ? 'resolved' : 'pending';
+        renderAdminReportsRows();
+    };
+
     function renderAdminReportsRows() {
         const box = document.getElementById('admin-reports-list');
         if (!box) return;
-        const rows = state.adminReportsCache || [];
+        const allRows = state.adminReportsCache || [];
+        const pendingRows = allRows.filter((r) => String(r?.status || '').toLowerCase() === 'pending');
+        const resolvedRows = allRows.filter((r) => String(r?.status || '').toLowerCase() !== 'pending');
+        const activeFilter = state.adminReportFilterTab === 'resolved' ? 'resolved' : 'pending';
+
+        const subTabBtn = document.getElementById('admin-prod-reports-subtab');
+        if (subTabBtn) subTabBtn.textContent = `Issue Reports (${pendingRows.length})`;
+        const pCnt = document.getElementById('admin-rep-pending-cnt');
+        const rCnt = document.getElementById('admin-rep-resolved-cnt');
+        if (pCnt) pCnt.textContent = String(pendingRows.length);
+        if (rCnt) rCnt.textContent = String(resolvedRows.length);
+        document.getElementById('admin-rep-tab-pending')?.classList.toggle('active', activeFilter === 'pending');
+        document.getElementById('admin-rep-tab-resolved')?.classList.toggle('active', activeFilter === 'resolved');
+
+        const rows = activeFilter === 'resolved' ? resolvedRows : pendingRows;
         if (!rows.length) {
-            box.innerHTML = '<div class="admin-card-box" style="text-align:center; color:var(--text-muted);">No product reports submitted yet.</div>';
+            box.innerHTML = `<div class="admin-card-box" style="text-align:center; color:var(--text-muted);">${activeFilter === 'resolved' ? 'No resolved or dismissed reports yet.' : 'No pending product reports.'}</div>`;
             return;
         }
-        box.innerHTML = rows.map((r, idx) => {
+        box.innerHTML = rows.map((r) => {
             const st = String(r.status || 'pending').toLowerCase();
             const badgeCls = st === 'pending' ? 'badge-sl' : (st === 'resolved' ? 'badge-verified' : 'badge-dismissed');
             const reasonLabel = REPORT_REASON_LABELS[r.reason] || r.reason || 'other';
             const whenStr = r.created_at ? formatReportTimestamp(r.created_at) : '';
             const safeId = escapeHtml(String(r.id || '').replace(/'/g, "\\'"));
             return `
-            <div class="admin-row-card admin-prod-row-clickable" onclick="openAdminReportDetail(${idx})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openAdminReportDetail(${idx});}" role="button" tabindex="0" title="Click to view full report details">
+            <div class="admin-row-card admin-prod-row-clickable" onclick="openAdminReportDetail('${safeId}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openAdminReportDetail('${safeId}');}" role="button" tabindex="0" title="Click to view full report details">
                 <div class="admin-row-main">
                     <div class="admin-row-title">
                         <span>${escapeHtml(r.product_name || r.barcode)}</span>
@@ -9403,6 +9517,17 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ p_token: state.adminSession.token, p_report_id: id, p_status: status })
             });
+            const prevReport = (state.adminReportsCache || []).find((r) => String(r.id) === String(id));
+            broadcastRealtimeEvent('report_status', {
+                id,
+                barcode: prevReport?.barcode || state.selectedAdminReport?.barcode || '',
+                status
+            });
+            handleRealtimeReportStatusBroadcast({
+                id,
+                barcode: prevReport?.barcode || state.selectedAdminReport?.barcode || '',
+                status
+            }, { silentToast: true });
             await loadAdminReportsList();
             renderAdminReportsRows();
             if (refreshDetailModal) {
@@ -12759,12 +12884,12 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
 
         const grid = document.getElementById('au-services-grid');
         if (grid) {
-            const sv = (u && u.services) || {};
             const lockedSuper = Boolean(u && u.is_super_admin);
-            grid.innerHTML = ADMIN_SERVICES_META.map((s) => {
-                const legacyKey = LEGACY_SERVICE_ALIASES[s.key];
-                const hasExplicit = Object.prototype.hasOwnProperty.call(sv, s.key);
-                const checked = lockedSuper || Boolean(hasExplicit ? sv[s.key] : (legacyKey ? sv[legacyKey] : false));
+            const targetObj = u ? { is_super_admin: lockedSuper, services: (u.services || {}) } : { is_super_admin: false, services: {} };
+            const tabItems = ADMIN_SERVICES_META.filter((s) => s.group === 'tabs');
+            const actionItems = ADMIN_SERVICES_META.filter((s) => s.group !== 'tabs');
+            const renderTile = (s) => {
+                const checked = lockedSuper || adminUserHasServiceKey(targetObj, s.key);
                 return `
                     <label class="admin-service-tile" for="ausvc-${s.key}">
                         <span>
@@ -12777,13 +12902,24 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                         </span>
                     </label>
                 `;
-            }).join('');
+            };
+            grid.innerHTML = `
+                <div class="admin-super-lock-note">
+                    <strong>Super Admin Exclusive Tabs:</strong>
+                    <span>Access Rules, Site Customizer &amp; Admin Users are locked strictly to the Super Admin login.</span>
+                </div>
+                <div class="admin-services-section-title">Admin Panel Tabs Visibility (ON / OFF)</div>
+                ${tabItems.map(renderTile).join('')}
+                <div class="admin-services-section-title">Catalog, Product &amp; Report Actions</div>
+                ${actionItems.map(renderTile).join('')}
+            `;
         }
         window.openModal('admin-user-modal');
     };
 
     window.applyAdminServicePreset = function applyAdminServicePreset(preset) {
         const catalogKeys = new Set([
+            'admin_panel_access', 'tab_overview', 'tab_taxonomy', 'tab_products', 'tab_security',
             'product_add', 'product_edit', 'product_edit_barcode', 'product_verify',
             'category_add', 'category_edit', 'brand_add', 'brand_edit', 'reports_manage'
         ]);
@@ -12805,9 +12941,15 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         btn.disabled = true;
         btn.textContent = 'Saving...';
 
-        const services = {};
+        const services = {
+            access_controls: false,
+            site_customize: false,
+            manage_admins: false
+        };
         document.querySelectorAll('#au-services-grid input[data-service-key]').forEach((cb) => {
-            services[cb.dataset.serviceKey] = Boolean(cb.checked);
+            if (!SUPER_ADMIN_ONLY_SERVICES.has(cb.dataset.serviceKey)) {
+                services[cb.dataset.serviceKey] = Boolean(cb.checked);
+            }
         });
 
         try {
@@ -13030,6 +13172,559 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         }
     };
 
+    // ================= REALTIME AUTO-SYNC ENGINE (ZERO-WASTE FREE-TIER SAFE) =================
+    const rtLocalWrites = new Map();
+    const rtLiveCategories = [];
+    const rtLiveBrands = [];
+    let rtSocket = null;
+    let rtHeartbeatTimer = null;
+    let rtReconnectTimer = null;
+    let rtHideDisconnectTimer = null;
+    let rtReconnectAttempt = 0;
+    let rtRefCounter = 1;
+    let rtDisconnectedAt = 0;
+    let rtLastProductSyncIso = new Date().toISOString();
+    let rtDeltaSyncInFlight = false;
+    let rtLastToastAt = 0;
+
+    function markLocalRealtimeWrite(table, key) {
+        const k = `${String(table || '').trim()}:${String(key || '').trim().toLowerCase()}`;
+        rtLocalWrites.set(k, Date.now());
+        if (rtLocalWrites.size > 60) {
+            const cutoff = Date.now() - 8000;
+            for (const [ek, ts] of rtLocalWrites.entries()) {
+                if (ts < cutoff) rtLocalWrites.delete(ek);
+            }
+        }
+    }
+
+    function isRecentLocalWrite(table, key) {
+        const k = `${String(table || '').trim()}:${String(key || '').trim().toLowerCase()}`;
+        const ts = rtLocalWrites.get(k);
+        if (!ts) return false;
+        if (Date.now() - ts < 5000) return true;
+        rtLocalWrites.delete(k);
+        return false;
+    }
+
+    function trackRealtimeProductTimestamp(prod) {
+        const raw = prod && (prod.updated_at || prod.created_at);
+        if (!raw) return;
+        const ms = Date.parse(raw);
+        const curMs = Date.parse(rtLastProductSyncIso);
+        if (Number.isFinite(ms) && (!Number.isFinite(curMs) || ms > curMs)) {
+            rtLastProductSyncIso = new Date(ms).toISOString();
+        }
+    }
+
+    function syncSessionTaxonomyCacheSnapshot() {
+        try {
+            sessionStorage.setItem(SS_TAXONOMY_CACHE_KEY, JSON.stringify({
+                ts: Date.now(),
+                categories: state.categories,
+                brands: state.brands,
+                shortMap: state.categoryShortLabels || {},
+                brandLogoMap: state.brandLogos || {},
+                taxonomyCounts: state.taxonomyCounts || { categories: {}, brands: {} }
+            }));
+        } catch (e) {}
+    }
+
+    function refreshOpenModalTaxonomyDropdowns(kind = 'both') {
+        if (kind === 'both' || kind === 'category') {
+            populateCategorySelect(document.getElementById('f-category')?.value || state.categories[0] || 'General', 'f-category');
+            populateCategorySelect(document.getElementById('e-category')?.value || state.categories[0] || 'General', 'e-category');
+            renderCategoryPills();
+        }
+        if (kind === 'both' || kind === 'brand') {
+            populateBrandSelect(document.getElementById('f-brand')?.value || '', 'f-brand');
+            populateBrandSelect(document.getElementById('e-brand')?.value || '', 'e-brand');
+        }
+        syncSessionTaxonomyCacheSnapshot();
+    }
+
+    function upsertRuntimeTaxonomyInState(kind, rawName, options = {}) {
+        const clean = String(rawName || '').trim().replace(/\s+/g, ' ');
+        if (!clean) return false;
+        const list = kind === 'category' ? state.categories : state.brands;
+        const targetLower = clean.toLowerCase();
+        const rtBuf = kind === 'category' ? rtLiveCategories : rtLiveBrands;
+        if (!rtBuf.some((x) => x.toLowerCase() === targetLower)) rtBuf.push(clean);
+        const existingIdx = list.findIndex((item) => String(item || '').toLowerCase() === targetLower);
+        let changed = false;
+
+        if (existingIdx === -1) {
+            list.push(clean);
+            if (kind === 'brand') list.sort((a, b) => a.localeCompare(b));
+            changed = true;
+        } else if (list[existingIdx] !== clean) {
+            list[existingIdx] = clean;
+            changed = true;
+        }
+
+        if (kind === 'category' && Object.prototype.hasOwnProperty.call(options, 'shortLabel')) {
+            const sl = String(options.shortLabel || '').trim();
+            if (sl) state.categoryShortLabels[clean] = sl;
+            else delete state.categoryShortLabels[clean];
+        }
+        if (kind === 'brand' && Object.prototype.hasOwnProperty.call(options, 'logoUrl')) {
+            const safeLogo = safeBrandLogoUrl(options.logoUrl);
+            state.brandLogos[targetLower] = safeLogo;
+            try { localStorage.setItem(LS_BRAND_LOGOS_KEY, JSON.stringify(state.brandLogos)); } catch (e) {}
+            changed = true;
+        }
+
+        if (changed) {
+            refreshOpenModalTaxonomyDropdowns(kind);
+            refreshVisibleCatalogViews();
+        }
+        return changed;
+    }
+
+    function removeRuntimeTaxonomyInState(kind, rawName) {
+        const clean = String(rawName || '').trim().replace(/\s+/g, ' ');
+        if (!clean) return false;
+        const targetLower = clean.toLowerCase();
+        const rtBuf = kind === 'category' ? rtLiveCategories : rtLiveBrands;
+        const rtBufIdx = rtBuf.findIndex((item) => String(item || '').toLowerCase() === targetLower);
+        if (rtBufIdx !== -1) rtBuf.splice(rtBufIdx, 1);
+        const list = kind === 'category' ? state.categories : state.brands;
+        const idx = list.findIndex((item) => String(item || '').toLowerCase() === targetLower);
+        if (idx === -1) return false;
+
+        list.splice(idx, 1);
+        if (kind === 'category') {
+            delete state.categoryShortLabels[clean];
+        } else {
+            delete state.brandLogos[targetLower];
+            try { localStorage.setItem(LS_BRAND_LOGOS_KEY, JSON.stringify(state.brandLogos)); } catch (e) {}
+        }
+        refreshOpenModalTaxonomyDropdowns(kind);
+        refreshVisibleCatalogViews();
+        return true;
+    }
+
+    function doesProductMatchActiveCatalogFilters(p) {
+        if (!p || !p.barcode) return false;
+        const bc = String(p.barcode || '').trim();
+        if (state.category === 'SL479') {
+            if (!bc.startsWith('479')) return false;
+        } else if (state.category !== 'ALL') {
+            if (String(p.category || '').trim().toLowerCase() !== String(state.category || '').trim().toLowerCase()) {
+                return false;
+            }
+        }
+        if (state.statusFilter === 'verified' && !p.verified) return false;
+        if (state.statusFilter === 'unverified' && p.verified) return false;
+
+        const q = String(state.search || '').trim().toLowerCase();
+        if (q) {
+            const nameMatch = String(p.name || '').toLowerCase().includes(q);
+            const brandMatch = String(p.brand || '').toLowerCase().includes(q);
+            const bcMatch = bc.toLowerCase().includes(q);
+            if (!nameMatch && !brandMatch && !bcMatch) return false;
+        }
+        return true;
+    }
+
+    function showRealtimeSyncToast(msg, type = 'success') {
+        const now = Date.now();
+        if (now - rtLastToastAt < 2500) return;
+        rtLastToastAt = now;
+        showToast(msg, type);
+    }
+
+    function applyRealtimeProductRecord(eventType, record, oldRecord) {
+        const ev = String(eventType || '').toUpperCase();
+        const bc = String(record?.barcode || oldRecord?.barcode || '').trim();
+        if (!bc) return;
+
+        if (record) trackRealtimeProductTimestamp(record);
+        const isSelfWrite = isRecentLocalWrite('sl_products', bc);
+
+        // Keep dropdown Brands & Categories synced immediately if product carries a new inline brand/category
+        if ((ev === 'INSERT' || ev === 'UPDATE') && record) {
+            if (record.category) {
+                const catAdded = upsertRuntimeTaxonomyInState('category', record.category);
+                if (catAdded && !isSelfWrite && document.getElementById('add-modal')?.classList.contains('open')) {
+                    showRealtimeSyncToast(`New category "${record.category}" added live to dropdown`);
+                }
+            }
+            if (record.brand) {
+                const brAdded = upsertRuntimeTaxonomyInState('brand', record.brand);
+                if (brAdded && !isSelfWrite && document.getElementById('add-modal')?.classList.contains('open')) {
+                    showRealtimeSyncToast(`New brand "${record.brand}" added live to dropdown`);
+                }
+            }
+        }
+
+        // 1. Surgically update home catalog state.products without reloading entire table
+        let catalogChanged = false;
+        const idx = (state.products || []).findIndex((item) => String(item?.barcode || '').trim() === bc);
+
+        if (ev === 'DELETE') {
+            if (idx !== -1) {
+                state.products.splice(idx, 1);
+                catalogChanged = true;
+            }
+        } else if (record) {
+            const matches = doesProductMatchActiveCatalogFilters(record);
+            if (idx !== -1) {
+                if (matches) {
+                    state.products[idx] = record;
+                } else {
+                    state.products.splice(idx, 1);
+                }
+                catalogChanged = true;
+            } else if (matches && (ev === 'INSERT' || state.sort === 'created_at.desc' || state.search.trim())) {
+                state.products = dedupeProductsByBarcode([record, ...(state.products || [])]);
+                catalogChanged = true;
+            }
+        }
+
+        if (catalogChanged) {
+            renderProducts();
+        }
+
+        // 2. Surgically update Admin Products Catalog cache if loaded
+        if (Array.isArray(state.adminProductsCache) && state.adminProductsCache.length > 0) {
+            const aIdx = state.adminProductsCache.findIndex((item) => String(item?.barcode || '').trim() === bc);
+            let adminChanged = false;
+            if (ev === 'DELETE') {
+                if (aIdx !== -1) { state.adminProductsCache.splice(aIdx, 1); adminChanged = true; }
+            } else if (record) {
+                if (aIdx !== -1) { state.adminProductsCache[aIdx] = record; adminChanged = true; }
+                else if (ev === 'INSERT') { state.adminProductsCache.unshift(record); adminChanged = true; }
+            }
+            if (adminChanged && isAdminPanelPageOpen() && state.adminPanelTab === 'products' && state.adminProdSubTab === 'products') {
+                renderAdminProductsRows();
+            }
+        }
+
+        // 3. Update open Product Detail modal if inspecting this barcode
+        if (document.getElementById('detail-modal')?.classList.contains('open') && state.selectedProduct && String(state.selectedProduct.barcode || '').trim() === bc) {
+            if (ev === 'DELETE') {
+                window.closeModal('detail-modal');
+                if (!isSelfWrite) showToast('This product was removed.', 'warn');
+            } else if (record) {
+                state.selectedProduct = record;
+                renderProductDetailModal(record);
+            }
+        }
+
+        // 4. Live Add Product modal duplicate collision alert while typing/uploading
+        const addModal = document.getElementById('add-modal');
+        if (addModal && addModal.classList.contains('open')) {
+            const curAddBc = validateBarcode(document.getElementById('f-barcode')?.value || '').barcode;
+            if (curAddBc && curAddBc === bc) {
+                if (ev === 'INSERT' && record && !isSelfWrite) {
+                    const box = document.getElementById('f-barcode-status');
+                    state.barcodeExists = true;
+                    setAddFormDuplicateLocked(true);
+                    if (box) {
+                        box.className = 'barcode-status-box warn';
+                        box.textContent = `Already exists: "${record.name}" (${record.brand || 'No brand'}). Just added live — Duplicates blocked.`;
+                    }
+                    showToast(`"${record.name}" (${bc}) was just added by another user!`, 'warn');
+                } else if (ev === 'DELETE') {
+                    window.checkBarcodeAvailability(curAddBc);
+                }
+            }
+        }
+
+        // 5. Notify non-authors subtly on remote live catalog updates
+        if (!isSelfWrite && record) {
+            if (ev === 'INSERT') showRealtimeSyncToast(`Live update: "${record.name}" added`);
+            else if (ev === 'UPDATE') showRealtimeSyncToast(`Live update: "${record.name}" updated`);
+        }
+    }
+
+    function applyRealtimeCategoryRecord(eventType, record, oldRecord) {
+        const ev = String(eventType || '').toUpperCase();
+        const name = String(record?.name || '').trim().replace(/\s+/g, ' ');
+        const oldName = String(oldRecord?.name || '').trim().replace(/\s+/g, ' ');
+        const isSelfWrite = isRecentLocalWrite('sl_categories', name || oldName);
+
+        if (ev === 'DELETE') {
+            if (oldName) removeRuntimeTaxonomyInState('category', oldName);
+            return;
+        }
+        if (ev === 'UPDATE' && oldName && name && oldName.toLowerCase() !== name.toLowerCase()) {
+            removeRuntimeTaxonomyInState('category', oldName);
+        }
+        if (name) {
+            const isNew = !state.categories.some((c) => c.toLowerCase() === name.toLowerCase());
+            upsertRuntimeTaxonomyInState('category', name, { shortLabel: record?.short_label || '' });
+            if (isNew && !isSelfWrite && (document.getElementById('add-modal')?.classList.contains('open') || document.getElementById('edit-modal')?.classList.contains('open'))) {
+                showRealtimeSyncToast(`New category synced: ${name}`);
+            }
+        }
+    }
+
+    function applyRealtimeBrandRecord(eventType, record, oldRecord) {
+        const ev = String(eventType || '').toUpperCase();
+        const name = String(record?.name || '').trim().replace(/\s+/g, ' ');
+        const oldName = String(oldRecord?.name || '').trim().replace(/\s+/g, ' ');
+        const isSelfWrite = isRecentLocalWrite('sl_brands', name || oldName);
+
+        if (ev === 'DELETE') {
+            if (oldName) removeRuntimeTaxonomyInState('brand', oldName);
+            return;
+        }
+        if (ev === 'UPDATE' && oldName && name && oldName.toLowerCase() !== name.toLowerCase()) {
+            removeRuntimeTaxonomyInState('brand', oldName);
+        }
+        if (name) {
+            const isNew = !state.brands.some((b) => b.toLowerCase() === name.toLowerCase());
+            upsertRuntimeTaxonomyInState('brand', name, { logoUrl: record?.logo_url || '' });
+            if (isNew && !isSelfWrite && (document.getElementById('add-modal')?.classList.contains('open') || document.getElementById('edit-modal')?.classList.contains('open'))) {
+                showRealtimeSyncToast(`New brand synced: ${name}`);
+            }
+        }
+    }
+
+    function handleRealtimePostgresChange(msgPayload) {
+        const d = (msgPayload && msgPayload.data) ? msgPayload.data : msgPayload;
+        if (!d || !d.table) return;
+        const table = String(d.table).trim();
+        const ev = String(d.type || d.eventType || '').toUpperCase();
+        const record = d.record || d.new || null;
+        const oldRecord = d.old_record || d.old || null;
+
+        if (table === 'sl_products') {
+            applyRealtimeProductRecord(ev, record, oldRecord);
+        } else if (table === 'sl_categories') {
+            applyRealtimeCategoryRecord(ev, record, oldRecord);
+        } else if (table === 'sl_brands') {
+            applyRealtimeBrandRecord(ev, record, oldRecord);
+        } else if (table === 'sl_site_config') {
+            if ((ev === 'INSERT' || ev === 'UPDATE') && record?.config && typeof record.config === 'object') {
+                state.siteConfig = mergeSiteConfig(record.config);
+                applySiteConfigToDOM(true);
+                renderCategoryPills();
+            }
+        }
+    }
+
+    async function runRealtimeDeltaSync() {
+        const cfg = getConfig();
+        if (!cfg.isConfigured || rtDeltaSyncInFlight) return;
+        rtDeltaSyncInFlight = true;
+        try {
+            const sinceIso = rtLastProductSyncIso || new Date(Date.now() - 60000).toISOString();
+            const { data } = await supaFetch(
+                `/rest/v1/sl_products?updated_at=gt.${encodeURIComponent(sinceIso)}&select=*&order=updated_at.asc&limit=50`,
+                { method: 'GET' }
+            );
+            if (Array.isArray(data) && data.length > 0) {
+                data.forEach((row) => applyRealtimeProductRecord('UPDATE', row, null));
+            }
+            if (rtDisconnectedAt && Date.now() - rtDisconnectedAt > 45000) {
+                await loadCategoriesFromDB(true);
+            }
+        } catch (e) {
+            // Silently ignore transient offline delta check
+        } finally {
+            rtDeltaSyncInFlight = false;
+        }
+    }
+
+    function disconnectRealtimeSocket(reason = 'manual') {
+        clearTimeout(rtReconnectTimer);
+        rtReconnectTimer = null;
+        clearInterval(rtHeartbeatTimer);
+        rtHeartbeatTimer = null;
+        if (rtSocket) {
+            const sock = rtSocket;
+            rtSocket = null;
+            try { sock.onclose = null; sock.onerror = null; sock.onmessage = null; sock.close(1000, reason); } catch (e) {}
+            rtDisconnectedAt = Date.now();
+        }
+    }
+
+    function connectRealtimeSocket() {
+        const cfg = getConfig();
+        if (!cfg.isConfigured || !cfg.SUPABASE_URL || !cfg.SUPABASE_ANON_KEY) return;
+        if (document.visibilityState === 'hidden') return;
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+        if (rtSocket && (rtSocket.readyState === WebSocket.OPEN || rtSocket.readyState === WebSocket.CONNECTING)) return;
+
+        let wsUrl = '';
+        try {
+            const parsed = new URL(cfg.SUPABASE_URL);
+            const wsProto = parsed.protocol === 'http:' ? 'ws:' : 'wss:';
+            wsUrl = `${wsProto}//${parsed.host}/realtime/v1/websocket?apikey=${encodeURIComponent(cfg.SUPABASE_ANON_KEY)}&vsn=1.0.0`;
+        } catch (e) {
+            return;
+        }
+
+        try {
+            const sock = new WebSocket(wsUrl);
+            rtSocket = sock;
+
+            sock.onopen = () => {
+                if (rtSocket !== sock) return;
+                rtReconnectAttempt = 0;
+                const joinRef = String(rtRefCounter++);
+                sock.send(JSON.stringify({
+                    topic: 'realtime:public-sync',
+                    event: 'phx_join',
+                    payload: {
+                        config: {
+                            broadcast: { ack: false, self: false },
+                            presence: { enabled: false },
+                            postgres_changes: [
+                                { event: '*', schema: 'public', table: 'sl_products' },
+                                { event: '*', schema: 'public', table: 'sl_categories' },
+                                { event: '*', schema: 'public', table: 'sl_brands' },
+                                { event: '*', schema: 'public', table: 'sl_site_config' }
+                            ]
+                        },
+                        access_token: cfg.SUPABASE_ANON_KEY
+                    },
+                    ref: joinRef
+                }));
+                clearInterval(rtHeartbeatTimer);
+                rtHeartbeatTimer = setInterval(() => {
+                    if (rtSocket === sock && sock.readyState === WebSocket.OPEN) {
+                        sock.send(JSON.stringify({
+                            topic: 'phoenix',
+                            event: 'heartbeat',
+                            payload: {},
+                            ref: String(rtRefCounter++)
+                        }));
+                    }
+                }, 28000);
+            };
+
+            sock.onmessage = (ev) => {
+                if (rtSocket !== sock) return;
+                try {
+                    const msg = JSON.parse(ev.data);
+                    if (msg && msg.event === 'postgres_changes' && msg.payload) {
+                        handleRealtimePostgresChange(msg.payload);
+                    } else if (msg && msg.event === 'broadcast' && msg.payload?.event === 'report_status') {
+                        handleRealtimeReportStatusBroadcast(msg.payload.payload || {});
+                    }
+                } catch (e) {}
+            };
+
+            sock.onerror = () => {
+                // onclose handles backoff reconnect
+            };
+
+            sock.onclose = () => {
+                if (rtSocket === sock) {
+                    rtSocket = null;
+                    rtDisconnectedAt = Date.now();
+                }
+                clearInterval(rtHeartbeatTimer);
+                rtHeartbeatTimer = null;
+                if (document.visibilityState === 'hidden') return;
+                if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+                const backoffMs = Math.min(60000, 3000 * Math.pow(2, Math.min(4, rtReconnectAttempt++)));
+                clearTimeout(rtReconnectTimer);
+                rtReconnectTimer = setTimeout(() => {
+                    connectRealtimeSocket();
+                }, backoffMs);
+            };
+        } catch (e) {
+            rtSocket = null;
+        }
+    }
+
+    function initSupabaseRealtimeSync() {
+        connectRealtimeSocket();
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'hidden') {
+                clearTimeout(rtHideDisconnectTimer);
+                rtHideDisconnectTimer = setTimeout(() => {
+                    if (document.visibilityState === 'hidden') {
+                        disconnectRealtimeSocket('tab_hidden');
+                    }
+                }, 2500);
+            } else {
+                clearTimeout(rtHideDisconnectTimer);
+                const wasDisconnectedMs = rtDisconnectedAt ? (Date.now() - rtDisconnectedAt) : 0;
+                connectRealtimeSocket();
+                if (wasDisconnectedMs >= 4000) {
+                    runRealtimeDeltaSync();
+                }
+            }
+        });
+        window.addEventListener('online', () => {
+            connectRealtimeSocket();
+            runRealtimeDeltaSync();
+        });
+        window.addEventListener('pagehide', () => {
+            disconnectRealtimeSocket('pagehide');
+        });
+    }
+
+    function broadcastRealtimeEvent(eventName, payload) {
+        if (!rtSocket || rtSocket.readyState !== WebSocket.OPEN) return false;
+        try {
+            rtSocket.send(JSON.stringify({
+                topic: 'realtime:public-sync',
+                event: 'broadcast',
+                payload: { event: eventName, payload: payload || {} },
+                ref: String(rtRefCounter++)
+            }));
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function handleRealtimeReportStatusBroadcast(data, options = {}) {
+        const repId = String(data?.id || '').trim();
+        const nextSt = String(data?.status || '').trim().toLowerCase();
+        if (!repId || !nextSt) return;
+
+        let matchedUserReq = null;
+        if (state.profileActivity && Array.isArray(state.profileActivity.requests)) {
+            const rIdx = state.profileActivity.requests.findIndex((r) => String(r?.id || '') === repId);
+            if (rIdx !== -1) {
+                state.profileActivity.requests[rIdx] = {
+                    ...state.profileActivity.requests[rIdx],
+                    status: nextSt
+                };
+                matchedUserReq = state.profileActivity.requests[rIdx];
+                if (isProfilePageOpen()) {
+                    renderProfilePage();
+                }
+            }
+        }
+
+        if (Array.isArray(state.adminReportsCache) && state.adminReportsCache.length > 0) {
+            const aIdx = state.adminReportsCache.findIndex((r) => String(r?.id || '') === repId);
+            if (aIdx !== -1 && state.adminReportsCache[aIdx].status !== nextSt) {
+                state.adminReportsCache[aIdx] = {
+                    ...state.adminReportsCache[aIdx],
+                    status: nextSt
+                };
+                renderAdminSidebar();
+                if (isAdminPanelPageOpen() && state.adminPanelTab === 'products' && state.adminProdSubTab === 'reports') {
+                    renderAdminReportsRows();
+                }
+            }
+        }
+
+        if (matchedUserReq && !options.silentToast) {
+            const itemLabel = matchedUserReq.product_name || matchedUserReq.barcode || 'your report';
+            showToast(`Report update: "${itemLabel}" marked ${nextSt}!`);
+        }
+    }
+
+    window.__slRealtime = {
+        handleEvent: handleRealtimePostgresChange,
+        handleBroadcast: handleRealtimeReportStatusBroadcast,
+        disconnect: disconnectRealtimeSocket,
+        connect: connectRealtimeSocket,
+        deltaSync: runRealtimeDeltaSync,
+        isConnected: () => Boolean(rtSocket && rtSocket.readyState === WebSocket.OPEN)
+    };
+
     // ================= BOOTSTRAP =================
     document.addEventListener('DOMContentLoaded', async () => {
         try { localStorage.removeItem('SL_FACTS_RUNTIME_CONFIG'); } catch (e) {}
@@ -13067,5 +13762,6 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             }
         });
         window.refreshAll();
+        initSupabaseRealtimeSync();
     });
 })();

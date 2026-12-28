@@ -391,6 +391,42 @@ main.container {
     color: #b45309;
 }
 
+.btn-excel-export {
+    background: rgba(16, 185, 129, 0.13);
+    color: var(--accent-emerald-bright);
+    border-color: rgba(16, 185, 129, 0.34);
+    padding: 8px 12px;
+    font-size: 0.8rem;
+    white-space: nowrap;
+}
+
+.btn-excel-export:hover:not(:disabled) {
+    background: rgba(16, 185, 129, 0.22);
+    border-color: var(--accent-emerald);
+}
+
+[data-theme="light"] .btn-excel-export {
+    color: #047857;
+    background: rgba(16, 185, 129, 0.12);
+}
+
+.btn-auto-barcode {
+    background: rgba(245, 158, 11, 0.14);
+    color: #fbbf24;
+    border-color: rgba(245, 158, 11, 0.34);
+    white-space: nowrap;
+}
+
+.btn-auto-barcode:hover:not(:disabled) {
+    background: rgba(245, 158, 11, 0.24);
+    border-color: #f59e0b;
+}
+
+[data-theme="light"] .btn-auto-barcode {
+    color: #b45309;
+    background: rgba(245, 158, 11, 0.12);
+}
+
 /* ================= SETUP ALERT BANNER ================= */
 .setup-banner {
     margin-top: 18px;
@@ -2378,10 +2414,15 @@ footer {
     .toolbar-right {
         width: 100%;
         justify-content: space-between;
+        flex-wrap: wrap;
     }
     .sl-select-wrap.compact {
-        flex: 1;
+        flex: 1 1 120px;
         min-width: 0;
+    }
+    .btn-excel-export {
+        flex: 1 1 auto;
+        justify-content: center;
     }
 }
 
@@ -3515,9 +3556,39 @@ body.admin-page-active main.container {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 14px 20px;
     flex-wrap: wrap;
-    margin-bottom: 16px;
+    margin-bottom: 18px;
+    padding: 15px 18px;
+    border-radius: 16px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+}
+
+.admin-section-head > div:first-child {
+    flex: 1 1 320px;
+    min-width: 0;
+}
+
+.admin-section-head > .btn,
+.admin-section-head > .admin-head-actions,
+.admin-section-head > .popup-ad-studio-head-actions,
+.admin-section-head > .audio-head-actions,
+.admin-section-head > .festival-head-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+}
+
+.admin-card-box .admin-section-head {
+    padding: 0;
+    border: none;
+    background: transparent;
+    border-radius: 0;
+    margin-bottom: 12px;
 }
 
 .admin-section-head h3 {
@@ -3527,9 +3598,11 @@ body.admin-page-active main.container {
 }
 
 .admin-section-head p {
-    margin: 3px 0 0;
+    margin: 4px 0 0;
     font-size: 0.82rem;
     color: var(--text-secondary);
+    line-height: 1.48;
+    max-width: 72ch;
 }
 
 .admin-kpi-grid {
@@ -3832,7 +3905,7 @@ body.admin-page-active main.container {
 #taxonomy-detail-modal { z-index: 115; }
 #admin-report-detail-modal { z-index: 118; }
 #detail-modal, #add-modal, #api-modal, #auth-modal, #panel-gate-modal { z-index: 120; }
-#report-modal, #edit-modal, #admin-user-modal, #taxonomy-edit-modal, #custom-section-modal { z-index: 135; }
+#report-modal, #edit-modal, #admin-user-modal, #taxonomy-edit-modal, #custom-section-modal, #popup-ad-editor-modal { z-index: 135; }
 #scanner-modal { z-index: 145; }
 #sl-confirm-modal { z-index: 160; }
 #image-zoom-modal { z-index: 170; }
@@ -5421,10 +5494,20 @@ body.admin-page-active #profile-page-view {
     .admin-section-head {
         flex-direction: column;
         align-items: stretch;
-        gap: 10px;
+        gap: 12px;
+        padding: 13px 14px;
     }
-    .admin-section-head > .btn {
+    .admin-section-head > div:first-child {
+        flex: none;
         width: 100%;
+    }
+    .admin-section-head > .btn,
+    .admin-section-head > .admin-head-actions {
+        width: 100%;
+        justify-content: center;
+    }
+    .admin-section-head > .admin-head-actions .btn {
+        flex: 1 1 0;
         justify-content: center;
     }
     .admin-kpi-grid {

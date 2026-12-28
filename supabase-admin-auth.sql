@@ -36,6 +36,48 @@ EXCEPTION WHEN OTHERS THEN
     NULL;
 END $$;
 
+-- 1c. Ensure sl_products stores contributor first name / Guest + email/account identifier
+ALTER TABLE public.sl_products ADD COLUMN IF NOT EXISTS added_by text NOT NULL DEFAULT '';
+ALTER TABLE public.sl_products ADD COLUMN IF NOT EXISTS added_by_email text NOT NULL DEFAULT '';
+ALTER TABLE public.sl_products ADD COLUMN IF NOT EXISTS update_history jsonb NOT NULL DEFAULT '[]'::jsonb;
+
+CREATE OR REPLACE FUNCTION public._append_product_update_history(
+    p_existing jsonb,
+    p_by text,
+    p_changes text[]
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_existing jsonb := CASE WHEN jsonb_typeof(p_existing) = 'array' THEN p_existing ELSE '[]'::jsonb END;
+    v_by text := left(coalesce(NULLIF(btrim(coalesce(p_by, '')), ''), 'Guest'), 80);
+    v_entry jsonb;
+    v_combined jsonb;
+    v_trimmed jsonb;
+BEGIN
+    IF p_changes IS NULL OR coalesce(array_length(p_changes, 1), 0) = 0 THEN
+        RETURN v_existing;
+    END IF;
+    v_entry := jsonb_build_object(
+        'by', v_by,
+        'at', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+        'summary', array_to_string(p_changes, ' • '),
+        'changes', to_jsonb(p_changes)
+    );
+    v_combined := jsonb_build_array(v_entry) || v_existing;
+    SELECT coalesce(jsonb_agg(elem), '[]'::jsonb)
+    INTO v_trimmed
+    FROM (
+        SELECT elem
+        FROM jsonb_array_elements(v_combined) WITH ORDINALITY AS t(elem, ord)
+        ORDER BY ord ASC
+        LIMIT 25
+    ) s;
+    RETURN v_trimmed;
+END;
+$$;
+
 DROP POLICY IF EXISTS "sl_products_public_insert" ON public.sl_products;
 CREATE POLICY "sl_products_public_insert"
     ON public.sl_products
@@ -72,6 +114,10 @@ CREATE TABLE IF NOT EXISTS public.sl_brands (
 );
 
 ALTER TABLE public.sl_brands ADD COLUMN IF NOT EXISTS logo_url text NOT NULL DEFAULT '';
+ALTER TABLE public.sl_categories ADD COLUMN IF NOT EXISTS added_by text NOT NULL DEFAULT '';
+ALTER TABLE public.sl_categories ADD COLUMN IF NOT EXISTS added_by_email text NOT NULL DEFAULT '';
+ALTER TABLE public.sl_brands ADD COLUMN IF NOT EXISTS added_by text NOT NULL DEFAULT '';
+ALTER TABLE public.sl_brands ADD COLUMN IF NOT EXISTS added_by_email text NOT NULL DEFAULT '';
 
 -- Deduplicate any case-variant rows in sl_categories and sl_brands before adding case-insensitive unique indexes
 DO $$
@@ -199,6 +245,8 @@ VALUES (
         'show_scanner', true,
         'show_ai_bg', true,
         'show_report_btn', true,
+        'show_added_info', true,
+        'added_info_audience', 'all',
         'announcement', jsonb_build_object(
             'enabled', false,
             'text', '',
@@ -216,6 +264,11 @@ VALUES (
             'cta_url', '',
             'delay_ms', 450,
             'open_in_new_tab', true
+        ),
+        'audio_effects', jsonb_build_object(
+            'enabled', true,
+            'volume', 0.95,
+            'tracks', '{}'::jsonb
         ),
         'custom_sections', '[]'::jsonb,
         'custom_nav_links', '[]'::jsonb,
@@ -951,6 +1004,9 @@ DECLARE
     v_new_pass text := coalesce(p_new_password, '');
 BEGIN
     v_admin := public._verify_admin_session(p_token, 'manage_admins');
+    IF NOT v_admin.is_super_admin THEN
+        RETURN jsonb_build_object('ok', false, 'message', 'Only Super Admin can view or manage admin users.');
+    END IF;
     SELECT * INTO v_secret FROM public.sl_admin_secrets WHERE id = 'panel';
 
     IF NOT v_admin.is_super_admin THEN
@@ -1038,6 +1094,9 @@ DECLARE
     v_web_rows jsonb;
 BEGIN
     v_admin := public._verify_admin_session(p_token, 'manage_admins');
+    IF NOT v_admin.is_super_admin THEN
+        RETURN jsonb_build_object('ok', false, 'message', 'Only Super Admin can view or manage admin users.');
+    END IF;
     SELECT coalesce(jsonb_agg(
         jsonb_build_object(
             'id', u.id,
@@ -1112,6 +1171,9 @@ DECLARE
     v_target public.sl_admin_users;
 BEGIN
     v_caller := public._verify_admin_session(p_token, 'manage_admins');
+    IF NOT v_caller.is_super_admin THEN
+        RETURN jsonb_build_object('ok', false, 'message', 'Only Super Admin can create or edit admin users.');
+    END IF;
 
     IF v_web_uid IS NOT NULL THEN
         SELECT * INTO v_web_user FROM public.sl_website_users WHERE id = v_web_uid;
@@ -1221,6 +1283,9 @@ DECLARE
     v_target public.sl_admin_users;
 BEGIN
     v_caller := public._verify_admin_session(p_token, 'manage_admins');
+    IF NOT v_caller.is_super_admin THEN
+        RETURN jsonb_build_object('ok', false, 'message', 'Only Super Admin can delete admin users.');
+    END IF;
     SELECT * INTO v_target FROM public.sl_admin_users WHERE id = p_id;
     IF NOT FOUND THEN
         RETURN jsonb_build_object('ok', false, 'message', 'Admin user not found.');
@@ -1251,15 +1316,30 @@ DECLARE
     v_admin public.sl_admin_users;
     v_existing jsonb;
     v_merged jsonb;
+    v_patch jsonb := coalesce(p_config, '{}'::jsonb);
+    v_has_other boolean := false;
 BEGIN
     v_admin := public._verify_admin_session(p_token, NULL);
-    IF NOT v_admin.is_super_admin AND (coalesce(p_config, '{}'::jsonb) ? 'popup_ad') THEN
-        RETURN jsonb_build_object('ok', false, 'message', 'Only Super Admin can configure website popup ads.');
-    END IF;
-    IF NOT v_admin.is_super_admin
-       AND coalesce((v_admin.services ->> 'site_customize')::boolean, false) IS NOT TRUE
-       AND coalesce((v_admin.services ->> 'access_controls')::boolean, false) IS NOT TRUE THEN
-        RETURN jsonb_build_object('ok', false, 'message', 'You do not have permission to save site settings.');
+    IF NOT v_admin.is_super_admin THEN
+        IF (v_patch ? 'popup_ad' OR v_patch ? 'popup_ads' OR v_patch ? 'popup_ads_enabled')
+           AND coalesce((v_admin.services ->> 'tab_popup_ad')::boolean, false) IS NOT TRUE THEN
+            RETURN jsonb_build_object('ok', false, 'message', 'You do not have Popup Ad permission.');
+        END IF;
+        IF (v_patch ? 'festival_themes')
+           AND coalesce((v_admin.services ->> 'tab_festival_themes')::boolean, false) IS NOT TRUE THEN
+            RETURN jsonb_build_object('ok', false, 'message', 'You do not have Festival Themes permission.');
+        END IF;
+        IF (v_patch ? 'audio_effects')
+           AND coalesce((v_admin.services ->> 'tab_sound_effects')::boolean, false) IS NOT TRUE THEN
+            RETURN jsonb_build_object('ok', false, 'message', 'You do not have Sound & Music permission.');
+        END IF;
+        SELECT exists (
+            SELECT 1 FROM jsonb_object_keys(v_patch) k
+            WHERE k NOT IN ('popup_ad', 'popup_ads', 'popup_ads_enabled', 'festival_themes', 'audio_effects')
+        ) INTO v_has_other;
+        IF v_has_other THEN
+            RETURN jsonb_build_object('ok', false, 'message', 'Access Rules & Site Customizer can only be modified by Super Admin.');
+        END IF;
     END IF;
 
     SELECT config INTO v_existing FROM public.sl_site_config WHERE id = 'main';
@@ -1323,12 +1403,29 @@ DECLARE
     v_old_bc text := btrim(coalesce(p_old_barcode, ''));
     v_new_bc text := btrim(coalesce(p_new_barcode, ''));
     v_name text := regexp_replace(btrim(coalesce(p_name, '')), '\s+', ' ', 'g');
+    v_brand text := left(btrim(coalesce(p_brand, '')), 100);
+    v_cat text := COALESCE(NULLIF(left(btrim(coalesce(p_category, '')), 80), ''), 'General');
+    v_size text := left(btrim(coalesce(p_size, '')), 60);
+    v_unit text := COALESCE(NULLIF(left(btrim(coalesce(p_unit, '')), 24), ''), 'Pcs');
+    v_desc text := left(btrim(coalesce(p_description, '')), 500);
+    v_img text := CASE WHEN p_image_url IS NOT NULL AND btrim(p_image_url) <> '' THEN left(btrim(p_image_url), 600) ELSE NULL END;
+    v_mrp numeric := CASE WHEN p_mrp IS NOT NULL AND p_mrp > 0 THEN p_mrp ELSE NULL END;
+    v_country text := COALESCE(NULLIF(left(btrim(coalesce(p_country, '')), 60), ''), 'Sri Lanka');
+    v_old_row public.sl_products;
+    v_changes text[] := ARRAY[]::text[];
+    v_editor text;
+    v_next_history jsonb;
     v_updated public.sl_products;
 BEGIN
     v_admin := public._verify_admin_session(p_token, 'product_edit');
 
     IF v_new_bc !~ '^[A-Za-z0-9 ._/+*$%-]{3,64}$' THEN
         RETURN jsonb_build_object('ok', false, 'message', 'Barcode must be 3 to 64 characters (digits, letters, spaces, or - _ . /).');
+    END IF;
+
+    SELECT * INTO v_old_row FROM public.sl_products WHERE barcode = v_old_bc LIMIT 1;
+    IF NOT FOUND THEN
+        RETURN jsonb_build_object('ok', false, 'message', 'Original product not found.');
     END IF;
 
     IF v_new_bc <> v_old_bc THEN
@@ -1338,32 +1435,68 @@ BEGIN
         IF EXISTS (SELECT 1 FROM public.sl_products WHERE barcode = v_new_bc) THEN
             RETURN jsonb_build_object('ok', false, 'message', 'Another product already uses barcode ' || v_new_bc || '.');
         END IF;
+        v_changes := array_append(v_changes, 'Barcode: ' || v_old_row.barcode || ' → ' || v_new_bc);
     END IF;
 
     IF char_length(v_name) < 2 THEN
         RETURN jsonb_build_object('ok', false, 'message', 'Product name must be at least 2 characters.');
     END IF;
 
+    IF left(v_name, 180) IS DISTINCT FROM v_old_row.name THEN
+        v_changes := array_append(v_changes, 'Name: ' || coalesce(v_old_row.name, '') || ' → ' || left(v_name, 180));
+    END IF;
+    IF v_brand IS DISTINCT FROM coalesce(v_old_row.brand, '') THEN
+        v_changes := array_append(v_changes, 'Brand: ' || coalesce(NULLIF(v_old_row.brand, ''), 'None') || ' → ' || coalesce(NULLIF(v_brand, ''), 'None'));
+    END IF;
+    IF v_cat IS DISTINCT FROM coalesce(v_old_row.category, 'General') THEN
+        v_changes := array_append(v_changes, 'Category: ' || coalesce(v_old_row.category, 'General') || ' → ' || v_cat);
+    END IF;
+    IF v_size IS DISTINCT FROM coalesce(v_old_row.size, '') THEN
+        v_changes := array_append(v_changes, 'Size: ' || coalesce(NULLIF(v_old_row.size, ''), '—') || ' → ' || coalesce(NULLIF(v_size, ''), '—'));
+    END IF;
+    IF v_unit IS DISTINCT FROM coalesce(v_old_row.unit, 'Pcs') THEN
+        v_changes := array_append(v_changes, 'Unit: ' || coalesce(v_old_row.unit, 'Pcs') || ' → ' || v_unit);
+    END IF;
+    IF v_mrp IS DISTINCT FROM v_old_row.mrp THEN
+        v_changes := array_append(v_changes, 'MRP: ' || coalesce(v_old_row.mrp::text, '—') || ' → ' || coalesce(v_mrp::text, '—'));
+    END IF;
+    IF v_country IS DISTINCT FROM coalesce(v_old_row.country, 'Sri Lanka') THEN
+        v_changes := array_append(v_changes, 'Origin: ' || coalesce(v_old_row.country, 'Sri Lanka') || ' → ' || v_country);
+    END IF;
+    IF v_desc IS DISTINCT FROM coalesce(v_old_row.description, '') THEN
+        v_changes := array_append(v_changes, 'Description updated');
+    END IF;
+    IF v_img IS NOT NULL AND v_img IS DISTINCT FROM coalesce(v_old_row.image_url, '') THEN
+        v_changes := array_append(v_changes, 'Product photo updated');
+    END IF;
+    IF p_verified IS NOT NULL AND p_verified IS DISTINCT FROM v_old_row.verified THEN
+        v_changes := array_append(v_changes, 'Status: ' || CASE WHEN p_verified THEN 'Verified' ELSE 'Unverified' END);
+    END IF;
+
+    v_editor := coalesce(NULLIF(btrim(v_admin.display_name), ''), NULLIF(btrim(v_admin.username), ''), 'Admin');
+    v_next_history := CASE
+        WHEN coalesce(array_length(v_changes, 1), 0) > 0
+            THEN public._append_product_update_history(v_old_row.update_history, v_editor, v_changes)
+        ELSE v_old_row.update_history
+    END;
+
     UPDATE public.sl_products
     SET
         barcode = v_new_bc,
         name = left(v_name, 180),
-        brand = left(btrim(coalesce(p_brand, '')), 100),
-        category = COALESCE(NULLIF(left(btrim(coalesce(p_category, '')), 80), ''), 'General'),
-        size = left(btrim(coalesce(p_size, '')), 60),
-        unit = COALESCE(NULLIF(left(btrim(coalesce(p_unit, '')), 24), ''), 'Pcs'),
-        description = left(btrim(coalesce(p_description, '')), 500),
-        image_url = CASE WHEN p_image_url IS NOT NULL AND btrim(p_image_url) <> '' THEN left(btrim(p_image_url), 600) ELSE image_url END,
-        mrp = CASE WHEN p_mrp IS NOT NULL AND p_mrp > 0 THEN p_mrp ELSE NULL END,
-        country = COALESCE(NULLIF(left(btrim(coalesce(p_country, '')), 60), ''), 'Sri Lanka'),
+        brand = v_brand,
+        category = v_cat,
+        size = v_size,
+        unit = v_unit,
+        description = v_desc,
+        image_url = COALESCE(v_img, image_url),
+        mrp = v_mrp,
+        country = v_country,
         verified = CASE WHEN p_verified IS NOT NULL THEN p_verified ELSE verified END,
+        update_history = v_next_history,
         updated_at = now()
     WHERE barcode = v_old_bc
     RETURNING * INTO v_updated;
-
-    IF NOT FOUND THEN
-        RETURN jsonb_build_object('ok', false, 'message', 'Original product not found.');
-    END IF;
 
     -- Keep managed taxonomy synced (case-insensitive guard avoids creating duplicate-case rows)
     IF NULLIF(v_updated.category, '') IS NOT NULL
@@ -1391,15 +1524,35 @@ SET search_path = public, extensions
 AS $$
 DECLARE
     v_admin public.sl_admin_users;
+    v_old_row public.sl_products;
+    v_next boolean := coalesce(p_verified, true);
+    v_editor text;
     v_updated public.sl_products;
 BEGIN
     v_admin := public._verify_admin_session(p_token, 'product_verify');
-    UPDATE public.sl_products SET verified = coalesce(p_verified, true), updated_at = now()
-    WHERE barcode = btrim(coalesce(p_barcode, ''))
-    RETURNING * INTO v_updated;
+    SELECT * INTO v_old_row FROM public.sl_products WHERE barcode = btrim(coalesce(p_barcode, '')) LIMIT 1;
     IF NOT FOUND THEN
         RETURN jsonb_build_object('ok', false, 'message', 'Product not found.');
     END IF;
+
+    v_editor := coalesce(NULLIF(btrim(v_admin.display_name), ''), NULLIF(btrim(v_admin.username), ''), 'Admin');
+
+    UPDATE public.sl_products
+    SET
+        verified = v_next,
+        update_history = CASE
+            WHEN v_old_row.verified IS DISTINCT FROM v_next
+                THEN public._append_product_update_history(
+                    v_old_row.update_history,
+                    v_editor,
+                    ARRAY['Status: ' || CASE WHEN v_next THEN 'Verified' ELSE 'Unverified' END]
+                )
+            ELSE update_history
+        END,
+        updated_at = now()
+    WHERE barcode = v_old_row.barcode
+    RETURNING * INTO v_updated;
+
     RETURN jsonb_build_object('ok', true, 'product', to_jsonb(v_updated));
 END;
 $$;
@@ -1419,6 +1572,8 @@ DECLARE
     v_admin public.sl_admin_users;
     v_name text := regexp_replace(btrim(coalesce(p_name, '')), '\s+', ' ', 'g');
     v_short text := regexp_replace(btrim(coalesce(p_short_label, '')), '\s+', ' ', 'g');
+    v_added_by text := '';
+    v_added_email text := '';
     v_row public.sl_categories;
 BEGIN
     v_admin := public._verify_admin_session(p_token, 'category_add');
@@ -1428,8 +1583,15 @@ BEGIN
     IF EXISTS (SELECT 1 FROM public.sl_categories WHERE lower(name) = lower(v_name)) THEN
         RETURN jsonb_build_object('ok', false, 'message', 'Category "' || v_name || '" already exists.');
     END IF;
-    INSERT INTO public.sl_categories (name, short_label)
-    VALUES (left(v_name, 80), COALESCE(NULLIF(left(v_short, 40), ''), left(v_name, 80)))
+    SELECT COALESCE(NULLIF(btrim(w.full_name), ''), NULLIF(btrim(v_admin.display_name), ''), v_admin.username, 'Admin'),
+           COALESCE(NULLIF(lower(btrim(w.email)), ''), NULLIF(lower(btrim(v_admin.email)), ''), lower(v_admin.username))
+    INTO v_added_by, v_added_email
+    FROM (SELECT 1) AS dummy
+    LEFT JOIN public.sl_website_users w ON w.id = v_admin.website_user_id;
+    v_added_by := COALESCE(NULLIF(left(split_part(regexp_replace(v_added_by, '\s+', ' ', 'g'), ' ', 1), 60), ''), 'Admin');
+
+    INSERT INTO public.sl_categories (name, short_label, added_by, added_by_email)
+    VALUES (left(v_name, 80), COALESCE(NULLIF(left(v_short, 40), ''), left(v_name, 80)), v_added_by, coalesce(v_added_email, ''))
     RETURNING * INTO v_row;
     RETURN jsonb_build_object('ok', true, 'category', to_jsonb(v_row));
 END;
@@ -1544,6 +1706,8 @@ DECLARE
     v_admin public.sl_admin_users;
     v_name text := regexp_replace(btrim(coalesce(p_name, '')), '\s+', ' ', 'g');
     v_logo text := left(btrim(coalesce(p_logo_url, '')), 600);
+    v_added_by text := '';
+    v_added_email text := '';
     v_row public.sl_brands;
 BEGIN
     v_admin := public._verify_admin_session(p_token, 'brand_add');
@@ -1553,7 +1717,16 @@ BEGIN
     IF EXISTS (SELECT 1 FROM public.sl_brands WHERE lower(name) = lower(v_name)) THEN
         RETURN jsonb_build_object('ok', false, 'message', 'Brand "' || v_name || '" already exists.');
     END IF;
-    INSERT INTO public.sl_brands (name, logo_url) VALUES (left(v_name, 100), v_logo) RETURNING * INTO v_row;
+    SELECT COALESCE(NULLIF(btrim(w.full_name), ''), NULLIF(btrim(v_admin.display_name), ''), v_admin.username, 'Admin'),
+           COALESCE(NULLIF(lower(btrim(w.email)), ''), NULLIF(lower(btrim(v_admin.email)), ''), lower(v_admin.username))
+    INTO v_added_by, v_added_email
+    FROM (SELECT 1) AS dummy
+    LEFT JOIN public.sl_website_users w ON w.id = v_admin.website_user_id;
+    v_added_by := COALESCE(NULLIF(left(split_part(regexp_replace(v_added_by, '\s+', ' ', 'g'), ' ', 1), 60), ''), 'Admin');
+
+    INSERT INTO public.sl_brands (name, logo_url, added_by, added_by_email)
+    VALUES (left(v_name, 100), v_logo, v_added_by, coalesce(v_added_email, ''))
+    RETURNING * INTO v_row;
     RETURN jsonb_build_object('ok', true, 'brand', to_jsonb(v_row));
 END;
 $$;
@@ -1771,18 +1944,25 @@ DECLARE
     v_allow boolean;
     v_audience text;
     v_is_logged_in boolean := false;
+    v_web_name text := '';
+    v_web_email text := '';
+    v_added_by text := 'Guest';
+    v_added_email text := '';
     v_row public.sl_categories;
 BEGIN
     SELECT config INTO v_cfg FROM public.sl_site_config WHERE id = 'main';
     v_allow := coalesce((v_cfg ->> 'allow_inline_category_add')::boolean, true);
     v_audience := coalesce(NULLIF(v_cfg ->> 'category_add_audience', ''), 'all');
-    v_is_logged_in := (auth.uid() IS NOT NULL) OR EXISTS (
-        SELECT 1 FROM public.sl_website_sessions s
-        JOIN public.sl_website_users u ON u.id = s.user_id
-        WHERE s.token = btrim(coalesce(p_user_token, ''))
-          AND s.expires_at > now()
-          AND u.is_active = true
-    );
+    SELECT COALESCE(NULLIF(btrim(u.full_name), ''), NULLIF(btrim(u.username), ''), split_part(u.email, '@', 1)),
+           lower(btrim(coalesce(u.email, u.username, '')))
+    INTO v_web_name, v_web_email
+    FROM public.sl_website_sessions s
+    JOIN public.sl_website_users u ON u.id = s.user_id
+    WHERE s.token = btrim(coalesce(p_user_token, ''))
+      AND s.expires_at > now()
+      AND u.is_active = true
+    LIMIT 1;
+    v_is_logged_in := (auth.uid() IS NOT NULL) OR (coalesce(v_web_name, '') <> '');
 
     IF NOT v_allow THEN
         RETURN jsonb_build_object('ok', false, 'error', 'CATEGORY_ADD_DISABLED', 'message', 'Adding new categories is currently disabled by administrator.');
@@ -1806,8 +1986,22 @@ BEGIN
         RETURN jsonb_build_object('ok', true, 'existing', true, 'category', to_jsonb(v_row));
     END IF;
 
-    INSERT INTO public.sl_categories (name, short_label)
-    VALUES (left(v_name, 80), COALESCE(NULLIF(left(v_short, 40), ''), left(v_name, 80)))
+    IF v_is_logged_in THEN
+        v_added_email := COALESCE(NULLIF(lower(btrim(coalesce(auth.jwt() ->> 'email', ''))), ''), NULLIF(v_web_email, ''), '');
+        v_added_by := COALESCE(
+            NULLIF(left(split_part(regexp_replace(COALESCE(
+                NULLIF(btrim(coalesce(auth.jwt() -> 'user_metadata' ->> 'given_name', '')), ''),
+                NULLIF(btrim(coalesce(auth.jwt() -> 'user_metadata' ->> 'full_name', '')), ''),
+                NULLIF(btrim(coalesce(auth.jwt() -> 'user_metadata' ->> 'name', '')), ''),
+                NULLIF(v_web_name, ''),
+                split_part(v_added_email, '@', 1)
+            ), '\s+', ' ', 'g'), ' ', 1), 60), ''),
+            'User'
+        );
+    END IF;
+
+    INSERT INTO public.sl_categories (name, short_label, added_by, added_by_email)
+    VALUES (left(v_name, 80), COALESCE(NULLIF(left(v_short, 40), ''), left(v_name, 80)), v_added_by, v_added_email)
     RETURNING * INTO v_row;
 
     RETURN jsonb_build_object('ok', true, 'category', to_jsonb(v_row));
@@ -1916,18 +2110,25 @@ DECLARE
     v_allow boolean;
     v_audience text;
     v_is_logged_in boolean := false;
+    v_web_name text := '';
+    v_web_email text := '';
+    v_added_by text := 'Guest';
+    v_added_email text := '';
     v_row public.sl_brands;
 BEGIN
     SELECT config INTO v_cfg FROM public.sl_site_config WHERE id = 'main';
     v_allow := coalesce((v_cfg ->> 'allow_inline_brand_add')::boolean, true);
     v_audience := coalesce(NULLIF(v_cfg ->> 'brand_add_audience', ''), 'all');
-    v_is_logged_in := (auth.uid() IS NOT NULL) OR EXISTS (
-        SELECT 1 FROM public.sl_website_sessions s
-        JOIN public.sl_website_users u ON u.id = s.user_id
-        WHERE s.token = btrim(coalesce(p_user_token, ''))
-          AND s.expires_at > now()
-          AND u.is_active = true
-    );
+    SELECT COALESCE(NULLIF(btrim(u.full_name), ''), NULLIF(btrim(u.username), ''), split_part(u.email, '@', 1)),
+           lower(btrim(coalesce(u.email, u.username, '')))
+    INTO v_web_name, v_web_email
+    FROM public.sl_website_sessions s
+    JOIN public.sl_website_users u ON u.id = s.user_id
+    WHERE s.token = btrim(coalesce(p_user_token, ''))
+      AND s.expires_at > now()
+      AND u.is_active = true
+    LIMIT 1;
+    v_is_logged_in := (auth.uid() IS NOT NULL) OR (coalesce(v_web_name, '') <> '');
 
     IF NOT v_allow THEN
         RETURN jsonb_build_object('ok', false, 'error', 'BRAND_ADD_DISABLED', 'message', 'Adding new brands is currently disabled by administrator.');
@@ -1951,8 +2152,22 @@ BEGIN
         RETURN jsonb_build_object('ok', true, 'existing', true, 'brand', to_jsonb(v_row));
     END IF;
 
-    INSERT INTO public.sl_brands (name, logo_url)
-    VALUES (left(v_name, 100), v_logo)
+    IF v_is_logged_in THEN
+        v_added_email := COALESCE(NULLIF(lower(btrim(coalesce(auth.jwt() ->> 'email', ''))), ''), NULLIF(v_web_email, ''), '');
+        v_added_by := COALESCE(
+            NULLIF(left(split_part(regexp_replace(COALESCE(
+                NULLIF(btrim(coalesce(auth.jwt() -> 'user_metadata' ->> 'given_name', '')), ''),
+                NULLIF(btrim(coalesce(auth.jwt() -> 'user_metadata' ->> 'full_name', '')), ''),
+                NULLIF(btrim(coalesce(auth.jwt() -> 'user_metadata' ->> 'name', '')), ''),
+                NULLIF(v_web_name, ''),
+                split_part(v_added_email, '@', 1)
+            ), '\s+', ' ', 'g'), ' ', 1), 60), ''),
+            'User'
+        );
+    END IF;
+
+    INSERT INTO public.sl_brands (name, logo_url, added_by, added_by_email)
+    VALUES (left(v_name, 100), v_logo, v_added_by, v_added_email)
     RETURNING * INTO v_row;
 
     RETURN jsonb_build_object('ok', true, 'brand', to_jsonb(v_row));
@@ -2015,6 +2230,8 @@ $$;
 
 -- 15. Enforce Site Access Control Rules in contribute_sl_product & update_sl_product
 DROP FUNCTION IF EXISTS public.contribute_sl_product(text, text, text, text, text, text, text, text, numeric, text, text);
+DROP FUNCTION IF EXISTS public.contribute_sl_product(text, text, text, text, text, text, text, text, numeric, text, text, text);
+DROP FUNCTION IF EXISTS public.contribute_sl_product(text, text, text, text, text, text, text, text, numeric, text, text, text, text);
 CREATE OR REPLACE FUNCTION public.contribute_sl_product(
     p_barcode text,
     p_name text,
@@ -2027,7 +2244,8 @@ CREATE OR REPLACE FUNCTION public.contribute_sl_product(
     p_mrp numeric DEFAULT NULL,
     p_country text DEFAULT 'Sri Lanka',
     p_source text DEFAULT 'web',
-    p_user_token text DEFAULT NULL
+    p_user_token text DEFAULT NULL,
+    p_added_by text DEFAULT NULL
 )
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -2043,19 +2261,29 @@ DECLARE
     v_allow_add boolean;
     v_audience text;
     v_is_logged_in boolean := false;
+    v_web_user_name text := '';
+    v_web_user_email text := '';
+    v_raw_first text := '';
+    v_added_by text := 'Guest';
+    v_added_by_email text := '';
     v_inserted public.sl_products;
     v_existing public.sl_products;
 BEGIN
     SELECT config INTO v_cfg FROM public.sl_site_config WHERE id = 'main';
     v_allow_add := coalesce((v_cfg ->> 'allow_product_add')::boolean, true);
     v_audience := coalesce(v_cfg ->> 'product_add_audience', 'all');
-    v_is_logged_in := (auth.uid() IS NOT NULL) OR EXISTS (
-        SELECT 1 FROM public.sl_website_sessions s
-        JOIN public.sl_website_users u ON u.id = s.user_id
-        WHERE s.token = btrim(coalesce(p_user_token, ''))
-          AND s.expires_at > now()
-          AND u.is_active = true
-    );
+
+    SELECT COALESCE(NULLIF(btrim(u.full_name), ''), NULLIF(btrim(u.username), ''), split_part(u.email, '@', 1)),
+           lower(btrim(coalesce(u.email, u.username, '')))
+    INTO v_web_user_name, v_web_user_email
+    FROM public.sl_website_sessions s
+    JOIN public.sl_website_users u ON u.id = s.user_id
+    WHERE s.token = btrim(coalesce(p_user_token, ''))
+      AND s.expires_at > now()
+      AND u.is_active = true
+    LIMIT 1;
+
+    v_is_logged_in := (auth.uid() IS NOT NULL) OR (coalesce(v_web_user_name, '') <> '');
 
     IF NOT v_allow_add THEN
         RETURN jsonb_build_object('ok', false, 'error', 'ADD_DISABLED', 'message', 'Adding new products is currently disabled by administrator.');
@@ -2077,9 +2305,36 @@ BEGIN
         RETURN jsonb_build_object('ok', false, 'error', 'INVALID_NAME', 'message', 'Product name must be at least 2 characters.');
     END IF;
 
+    IF v_is_logged_in THEN
+        IF auth.uid() IS NOT NULL THEN
+            v_added_by_email := COALESCE(NULLIF(lower(btrim(coalesce(auth.jwt() ->> 'email', ''))), ''), NULLIF(v_web_user_email, ''), '');
+            v_raw_first := COALESCE(
+                NULLIF(btrim(coalesce(auth.jwt() -> 'user_metadata' ->> 'given_name', '')), ''),
+                NULLIF(btrim(coalesce(auth.jwt() -> 'user_metadata' ->> 'first_name', '')), ''),
+                NULLIF(btrim(coalesce(auth.jwt() -> 'user_metadata' ->> 'full_name', '')), ''),
+                NULLIF(btrim(coalesce(auth.jwt() -> 'user_metadata' ->> 'name', '')), ''),
+                NULLIF(v_web_user_name, ''),
+                NULLIF(btrim(coalesce(p_added_by, '')), ''),
+                NULLIF(split_part(coalesce(auth.jwt() ->> 'email', ''), '@', 1), ''),
+                'User'
+            );
+        ELSE
+            v_added_by_email := COALESCE(NULLIF(v_web_user_email, ''), '');
+            v_raw_first := COALESCE(
+                NULLIF(v_web_user_name, ''),
+                NULLIF(btrim(coalesce(p_added_by, '')), ''),
+                'User'
+            );
+        END IF;
+        v_added_by := COALESCE(NULLIF(left(split_part(regexp_replace(v_raw_first, '\s+', ' ', 'g'), ' ', 1), 60), ''), 'User');
+    ELSE
+        v_added_by := 'Guest';
+        v_added_by_email := '';
+    END IF;
+
     INSERT INTO public.sl_products (
         barcode, name, brand, category, size, unit,
-        description, image_url, mrp, country, source
+        description, image_url, mrp, country, source, added_by, added_by_email
     )
     VALUES (
         v_barcode,
@@ -2092,17 +2347,19 @@ BEGIN
         left(btrim(coalesce(p_image_url, '')), 600),
         CASE WHEN p_mrp IS NOT NULL AND p_mrp > 0 THEN p_mrp ELSE NULL END,
         COALESCE(NULLIF(left(btrim(coalesce(p_country, '')), 60), ''), 'Sri Lanka'),
-        COALESCE(NULLIF(left(btrim(coalesce(p_source, '')), 30), ''), 'web')
+        COALESCE(NULLIF(left(btrim(coalesce(p_source, '')), 30), ''), 'web'),
+        v_added_by,
+        v_added_by_email
     )
     ON CONFLICT (barcode) DO NOTHING
     RETURNING * INTO v_inserted;
 
     IF FOUND THEN
         IF NOT EXISTS (SELECT 1 FROM public.sl_categories WHERE lower(btrim(name)) = lower(v_cat)) THEN
-            INSERT INTO public.sl_categories (name, short_label) VALUES (v_cat, v_cat) ON CONFLICT DO NOTHING;
+            INSERT INTO public.sl_categories (name, short_label, added_by, added_by_email) VALUES (v_cat, v_cat, v_added_by, v_added_by_email) ON CONFLICT DO NOTHING;
         END IF;
         IF v_brand <> '' AND NOT EXISTS (SELECT 1 FROM public.sl_brands WHERE lower(btrim(name)) = lower(v_brand)) THEN
-            INSERT INTO public.sl_brands (name) VALUES (v_brand) ON CONFLICT DO NOTHING;
+            INSERT INTO public.sl_brands (name, added_by, added_by_email) VALUES (v_brand, v_added_by, v_added_by_email) ON CONFLICT DO NOTHING;
         END IF;
         RETURN jsonb_build_object('ok', true, 'inserted', true, 'duplicate', false, 'product', to_jsonb(v_inserted));
     END IF;
@@ -2117,6 +2374,8 @@ END;
 $$;
 
 DROP FUNCTION IF EXISTS public.update_sl_product(text, text, text, text, text, text, text, text, numeric, text);
+DROP FUNCTION IF EXISTS public.update_sl_product(text, text, text, text, text, text, text, text, numeric, text, text);
+DROP FUNCTION IF EXISTS public.update_sl_product(text, text, text, text, text, text, text, text, numeric, text, text, text);
 CREATE OR REPLACE FUNCTION public.update_sl_product(
     p_barcode text,
     p_name text,
@@ -2128,7 +2387,8 @@ CREATE OR REPLACE FUNCTION public.update_sl_product(
     p_image_url text DEFAULT NULL,
     p_mrp numeric DEFAULT NULL,
     p_country text DEFAULT 'Sri Lanka',
-    p_user_token text DEFAULT NULL
+    p_user_token text DEFAULT NULL,
+    p_updated_by text DEFAULT NULL
 )
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -2140,22 +2400,43 @@ DECLARE
     v_name text := regexp_replace(btrim(coalesce(p_name, '')), '\s+', ' ', 'g');
     v_cat text := COALESCE(NULLIF(left(btrim(coalesce(p_category, '')), 80), ''), 'General');
     v_brand text := left(btrim(coalesce(p_brand, '')), 100);
+    v_size text := left(btrim(coalesce(p_size, '')), 60);
+    v_unit text := COALESCE(NULLIF(left(btrim(coalesce(p_unit, '')), 24), ''), 'Pcs');
+    v_desc text := left(btrim(coalesce(p_description, '')), 500);
+    v_img text := CASE WHEN p_image_url IS NOT NULL AND btrim(p_image_url) <> '' THEN left(btrim(p_image_url), 600) ELSE NULL END;
+    v_mrp numeric := CASE WHEN p_mrp IS NOT NULL AND p_mrp > 0 THEN p_mrp ELSE NULL END;
+    v_country text := COALESCE(NULLIF(left(btrim(coalesce(p_country, '')), 60), ''), 'Sri Lanka');
     v_cfg jsonb;
     v_allow_edit boolean;
     v_audience text;
     v_is_logged_in boolean := false;
+    v_web_user public.sl_website_users;
+    v_old_row public.sl_products;
+    v_changes text[] := ARRAY[]::text[];
+    v_editor text;
+    v_next_history jsonb;
     v_updated public.sl_products;
 BEGIN
     SELECT config INTO v_cfg FROM public.sl_site_config WHERE id = 'main';
     v_allow_edit := coalesce((v_cfg ->> 'allow_product_edit')::boolean, true);
     v_audience := coalesce(v_cfg ->> 'product_edit_audience', 'all');
-    v_is_logged_in := (auth.uid() IS NOT NULL) OR EXISTS (
-        SELECT 1 FROM public.sl_website_sessions s
-        JOIN public.sl_website_users u ON u.id = s.user_id
-        WHERE s.token = btrim(coalesce(p_user_token, ''))
-          AND s.expires_at > now()
-          AND u.is_active = true
-    );
+
+    SELECT u.* INTO v_web_user
+    FROM public.sl_website_sessions s
+    JOIN public.sl_website_users u ON u.id = s.user_id
+    WHERE s.token = btrim(coalesce(p_user_token, ''))
+      AND s.expires_at > now()
+      AND u.is_active = true
+    LIMIT 1;
+
+    IF v_web_user.id IS NULL AND auth.uid() IS NOT NULL THEN
+        SELECT * INTO v_web_user
+        FROM public.sl_website_users
+        WHERE auth_uid = auth.uid() AND is_active = true
+        LIMIT 1;
+    END IF;
+
+    v_is_logged_in := (auth.uid() IS NOT NULL) OR (v_web_user.id IS NOT NULL);
 
     IF NOT v_allow_edit THEN
         RETURN jsonb_build_object('ok', false, 'error', 'EDIT_DISABLED', 'message', 'Product editing is currently disabled by administrator.');
@@ -2177,27 +2458,65 @@ BEGIN
         RETURN jsonb_build_object('ok', false, 'error', 'INVALID_NAME', 'message', 'Product name must be at least 2 characters.');
     END IF;
 
+    SELECT * INTO v_old_row FROM public.sl_products WHERE barcode = v_barcode LIMIT 1;
+    IF NOT FOUND THEN
+        RETURN jsonb_build_object('ok', false, 'error', 'NOT_FOUND', 'message', 'Product barcode not found in SL Product Facts.');
+    END IF;
+
+    IF left(v_name, 180) IS DISTINCT FROM v_old_row.name THEN
+        v_changes := array_append(v_changes, 'Name: ' || coalesce(v_old_row.name, '') || ' → ' || left(v_name, 180));
+    END IF;
+    IF v_brand IS DISTINCT FROM coalesce(v_old_row.brand, '') THEN
+        v_changes := array_append(v_changes, 'Brand: ' || coalesce(NULLIF(v_old_row.brand, ''), 'None') || ' → ' || coalesce(NULLIF(v_brand, ''), 'None'));
+    END IF;
+    IF v_cat IS DISTINCT FROM coalesce(v_old_row.category, 'General') THEN
+        v_changes := array_append(v_changes, 'Category: ' || coalesce(v_old_row.category, 'General') || ' → ' || v_cat);
+    END IF;
+    IF v_size IS DISTINCT FROM coalesce(v_old_row.size, '') THEN
+        v_changes := array_append(v_changes, 'Size: ' || coalesce(NULLIF(v_old_row.size, ''), '—') || ' → ' || coalesce(NULLIF(v_size, ''), '—'));
+    END IF;
+    IF v_unit IS DISTINCT FROM coalesce(v_old_row.unit, 'Pcs') THEN
+        v_changes := array_append(v_changes, 'Unit: ' || coalesce(v_old_row.unit, 'Pcs') || ' → ' || v_unit);
+    END IF;
+    IF v_mrp IS DISTINCT FROM v_old_row.mrp THEN
+        v_changes := array_append(v_changes, 'MRP: ' || coalesce(v_old_row.mrp::text, '—') || ' → ' || coalesce(v_mrp::text, '—'));
+    END IF;
+    IF v_country IS DISTINCT FROM coalesce(v_old_row.country, 'Sri Lanka') THEN
+        v_changes := array_append(v_changes, 'Origin: ' || coalesce(v_old_row.country, 'Sri Lanka') || ' → ' || v_country);
+    END IF;
+    IF v_desc IS DISTINCT FROM coalesce(v_old_row.description, '') THEN
+        v_changes := array_append(v_changes, 'Description updated');
+    END IF;
+    IF v_img IS NOT NULL AND v_img IS DISTINCT FROM coalesce(v_old_row.image_url, '') THEN
+        v_changes := array_append(v_changes, 'Product photo updated');
+    END IF;
+
+    v_editor := coalesce(
+        NULLIF(btrim(coalesce(p_updated_by, '')), ''),
+        CASE WHEN v_web_user.id IS NOT NULL THEN coalesce(NULLIF(btrim(v_web_user.full_name), ''), NULLIF(btrim(v_web_user.username), ''), split_part(coalesce(v_web_user.email, ''), '@', 1)) ELSE NULL END,
+        'Guest'
+    );
+    v_next_history := CASE
+        WHEN coalesce(array_length(v_changes, 1), 0) > 0
+            THEN public._append_product_update_history(v_old_row.update_history, v_editor, v_changes)
+        ELSE v_old_row.update_history
+    END;
+
     UPDATE public.sl_products
     SET
         name = left(v_name, 180),
         brand = v_brand,
         category = v_cat,
-        size = left(btrim(coalesce(p_size, '')), 60),
-        unit = COALESCE(NULLIF(left(btrim(coalesce(p_unit, '')), 24), ''), 'Pcs'),
-        description = left(btrim(coalesce(p_description, '')), 500),
-        image_url = CASE
-            WHEN p_image_url IS NOT NULL AND btrim(p_image_url) <> '' THEN left(btrim(p_image_url), 600)
-            ELSE image_url
-        END,
-        mrp = CASE WHEN p_mrp IS NOT NULL AND p_mrp > 0 THEN p_mrp ELSE NULL END,
-        country = COALESCE(NULLIF(left(btrim(coalesce(p_country, '')), 60), ''), 'Sri Lanka'),
+        size = v_size,
+        unit = v_unit,
+        description = v_desc,
+        image_url = COALESCE(v_img, image_url),
+        mrp = v_mrp,
+        country = v_country,
+        update_history = v_next_history,
         updated_at = now()
     WHERE barcode = v_barcode
     RETURNING * INTO v_updated;
-
-    IF NOT FOUND THEN
-        RETURN jsonb_build_object('ok', false, 'error', 'NOT_FOUND', 'message', 'Product barcode not found in SL Product Facts.');
-    END IF;
 
     IF NOT EXISTS (SELECT 1 FROM public.sl_categories WHERE lower(btrim(name)) = lower(v_cat)) THEN
         INSERT INTO public.sl_categories (name, short_label) VALUES (v_cat, v_cat) ON CONFLICT DO NOTHING;
@@ -2211,6 +2530,8 @@ END;
 $$;
 
 -- 16. Admin Add Product RPC (Bypasses public add restrictions for authenticated Admins)
+DROP FUNCTION IF EXISTS public.admin_contribute_product(text, text, text, text, text, text, text, text, text, numeric, text, boolean);
+DROP FUNCTION IF EXISTS public.admin_contribute_product(text, text, text, text, text, text, text, text, text, numeric, text, boolean, text);
 CREATE OR REPLACE FUNCTION public.admin_contribute_product(
     p_token text,
     p_barcode text,
@@ -2223,7 +2544,8 @@ CREATE OR REPLACE FUNCTION public.admin_contribute_product(
     p_image_url text DEFAULT '',
     p_mrp numeric DEFAULT NULL,
     p_country text DEFAULT 'Sri Lanka',
-    p_verified boolean DEFAULT true
+    p_verified boolean DEFAULT true,
+    p_added_by text DEFAULT NULL
 )
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -2236,6 +2558,11 @@ DECLARE
     v_name text := regexp_replace(btrim(coalesce(p_name, '')), '\s+', ' ', 'g');
     v_cat text := COALESCE(NULLIF(left(btrim(coalesce(p_category, '')), 80), ''), 'General');
     v_brand text := left(btrim(coalesce(p_brand, '')), 100);
+    v_linked_name text := '';
+    v_linked_email text := '';
+    v_raw_first text := '';
+    v_added_by text := 'Admin';
+    v_added_by_email text := '';
     v_inserted public.sl_products;
 BEGIN
     v_admin := public._verify_admin_session(p_token, 'product_add');
@@ -2250,9 +2577,38 @@ BEGIN
         RETURN jsonb_build_object('ok', false, 'error', 'DUPLICATE', 'message', 'Barcode already exists.');
     END IF;
 
+    IF v_admin.website_user_id IS NOT NULL THEN
+        SELECT COALESCE(NULLIF(btrim(full_name), ''), NULLIF(btrim(username), ''), ''),
+               lower(btrim(coalesce(email, username, '')))
+        INTO v_linked_name, v_linked_email
+        FROM public.sl_website_users
+        WHERE id = v_admin.website_user_id;
+    ELSIF NULLIF(btrim(coalesce(v_admin.email, '')), '') IS NOT NULL THEN
+        SELECT COALESCE(NULLIF(btrim(full_name), ''), NULLIF(btrim(username), ''), ''),
+               lower(btrim(coalesce(email, username, '')))
+        INTO v_linked_name, v_linked_email
+        FROM public.sl_website_users
+        WHERE lower(email) = lower(btrim(v_admin.email))
+        LIMIT 1;
+    END IF;
+    v_added_by_email := COALESCE(
+        NULLIF(v_linked_email, ''),
+        NULLIF(lower(btrim(coalesce(v_admin.email, ''))), ''),
+        NULLIF(lower(btrim(coalesce(v_admin.username, ''))), ''),
+        ''
+    );
+    v_raw_first := COALESCE(
+        NULLIF(btrim(coalesce(p_added_by, '')), ''),
+        NULLIF(v_linked_name, ''),
+        NULLIF(btrim(coalesce(v_admin.display_name, '')), ''),
+        NULLIF(btrim(coalesce(v_admin.username, '')), ''),
+        'Admin'
+    );
+    v_added_by := COALESCE(NULLIF(left(split_part(regexp_replace(v_raw_first, '\s+', ' ', 'g'), ' ', 1), 60), ''), 'Admin');
+
     INSERT INTO public.sl_products (
         barcode, name, brand, category, size, unit,
-        description, image_url, mrp, country, source, verified
+        description, image_url, mrp, country, source, verified, added_by, added_by_email
     )
     VALUES (
         v_barcode, left(v_name, 180), v_brand, v_cat,
@@ -2263,18 +2619,172 @@ BEGIN
         CASE WHEN p_mrp IS NOT NULL AND p_mrp > 0 THEN p_mrp ELSE NULL END,
         COALESCE(NULLIF(left(btrim(coalesce(p_country, '')), 60), ''), 'Sri Lanka'),
         'admin',
-        coalesce(p_verified, true)
+        coalesce(p_verified, true),
+        v_added_by,
+        v_added_by_email
     )
     RETURNING * INTO v_inserted;
 
     IF NOT EXISTS (SELECT 1 FROM public.sl_categories WHERE lower(btrim(name)) = lower(v_cat)) THEN
-        INSERT INTO public.sl_categories (name, short_label) VALUES (v_cat, v_cat) ON CONFLICT DO NOTHING;
+        INSERT INTO public.sl_categories (name, short_label, added_by, added_by_email) VALUES (v_cat, v_cat, v_added_by, v_added_by_email) ON CONFLICT DO NOTHING;
     END IF;
     IF v_brand <> '' AND NOT EXISTS (SELECT 1 FROM public.sl_brands WHERE lower(btrim(name)) = lower(v_brand)) THEN
-        INSERT INTO public.sl_brands (name) VALUES (v_brand) ON CONFLICT DO NOTHING;
+        INSERT INTO public.sl_brands (name, added_by, added_by_email) VALUES (v_brand, v_added_by, v_added_by_email) ON CONFLICT DO NOTHING;
     END IF;
 
     RETURN jsonb_build_object('ok', true, 'inserted', true, 'product', to_jsonb(v_inserted));
+END;
+$$;
+
+-- 16b. User Profile Activity RPC (Returns own uploaded products, categories, brands & issue requests)
+CREATE OR REPLACE FUNCTION public.get_my_profile_activity(
+    p_user_token text DEFAULT NULL,
+    p_admin_token text DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+    v_uid uuid := auth.uid();
+    v_jwt_email text := lower(btrim(coalesce(auth.jwt() ->> 'email', '')));
+    v_jwt_name text := btrim(coalesce(
+        NULLIF(auth.jwt() -> 'user_metadata' ->> 'given_name', ''),
+        NULLIF(auth.jwt() -> 'user_metadata' ->> 'full_name', ''),
+        NULLIF(auth.jwt() -> 'user_metadata' ->> 'name', ''),
+        ''
+    ));
+    v_web_user public.sl_website_users;
+    v_admin public.sl_admin_users;
+    v_is_super boolean := false;
+    v_idents text[] := ARRAY[]::text[];
+    v_first_name text := '';
+    v_products jsonb := '[]'::jsonb;
+    v_categories jsonb := '[]'::jsonb;
+    v_brands jsonb := '[]'::jsonb;
+    v_requests jsonb := '[]'::jsonb;
+BEGIN
+    IF NULLIF(btrim(coalesce(p_user_token, '')), '') IS NOT NULL THEN
+        SELECT u.* INTO v_web_user
+        FROM public.sl_website_sessions s
+        JOIN public.sl_website_users u ON u.id = s.user_id
+        WHERE s.token = btrim(p_user_token)
+          AND s.expires_at > now()
+          AND u.is_active = true
+        LIMIT 1;
+    ELSIF v_uid IS NOT NULL THEN
+        SELECT * INTO v_web_user
+        FROM public.sl_website_users
+        WHERE auth_uid = v_uid OR (v_jwt_email <> '' AND lower(email) = v_jwt_email)
+        LIMIT 1;
+    END IF;
+
+    IF NULLIF(btrim(coalesce(p_admin_token, '')), '') IS NOT NULL THEN
+        BEGIN
+            v_admin := public._verify_admin_session(p_admin_token, NULL);
+            v_is_super := coalesce(v_admin.is_super_admin, false);
+        EXCEPTION WHEN OTHERS THEN
+            v_admin := NULL;
+        END;
+    END IF;
+
+    IF v_jwt_email <> '' THEN v_idents := array_append(v_idents, v_jwt_email); END IF;
+    IF v_web_user.id IS NOT NULL THEN
+        IF coalesce(v_web_user.email, '') <> '' THEN v_idents := array_append(v_idents, lower(btrim(v_web_user.email))); END IF;
+        IF coalesce(v_web_user.username, '') <> '' THEN v_idents := array_append(v_idents, lower(btrim(v_web_user.username))); END IF;
+    END IF;
+    IF v_admin.id IS NOT NULL THEN
+        IF coalesce(v_admin.email, '') <> '' THEN v_idents := array_append(v_idents, lower(btrim(v_admin.email))); END IF;
+        IF coalesce(v_admin.username, '') <> '' THEN v_idents := array_append(v_idents, lower(btrim(v_admin.username))); END IF;
+    END IF;
+
+    IF array_length(v_idents, 1) IS NULL THEN
+        RETURN jsonb_build_object('ok', false, 'message', 'Sign in required to view profile activity.');
+    END IF;
+
+    v_first_name := lower(btrim(split_part(regexp_replace(COALESCE(
+        NULLIF(v_jwt_name, ''),
+        NULLIF(btrim(coalesce(v_web_user.full_name, '')), ''),
+        NULLIF(btrim(coalesce(v_web_user.username, '')), ''),
+        NULLIF(btrim(coalesce(v_admin.display_name, '')), ''),
+        ''
+    ), '\s+', ' ', 'g'), ' ', 1)));
+
+    SELECT coalesce(jsonb_agg(to_jsonb(p.*) ORDER BY p.created_at DESC), '[]'::jsonb)
+    INTO v_products
+    FROM public.sl_products p
+    WHERE (NULLIF(btrim(p.added_by_email), '') IS NOT NULL AND lower(btrim(p.added_by_email)) = ANY(v_idents))
+       OR (
+           btrim(coalesce(p.added_by_email, '')) = ''
+           AND v_first_name <> ''
+           AND lower(btrim(p.added_by)) = v_first_name
+       );
+
+    SELECT coalesce(jsonb_agg(jsonb_build_object(
+        'name', c.name,
+        'short_label', c.short_label,
+        'added_by', c.added_by,
+        'created_at', c.created_at,
+        'product_count', (SELECT count(*)::integer FROM public.sl_products sp WHERE lower(btrim(sp.category)) = lower(btrim(c.name)))
+    ) ORDER BY c.name ASC), '[]'::jsonb)
+    INTO v_categories
+    FROM public.sl_categories c
+    WHERE (NULLIF(btrim(c.added_by_email), '') IS NOT NULL AND lower(btrim(c.added_by_email)) = ANY(v_idents))
+       OR (btrim(coalesce(c.added_by_email, '')) = '' AND v_first_name <> '' AND lower(btrim(c.added_by)) = v_first_name)
+       OR EXISTS (
+           SELECT 1 FROM public.sl_products p
+           WHERE lower(btrim(p.category)) = lower(btrim(c.name))
+             AND (
+                 (NULLIF(btrim(p.added_by_email), '') IS NOT NULL AND lower(btrim(p.added_by_email)) = ANY(v_idents))
+                 OR (btrim(coalesce(p.added_by_email, '')) = '' AND v_first_name <> '' AND lower(btrim(p.added_by)) = v_first_name)
+             )
+       );
+
+    SELECT coalesce(jsonb_agg(jsonb_build_object(
+        'name', b.name,
+        'logo_url', b.logo_url,
+        'added_by', b.added_by,
+        'created_at', b.created_at,
+        'product_count', (SELECT count(*)::integer FROM public.sl_products sp WHERE lower(btrim(sp.brand)) = lower(btrim(b.name)))
+    ) ORDER BY b.name ASC), '[]'::jsonb)
+    INTO v_brands
+    FROM public.sl_brands b
+    WHERE (NULLIF(btrim(b.added_by_email), '') IS NOT NULL AND lower(btrim(b.added_by_email)) = ANY(v_idents))
+       OR (btrim(coalesce(b.added_by_email, '')) = '' AND v_first_name <> '' AND lower(btrim(b.added_by)) = v_first_name)
+       OR EXISTS (
+           SELECT 1 FROM public.sl_products p
+           WHERE lower(btrim(p.brand)) = lower(btrim(b.name))
+             AND (
+                 (NULLIF(btrim(p.added_by_email), '') IS NOT NULL AND lower(btrim(p.added_by_email)) = ANY(v_idents))
+                 OR (btrim(coalesce(p.added_by_email, '')) = '' AND v_first_name <> '' AND lower(btrim(p.added_by)) = v_first_name)
+             )
+       );
+
+    SELECT coalesce(jsonb_agg(jsonb_build_object(
+        'id', r.id,
+        'barcode', r.barcode,
+        'product_name', coalesce(p.name, ''),
+        'image_url', coalesce(p.image_url, ''),
+        'reason', r.reason,
+        'suggested_name', r.suggested_name,
+        'notes', r.notes,
+        'reported_by', r.reported_by,
+        'status', r.status,
+        'created_at', r.created_at
+    ) ORDER BY r.created_at DESC), '[]'::jsonb)
+    INTO v_requests
+    FROM public.sl_product_reports r
+    LEFT JOIN public.sl_products p ON p.barcode = r.barcode
+    WHERE lower(btrim(r.reported_by)) = ANY(v_idents);
+
+    RETURN jsonb_build_object(
+        'ok', true,
+        'products', v_products,
+        'categories', v_categories,
+        'brands', v_brands,
+        'requests', v_requests
+    );
 END;
 $$;
 
@@ -2309,6 +2819,74 @@ GRANT EXECUTE ON FUNCTION public.public_update_brand(text, text, text, text) TO 
 GRANT EXECUTE ON FUNCTION public.admin_delete_brand(text, text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_list_reports(text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_update_report_status(text, uuid, text) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.contribute_sl_product(text, text, text, text, text, text, text, text, numeric, text, text, text) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.update_sl_product(text, text, text, text, text, text, text, text, numeric, text, text) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.admin_contribute_product(text, text, text, text, text, text, text, text, text, numeric, text, boolean) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.contribute_sl_product(text, text, text, text, text, text, text, text, numeric, text, text, text, text) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.update_sl_product(text, text, text, text, text, text, text, text, numeric, text, text, text) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_contribute_product(text, text, text, text, text, text, text, text, text, numeric, text, boolean, text) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.get_my_profile_activity(text, text) TO anon, authenticated;
+
+-- 17b. Ensure Product & Festival Image Bucket supports GIF, SVG, WebP, PNG, JPG up to 5 MB
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES (
+    'product-images',
+    'product-images',
+    true,
+    5242880,
+    ARRAY['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/svg+xml']
+)
+ON CONFLICT (id) DO UPDATE
+SET public = true,
+    file_size_limit = 5242880,
+    allowed_mime_types = ARRAY['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/svg+xml'];
+
+-- 18. Public Storage Bucket for MP3 Sound & Music Clips (5 MB max per file)
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES (
+    'site-audio',
+    'site-audio',
+    true,
+    5242880,
+    ARRAY['audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/wave', 'audio/x-wav', 'audio/ogg', 'audio/webm', 'audio/mp4', 'audio/aac', 'audio/x-m4a']
+)
+ON CONFLICT (id) DO UPDATE
+SET public = true,
+    file_size_limit = 5242880,
+    allowed_mime_types = ARRAY['audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/wave', 'audio/x-wav', 'audio/ogg', 'audio/webm', 'audio/mp4', 'audio/aac', 'audio/x-m4a'];
+
+DROP POLICY IF EXISTS "sl_audio_public_read" ON storage.objects;
+CREATE POLICY "sl_audio_public_read"
+    ON storage.objects
+    FOR SELECT
+    TO anon, authenticated
+    USING (bucket_id = 'site-audio');
+
+DROP POLICY IF EXISTS "sl_audio_public_insert" ON storage.objects;
+CREATE POLICY "sl_audio_public_insert"
+    ON storage.objects
+    FOR INSERT
+    TO anon, authenticated
+    WITH CHECK (bucket_id = 'site-audio');
+
+-- 19. Enable Supabase Realtime Live Sync (sl_products, sl_categories, sl_brands, sl_site_config)
+DO $$
+DECLARE
+    t text;
+BEGIN
+    FOREACH t IN ARRAY ARRAY['sl_products', 'sl_categories', 'sl_brands', 'sl_site_config']
+    LOOP
+        IF EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = t)
+           AND NOT EXISTS (
+               SELECT 1 FROM pg_publication_tables
+               WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = t
+           ) THEN
+            EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I', t);
+        END IF;
+    END LOOP;
+    IF EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'sl_categories') THEN
+        ALTER TABLE public.sl_categories REPLICA IDENTITY FULL;
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'sl_brands') THEN
+        ALTER TABLE public.sl_brands REPLICA IDENTITY FULL;
+    END IF;
+EXCEPTION WHEN OTHERS THEN
+    NULL;
+END $$;

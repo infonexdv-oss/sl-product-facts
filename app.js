@@ -28,6 +28,8 @@
         brand_add_audience: 'all', // 'all' | 'logged_in' | 'guest_only' | 'admin_only'
         allow_brand_edit: true,
         brand_edit_audience: 'admin_only', // 'all' | 'logged_in' | 'guest_only' | 'admin_only'
+        allow_excel_export: true,
+        excel_export_audience: 'all', // 'all' | 'logged_in' | 'guest_only' | 'admin_only'
         require_login_for_report: false,
         site_name: 'SL Product Facts',
         brand_badge: '1-Way API',
@@ -69,6 +71,7 @@
             delay_ms: 450,
             open_in_new_tab: true
         },
+        popup_ads_enabled: true,
         popup_ads: null,
         festival_themes: {
             enabled: false,
@@ -155,14 +158,13 @@
     };
 
     const ADMIN_SERVICES_META = [
-        { key: 'admin_panel_access', group: 'tabs', label: 'Secret Admin Panel', desc: 'Allow unlocking the Admin Panel' },
-        { key: 'tab_overview', group: 'tabs', label: 'Tab: Overview', desc: 'Show Overview tab in Admin Panel' },
-        { key: 'tab_taxonomy', group: 'tabs', label: 'Tab: Categories & Brands', desc: 'Show Categories & Brands tab in Admin Panel' },
+        { key: 'admin_panel_access', group: 'tabs', label: 'Manage Console Access', desc: 'Allow opening Admin Console on Gmail sign-in' },
+        { key: 'tab_overview', group: 'tabs', label: 'Tab: Overview', desc: 'Show Overview tab in Admin Console' },
+        { key: 'tab_taxonomy', group: 'tabs', label: 'Tab: Categories & Brands', desc: 'Show Categories & Brands tab in Admin Console' },
         { key: 'tab_products', group: 'tabs', label: 'Tab: Products & Reports', desc: 'Show Products & Community Reports tab' },
         { key: 'tab_popup_ad', group: 'tabs', label: 'Tab: Popup Ad', desc: 'Show & configure startup Popup Ads tab' },
         { key: 'tab_festival_themes', group: 'tabs', label: 'Tab: Festival Themes', desc: 'Show & manage Festival Themes tab' },
         { key: 'tab_sound_effects', group: 'tabs', label: 'Tab: Sound & Music', desc: 'Show & manage Sound & Music effects tab' },
-        { key: 'tab_security', group: 'tabs', label: 'Tab: Security & Logins', desc: 'Show Security & own password tab' },
         { key: 'product_add', group: 'actions', label: 'Add Products', desc: 'Add products bypassing public locks' },
         { key: 'product_edit', group: 'actions', label: 'Edit Products', desc: 'Modify product metadata & images' },
         { key: 'product_edit_barcode', group: 'actions', label: 'Edit Barcode', desc: 'Unlock & rename product barcodes' },
@@ -174,6 +176,7 @@
         { key: 'brand_add', group: 'actions', label: 'Add Brands', desc: 'Register new brands inline or in directory' },
         { key: 'brand_edit', group: 'actions', label: 'Edit Brands & Logos', desc: 'Rename brands & upload/remove logos' },
         { key: 'brand_delete', group: 'actions', label: 'Delete Brands', desc: 'Remove unused brands' },
+        { key: 'excel_export', group: 'actions', label: 'Download Rupix Excel', desc: 'Export all products to Rupix Pro Excel template' },
         { key: 'reports_manage', group: 'actions', label: 'Manage Reports', desc: 'Review & resolve issue reports' }
     ];
 
@@ -3406,6 +3409,97 @@
         }
     };
 
+    function computeGs1CheckDigit(digitsWithoutCheck) {
+        const str = String(digitsWithoutCheck || '').trim();
+        let sum = 0;
+        for (let i = str.length - 1, pos = 0; i >= 0; i--, pos++) {
+            const d = str.charCodeAt(i) - 48;
+            sum += (pos % 2 === 0) ? d * 3 : d;
+        }
+        return (10 - (sum % 10)) % 10;
+    }
+
+    function buildRandomSL479Ean13() {
+        let rand9 = '';
+        if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+            const buf = new Uint32Array(1);
+            window.crypto.getRandomValues(buf);
+            // 100000000..999999999 ensures non-zero company/item block after 479
+            const n = 100000000 + (buf[0] % 900000000);
+            rand9 = String(n);
+        } else {
+            const n = 100000000 + Math.floor(Math.random() * 900000000);
+            rand9 = String(n);
+        }
+        const base12 = `479${rand9}`;
+        const checkDigit = computeGs1CheckDigit(base12);
+        return `${base12}${checkDigit}`;
+    }
+
+    window.generateSL479Barcode = async function generateSL479Barcode() {
+        const btn = document.getElementById('f-generate-sl-btn');
+        const input = document.getElementById('f-barcode');
+        const box = document.getElementById('f-barcode-status');
+        if (!input) return;
+
+        const origHtml = btn ? btn.innerHTML : '';
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = 'Generating...';
+        }
+        if (box) {
+            box.className = 'barcode-status-box';
+            box.textContent = 'Generating unique SL (479) EAN-13 barcode...';
+        }
+
+        try {
+            const cfg = getConfig();
+            let chosen = '';
+            for (let attempt = 0; attempt < 8; attempt++) {
+                const candidate = buildRandomSL479Ean13();
+                const inLocal = (Array.isArray(state.products) ? state.products : []).some(
+                    (p) => p && String(p.barcode || '').trim() === candidate
+                );
+                if (inLocal) continue;
+
+                if (cfg.isConfigured) {
+                    const { data } = await supaFetch(
+                        `/rest/v1/sl_products?barcode=eq.${encodeURIComponent(candidate)}&select=barcode&limit=1`
+                    );
+                    if (Array.isArray(data) && data.length > 0) continue;
+                }
+                chosen = candidate;
+                break;
+            }
+
+            if (!chosen) {
+                throw new Error('Could not find a unique barcode right now. Please try again.');
+            }
+
+            clearTimeout(state.barcodeCheckTimer);
+            input.value = chosen;
+            await window.checkBarcodeAvailability(chosen);
+            saveAddProductDraft(false);
+            playEventAudio('copy_action');
+            showToast(`Generated SL 479 barcode: ${chosen}`);
+            const nameInp = document.getElementById('f-name');
+            if (nameInp && !nameInp.disabled && !String(nameInp.value || '').trim()) {
+                nameInp.focus();
+            }
+        } catch (err) {
+            if (box) {
+                box.className = 'barcode-status-box err';
+                box.textContent = `Barcode generation failed: ${err.message}`;
+            }
+            showToast(`Barcode generation failed: ${err.message}`, 'error');
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = origHtml;
+            }
+        }
+    };
+
     function updatePhotoButtons(mode, { hasImage, canUndo }) {
         const prefix = mode === 'edit' ? 'e' : 'f';
         const aiBtn = document.getElementById(`${prefix}-ai-bg-btn`);
@@ -6010,14 +6104,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         const adm = state.adminSession && state.adminSession.admin;
         if (!adm) return false;
         if (adm.is_super_admin) return true;
-        const workspaceKeys = [
-            'tab_overview', 'tab_taxonomy', 'tab_products',
-            'tab_popup_ad', 'tab_festival_themes', 'tab_sound_effects', 'tab_security',
-            'category_add', 'category_edit', 'category_delete',
-            'brand_add', 'brand_edit', 'brand_delete',
-            'reports_manage', 'admin_panel_access'
-        ];
-        return workspaceKeys.some((k) => hasAdminService(k));
+        return getVisibleAdminTabs().length > 0;
     }
 
     function evaluateAccessRule({ adminPermKey, enabled, audience, actionLabel, actionVerb }) {
@@ -6113,6 +6200,272 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             actionVerb: 'edit brands & logos'
         });
     }
+
+    function canUserExportExcel() {
+        const cfg = state.siteConfig || DEFAULT_SITE_CONFIG;
+        return evaluateAccessRule({
+            adminPermKey: 'excel_export',
+            enabled: cfg.allow_excel_export !== false,
+            audience: cfg.excel_export_audience || 'all',
+            actionLabel: 'Rupix Pro Excel download',
+            actionVerb: 'download the Rupix Pro product Excel file'
+        });
+    }
+
+    let xlsxScriptLoadPromise = null;
+    function ensureXlsxStyleLibrary() {
+        if (typeof window.XLSX !== 'undefined') return Promise.resolve(window.XLSX);
+        if (xlsxScriptLoadPromise) return xlsxScriptLoadPromise;
+        xlsxScriptLoadPromise = new Promise((resolve) => {
+            const s = document.createElement('script');
+            s.src = 'https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js';
+            s.async = true;
+            s.onload = () => resolve(typeof window.XLSX !== 'undefined' ? window.XLSX : null);
+            s.onerror = () => resolve(null);
+            document.head.appendChild(s);
+        });
+        return xlsxScriptLoadPromise;
+    }
+
+    async function fetchAllProductsForExcelExport() {
+        const cfg = getConfig();
+        if (!cfg.isConfigured) {
+            throw new Error('Registry configuration is currently unavailable.');
+        }
+        const batchSize = 1000;
+        let offset = 0;
+        const collected = [];
+        const selectCols = 'barcode,name,category,brand,unit,mrp,created_at';
+        while (true) {
+            const { data } = await supaFetch(
+                `/rest/v1/sl_products?select=${selectCols}&order=created_at.asc,barcode.asc&limit=${batchSize}&offset=${offset}`,
+                { method: 'GET', useAnon: true }
+            );
+            const rows = Array.isArray(data) ? data : [];
+            collected.push(...rows);
+            if (rows.length < batchSize) break;
+            offset += batchSize;
+            if (offset >= 100000) break;
+        }
+        return dedupeProductsByBarcode(collected);
+    }
+
+    let excelExportInFlight = false;
+    window.downloadRupixExcelTemplate = async function downloadRupixExcelTemplate() {
+        if (excelExportInFlight) return;
+        const perm = canUserExportExcel();
+        if (!perm.allowed) {
+            if (perm.reason === 'login_required') {
+                showToast('Please sign in to download the Rupix Pro Excel product file.', 'warn');
+                window.openAuthModal('login');
+            } else {
+                showToast(perm.message, 'warn');
+            }
+            return;
+        }
+
+        const btnIds = ['catalog-export-excel-btn', 'admin-export-excel-btn'];
+        const prevBtnState = btnIds.map((id) => {
+            const el = document.getElementById(id);
+            return el ? { el, html: el.innerHTML, disabled: el.disabled } : null;
+        }).filter(Boolean);
+
+        excelExportInFlight = true;
+        prevBtnState.forEach(({ el }) => {
+            el.disabled = true;
+            el.innerHTML = '<span>Exporting...</span>';
+        });
+
+        try {
+            const allProducts = await fetchAllProductsForExcelExport();
+            if (!allProducts.length) {
+                showToast('No products found in the database to export.', 'warn');
+                return;
+            }
+
+            const headers = [
+                'Barcode / SKU',
+                'Product Name',
+                'Category',
+                'Brand',
+                'Type',
+                'Unit',
+                'Stock Quantity',
+                'Purchase Cost (Rs.)',
+                'Sale Price (Rs.)',
+                'Market Price (Rs.)',
+                'Low Stock Limit',
+                'Expiry Date (YYYY-MM-DD)',
+                'Batch No',
+                'Supplier',
+                'Shelf Location'
+            ];
+
+            const productRows = allProducts.map((p) => {
+                const bc = String(p.barcode || '').trim();
+                const name = String(p.name || '').trim();
+                const category = String(p.category || 'General').trim() || 'General';
+                const brand = String(p.brand || '').trim();
+                const unit = String(p.unit || 'Pcs').trim() || 'Pcs';
+                const mrpNum = (p.mrp !== null && p.mrp !== undefined && Number(p.mrp) > 0) ? Number(p.mrp) : 0;
+                return [
+                    bc,
+                    name,
+                    category,
+                    brand,
+                    'Product',
+                    unit,
+                    0,
+                    '',
+                    mrpNum > 0 ? mrpNum : 0,
+                    mrpNum > 0 ? mrpNum : '',
+                    '',
+                    '',
+                    '',
+                    '',
+                    ''
+                ];
+            });
+
+            const sheetRows = [headers, ...productRows];
+            const dateTag = new Date().toISOString().slice(0, 10);
+            const xlsxFilename = `RUPIX_PRO_SL_Products_${dateTag}.xlsx`;
+
+            const XLSXLib = await ensureXlsxStyleLibrary();
+            if (XLSXLib && XLSXLib.utils && typeof XLSXLib.writeFile === 'function') {
+                const ws = XLSXLib.utils.aoa_to_sheet(sheetRows);
+
+                const headerColStyles = [
+                    { col: 0, color: 'D9E1F2' }, // Barcode / SKU
+                    { col: 1, color: 'E2EFDA' }, // Product Name
+                    { col: 2, color: 'EDEDF8' }, // Category
+                    { col: 3, color: 'FCE4D6' }, // Brand
+                    { col: 4, color: 'F2F2F2' }, // Type
+                    { col: 5, color: 'DDEBF7' }, // Unit
+                    { col: 6, color: 'FFF2CC' }, // Stock Quantity
+                    { col: 7, color: 'FCE4D6' }, // Purchase Cost (Rs.)
+                    { col: 8, color: 'C6EFCE' }, // Sale Price (Rs.)
+                    { col: 9, color: 'FFF2CC' }, // Market Price (Rs.)
+                    { col: 10, color: 'F8CBAD' }, // Low Stock Limit
+                    { col: 11, color: 'FCE4D6' }, // Expiry Date (YYYY-MM-DD)
+                    { col: 12, color: 'E7E6E6' }, // Batch No
+                    { col: 13, color: 'E2EFDA' }, // Supplier
+                    { col: 14, color: 'EDEDF8' }  // Shelf Location
+                ];
+
+                headerColStyles.forEach((cfgCol) => {
+                    const cellRef = XLSXLib.utils.encode_cell({ r: 0, c: cfgCol.col });
+                    if (ws[cellRef]) {
+                        ws[cellRef].s = {
+                            fill: { fgColor: { rgb: cfgCol.color } },
+                            font: { bold: true, name: 'Calibri', sz: 11, color: { rgb: '1E293B' } },
+                            alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
+                            border: {
+                                top: { style: 'thin', color: { rgb: 'CBD5E1' } },
+                                bottom: { style: 'medium', color: { rgb: '64748B' } },
+                                left: { style: 'thin', color: { rgb: 'CBD5E1' } },
+                                right: { style: 'thin', color: { rgb: 'CBD5E1' } }
+                            }
+                        };
+                    }
+                });
+
+                // Force Barcode / SKU column cells (Col A, rows 1..N) to plain text so Excel never converts EAN-13 to scientific notation
+                for (let r = 1; r <= productRows.length; r++) {
+                    const ref = XLSXLib.utils.encode_cell({ r, c: 0 });
+                    if (ws[ref]) {
+                        ws[ref].t = 's';
+                        ws[ref].v = String(ws[ref].v ?? '');
+                        ws[ref].z = '@';
+                    }
+                }
+
+                ws['!cols'] = [
+                    { wch: 18 }, // Barcode / SKU
+                    { wch: 36 }, // Product Name
+                    { wch: 20 }, // Category
+                    { wch: 18 }, // Brand
+                    { wch: 12 }, // Type
+                    { wch: 10 }, // Unit
+                    { wch: 15 }, // Stock Quantity
+                    { wch: 18 }, // Purchase Cost (Rs.)
+                    { wch: 16 }, // Sale Price (Rs.)
+                    { wch: 18 }, // Market Price (Rs.)
+                    { wch: 16 }, // Low Stock Limit
+                    { wch: 22 }, // Expiry Date (YYYY-MM-DD)
+                    { wch: 14 }, // Batch No
+                    { wch: 22 }, // Supplier
+                    { wch: 16 }  // Shelf Location
+                ];
+
+                const wb = XLSXLib.utils.book_new();
+                XLSXLib.utils.book_append_sheet(wb, ws, 'Inventory Registry');
+
+                const guideRows = [
+                    ['RUPIX PRO - BULK PRODUCT UPLOAD INSTRUCTIONS & GUIDE', ''],
+                    ['', ''],
+                    ['Column Name', 'Instructions, Rules & Tips'],
+                    ['Barcode / SKU', "Type the product's barcode if it has one (e.g. 479... on package). If left EMPTY, Rupix Pro automatically creates a unique barcode/SKU."],
+                    ['Product Name', 'REQUIRED. The display name of the product or service.'],
+                    ['Category', 'Category name (e.g. Grocery, Meat & Poultry, Beverages). New categories are auto-registered in the system.'],
+                    ['Brand', 'Brand name (e.g. Keells, Munchee, Maliban, Anchor). New brands are auto-registered in the Brand Registry.'],
+                    ['Type', "Enter 'Product' for physical stock goods, or 'Service' for service items."],
+                    ['Unit', 'Measurement unit (e.g. Pcs, Kg, g, L, ml, Packet, Bottle, Box). Default is Pcs.'],
+                    ['Stock Quantity', 'Current quantity in stock. For services, enter 0.'],
+                    ['Purchase Cost (Rs.)', 'Cost price you bought the product for. Used for Profit & Loss, valuation, and margin calculations.'],
+                    ['Sale Price (Rs.)', 'REQUIRED. The selling price charged to customer at POS / Checkout.'],
+                    ['Market Price (Rs.)', 'Optional MRP / Tag price. If higher than sale price, POS shows discount.'],
+                    ['Low Stock Limit', 'Optional alert threshold. When stock falls to or below this, alerts trigger (default: 5).'],
+                    ['Expiry Date (YYYY-MM-DD)', 'Optional expiry date in YYYY-MM-DD format (e.g. 2027-12-31). For non-perishable goods, leave blank.'],
+                    ['Batch No', 'Optional lot / batch tracking number for inventory tracking.'],
+                    ['Supplier', 'Optional vendor, distributor or supplier company name. Auto-registered into Clients & Suppliers registry.'],
+                    ['Shelf Location', 'Optional aisle / shelf / rack identifier for store staff.']
+                ];
+                const guideWs = XLSXLib.utils.aoa_to_sheet(guideRows);
+                guideWs['!cols'] = [{ wch: 24 }, { wch: 80 }];
+                if (guideWs['A1']) {
+                    guideWs['A1'].s = { font: { bold: true, sz: 13, color: { rgb: '4F46E5' } } };
+                }
+                if (guideWs['A3'] && guideWs['B3']) {
+                    const headerStyle = {
+                        fill: { fgColor: { rgb: '4F46E5' } },
+                        font: { bold: true, color: { rgb: 'FFFFFF' } },
+                        alignment: { horizontal: 'left' }
+                    };
+                    guideWs['A3'].s = headerStyle;
+                    guideWs['B3'].s = headerStyle;
+                }
+                XLSXLib.utils.book_append_sheet(wb, guideWs, 'Instructions & Guide');
+
+                XLSXLib.writeFile(wb, xlsxFilename);
+                playEventAudio('copy_action');
+                showToast(`Downloaded ${allProducts.length} products in Rupix Pro Excel template!`);
+            } else {
+                const csvContent = sheetRows
+                    .map((row) => row.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','))
+                    .join('\r\n');
+                const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `RUPIX_PRO_SL_Products_${dateTag}.csv`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) {} }, 1000);
+                playEventAudio('copy_action');
+                showToast(`Downloaded ${allProducts.length} products (CSV fallback)!`, 'warn');
+            }
+        } catch (err) {
+            showToast(`Excel export failed: ${err.message}`, 'error');
+        } finally {
+            excelExportInFlight = false;
+            prevBtnState.forEach(({ el, html, disabled }) => {
+                el.disabled = disabled;
+                el.innerHTML = html;
+            });
+        }
+    };
 
     let pendingConfirmResolver = null;
     function showCustomConfirm({ title = 'Confirm Action', message = 'Are you sure?', confirmText = 'Confirm', danger = true } = {}) {
@@ -6354,7 +6707,9 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                     await syncGoogleUserAndAdminAccess(userObj);
                     const name = userObj?.user_metadata?.full_name || userObj?.email || 'User';
                     playEventAudio('auth_signin');
-                    showToast(`Signed in as ${name}`);
+                    showToast(state.adminSession?.admin
+                        ? `Signed in as ${name} — Admin access unlocked!`
+                        : `Signed in as ${name}`);
                 }
             } catch (e) {
                 showToast('Could not verify Google account session.', 'error');
@@ -7744,11 +8099,10 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
     }
 
     function openSecretAdminGate() {
-        if (state.adminSession?.session_type === 'panel' || hasAdminService('admin_panel_access')) {
-            if (state.adminSession?.session_type === 'panel') {
-                openAdminPanelModal();
-                return;
-            }
+        const adm = state.adminSession?.admin;
+        if (state.adminSession?.token && (adm?.is_super_admin || hasAdminService('admin_panel_access') || getVisibleAdminTabs().length > 0)) {
+            openAdminPanelModal();
+            return;
         }
         const errEl = document.getElementById('panel-gate-error');
         if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
@@ -8179,6 +8533,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
     }
 
     function schedulePopupAdOnLoad() {
+        if (state.siteConfig?.popup_ads_enabled === false) return;
         const queue = getSortedPopupAds(state.siteConfig, { onlyEnabled: true });
         if (!queue.length || state.popupAdShownThisLoad) return;
         if (state.popupAdTimer) {
@@ -8282,6 +8637,18 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         document.querySelectorAll('button[onclick*="toggleNewBrandInput(true"]').forEach((b) => {
             b.style.display = canAddBrand ? 'inline-flex' : 'none';
         });
+
+        const exportPerm = canUserExportExcel();
+        const showExportBtn = exportPerm.allowed || exportPerm.reason === 'login_required';
+        ['catalog-export-excel-btn', 'admin-export-excel-btn'].forEach((id) => {
+            const btn = document.getElementById(id);
+            if (!btn) return;
+            btn.style.display = showExportBtn ? 'inline-flex' : 'none';
+            btn.title = exportPerm.reason === 'login_required'
+                ? 'Sign in to download Rupix Pro Excel template'
+                : 'Download all database products in Rupix Pro Excel upload template (.xlsx)';
+        });
+
         updateDirectoryActionButtons();
     }
 
@@ -8356,17 +8723,19 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
     function getVisibleAdminTabs() {
         const adm = state.adminSession?.admin || {};
         const isSuper = Boolean(adm.is_super_admin);
+        const canTaxTab = hasAdminService('tab_taxonomy') || hasAdminService('category_edit') || hasAdminService('category_delete') || hasAdminService('brand_edit') || hasAdminService('brand_delete');
+        const canProdTab = hasAdminService('tab_products') || hasAdminService('reports_manage') || hasAdminService('product_verify') || hasAdminService('product_delete');
         const allTabs = [
             { key: 'overview', label: 'Overview', show: isSuper || hasAdminService('tab_overview') },
             { key: 'access', label: 'Access Rules', show: isSuper },
-            { key: 'taxonomy', label: 'Categories & Brands', show: isSuper || hasAdminService('tab_taxonomy') },
-            { key: 'products', label: 'Products & Reports', show: isSuper || hasAdminService('tab_products') },
+            { key: 'taxonomy', label: 'Categories & Brands', show: isSuper || canTaxTab },
+            { key: 'products', label: 'Products & Reports', show: isSuper || canProdTab },
             { key: 'customizer', label: 'Site Customizer', show: isSuper },
             { key: 'popup_ad', label: 'Popup Ad', show: isSuper || hasAdminService('tab_popup_ad') },
             { key: 'festival_themes', label: 'Festival Themes', show: isSuper || hasAdminService('tab_festival_themes') },
             { key: 'sound_effects', label: 'Sound & Music', show: isSuper || hasAdminService('tab_sound_effects') },
             { key: 'admins', label: 'Admin Users', show: isSuper },
-            { key: 'security', label: 'Security & Logins', show: isSuper || (adm.has_password !== false && hasAdminService('tab_security')) }
+            { key: 'security', label: 'Super Admin Login', show: isSuper }
         ];
         return allTabs.filter((t) => t.show);
     }
@@ -8499,20 +8868,30 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                             </div>
                             <button type="button" class="btn btn-ghost btn-compact" onclick="switchAdminPanelTab('access')">Configure</button>
                         </div>
-                        ${state.adminSession?.admin?.is_super_admin ? (() => {
+                        <div class="admin-row-card">
+                            <div class="admin-row-main">
+                                <div class="admin-row-title">Rupix Pro Excel Download <span class="badge ${c.allow_excel_export !== false ? 'badge-verified' : 'badge-source'}">${c.allow_excel_export !== false ? 'ON' : 'OFF'}</span></div>
+                                <div class="admin-row-sub">Enabled for: <strong>${escapeHtml(audLabel(c.excel_export_audience || 'all'))}</strong></div>
+                            </div>
+                            <button type="button" class="btn btn-ghost btn-compact" onclick="switchAdminPanelTab('access')">Configure</button>
+                        </div>
+                        ${(state.adminSession?.admin?.is_super_admin || hasAdminService('tab_popup_ad')) ? (() => {
+                            const masterOn = c.popup_ads_enabled !== false;
                             const allAds = getSortedPopupAds(c);
                             const activeAds = allAds.filter((item) => item.enabled && isPopupAdRenderable(item));
                             const firstActive = activeAds[0] || allAds[0];
+                            const badgeCls = (masterOn && activeAds.length) ? 'badge-verified' : 'badge-source';
+                            const badgeTxt = !masterOn ? 'MASTER OFF' : (activeAds.length ? `${activeAds.length} ACTIVE` : 'OFF');
                             return `
                             <div class="admin-row-card">
                                 <div class="admin-row-main">
-                                    <div class="admin-row-title">Startup Popup Ads Queue <span class="badge ${activeAds.length ? 'badge-verified' : 'badge-source'}">${activeAds.length ? `${activeAds.length} ACTIVE` : 'OFF'}</span></div>
-                                    <div class="admin-row-sub">${allAds.length ? `${allAds.length} ad(s) configured (Order 1→${allAds.length}) • First: ${escapeHtml(firstActive?.title || (firstActive?.image_url ? 'Image Ad' : 'Configured Ad'))}` : 'No popup ads configured yet'}</div>
+                                    <div class="admin-row-title">Startup Popup Ads Queue <span class="badge ${badgeCls}">${badgeTxt}</span></div>
+                                    <div class="admin-row-sub">${allAds.length ? `${allAds.length} ad(s) configured (Order 1→${allAds.length}) • ${activeAds.length} enabled • First: ${escapeHtml(firstActive?.title || (firstActive?.image_url ? 'Image Ad' : 'Configured Ad'))}` : 'No popup ads configured yet'}</div>
                                 </div>
                                 <button type="button" class="btn btn-ghost btn-compact" onclick="switchAdminPanelTab('popup_ad')">Configure</button>
                             </div>`;
-                        })() + `
-                            ${(() => {
+                        })() : ''}
+                        ${(state.adminSession?.admin?.is_super_admin || hasAdminService('tab_festival_themes')) ? (() => {
                                 const ft = c.festival_themes || {};
                                 const builtInCount = (ft.active_themes || []).length;
                                 const customOn = Boolean(ft.custom_enabled && (ft.custom_images || []).length);
@@ -8527,7 +8906,8 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                                     </div>
                                     <button type="button" class="btn btn-ghost btn-compact" onclick="switchAdminPanelTab('festival_themes')">Configure</button>
                                 </div>`;
-                            })()}
+                            })() : ''}
+                        ${(state.adminSession?.admin?.is_super_admin || hasAdminService('tab_sound_effects')) ? `
                             <div class="admin-row-card">
                                 <div class="admin-row-main">
                                     <div class="admin-row-title">Sound &amp; Music Clips <span class="badge ${c.audio_effects?.enabled !== false ? 'badge-verified' : 'badge-source'}">${c.audio_effects?.enabled !== false ? 'ON' : 'OFF'}</span></div>
@@ -8560,9 +8940,12 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                         <h3>Product Add &amp; Edit Access Rules</h3>
                         <p>Control whether visitors can add or edit products, and choose who gets access.</p>
                     </div>
+                    <div class="admin-head-actions">
+                        <button type="button" class="btn btn-primary btn-compact" id="save-access-btn" onclick="document.getElementById('admin-access-form')?.requestSubmit()">Save Access Rules</button>
+                    </div>
                 </div>
 
-                <form onsubmit="saveAdminAccessRules(event)" class="admin-list-stack">
+                <form id="admin-access-form" onsubmit="saveAdminAccessRules(event)" class="admin-list-stack">
                     <div class="admin-card-box">
                         <h4>1. Product Add Controls</h4>
                         <label class="admin-switch-row" for="cfg-allow-add" style="margin-bottom:12px;">
@@ -8734,8 +9117,27 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                         </div>
                     </div>
 
-                    <div style="display:flex; justify-content:flex-end;">
-                        <button type="submit" class="btn btn-primary" id="save-access-btn">Save Access Rules</button>
+                    <div class="admin-card-box">
+                        <h4>7. Rupix Pro Excel Template Download</h4>
+                        <label class="admin-switch-row" for="cfg-allow-excel-export" style="margin-bottom:12px;">
+                            <span>
+                                <strong>Enable Product Excel Download</strong>
+                                <small>Allow downloading all database products auto-filled in the Rupix Pro upload template (.xlsx)</small>
+                            </span>
+                            <span class="sl-switch">
+                                <input type="checkbox" id="cfg-allow-excel-export" ${c.allow_excel_export !== false ? 'checked' : ''} />
+                                <span class="sl-switch-slider"></span>
+                            </span>
+                        </label>
+                        <div class="form-group">
+                            <label for="cfg-excel-export-audience">Who can Download the Product Excel File?</label>
+                            <select id="cfg-excel-export-audience" class="form-control">
+                                <option value="all" ${(c.excel_export_audience || 'all') === 'all' ? 'selected' : ''}>Both (Login Users + New / Unlogged Users)</option>
+                                <option value="logged_in" ${c.excel_export_audience === 'logged_in' ? 'selected' : ''}>Logged-in Users Only</option>
+                                <option value="guest_only" ${c.excel_export_audience === 'guest_only' ? 'selected' : ''}>New / Unlogged Users Only (Guests)</option>
+                                <option value="admin_only" ${c.excel_export_audience === 'admin_only' ? 'selected' : ''}>Admin Users Only</option>
+                            </select>
+                        </div>
                     </div>
                 </form>
             </div>
@@ -8763,7 +9165,9 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                 brand_edit_audience: document.getElementById('cfg-brand-edit-audience')?.value || 'admin_only',
                 require_login_for_report: Boolean(document.getElementById('cfg-login-report')?.checked),
                 show_added_info: Boolean(document.getElementById('cfg-show-added-info')?.checked),
-                added_info_audience: document.getElementById('cfg-added-info-audience')?.value || 'all'
+                added_info_audience: document.getElementById('cfg-added-info-audience')?.value || 'all',
+                allow_excel_export: Boolean(document.getElementById('cfg-allow-excel-export')?.checked),
+                excel_export_audience: document.getElementById('cfg-excel-export-audience')?.value || 'all'
             };
             await saveSiteConfigPatch(patch);
             if (state.selectedProduct && document.getElementById('detail-modal')?.classList.contains('open')) {
@@ -9596,6 +10000,12 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                         <h3>Products &amp; Community Reports</h3>
                         <p>Search, verify, edit barcodes/details, delete products, or resolve reports.</p>
                     </div>
+                    ${canUserExportExcel().allowed ? `
+                        <button type="button" id="admin-export-excel-btn" class="btn btn-excel-export btn-compact" onclick="downloadRupixExcelTemplate()">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                            <span>Download Rupix Excel</span>
+                        </button>
+                    ` : ''}
                 </div>
 
                 <div class="admin-subtabs">
@@ -10111,9 +10521,12 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                         <h3>Website Customizer &amp; Content Studio</h3>
                         <p>Customize branding, colors, layout visibility, POS units, announcement bars, and add new blocks.</p>
                     </div>
+                    <div class="admin-head-actions">
+                        <button type="button" class="btn btn-primary btn-compact" id="save-customizer-btn" onclick="document.getElementById('admin-customizer-form')?.requestSubmit()">Save Customizations</button>
+                    </div>
                 </div>
 
-                <form onsubmit="saveSiteCustomizerForm(event)" class="admin-list-stack">
+                <form id="admin-customizer-form" onsubmit="saveSiteCustomizerForm(event)" class="admin-list-stack">
                     <div class="admin-card-box">
                         <h4>Branding, Hero &amp; Footer Copy</h4>
                         <div class="form-grid">
@@ -10218,10 +10631,6 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                                 <input type="url" id="cust-ann-url" class="form-control" placeholder="https://..." value="${escapeHtml(ann.cta_url || '')}" />
                             </div>
                         </div>
-                    </div>
-
-                    <div style="display:flex; justify-content:flex-end;">
-                        <button type="submit" class="btn btn-primary" id="save-customizer-btn">Save Website Customizations</button>
                     </div>
                 </form>
 
@@ -10332,7 +10741,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         } catch (err) {
             showToast(`Save failed: ${err.message}`, 'error');
         } finally {
-            if (btn) { btn.disabled = false; btn.textContent = 'Save Website Customizations'; }
+            if (btn) { btn.disabled = false; btn.textContent = 'Save Customizations'; }
         }
     };
 
@@ -10549,34 +10958,9 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
     }
 
     function renderAdminPopupAdPane(pane) {
+        if (!pane) return;
         const ads = getSortedPopupAds(state.siteConfig);
-        let editingAd = null;
-        if (state.popupAdEditingId) {
-            editingAd = ads.find((a) => a.id === state.popupAdEditingId) || null;
-        }
-        if (!editingAd && state.popupAdEditingId !== '__NEW__' && ads.length > 0) {
-            editingAd = ads[0];
-            state.popupAdEditingId = editingAd.id;
-        }
-        const isCreatingNew = !editingAd;
-        const ad = editingAd || {
-            ...DEFAULT_SITE_CONFIG.popup_ad,
-            id: '',
-            enabled: true,
-            order: ads.length + 1,
-            cta_type: 'url',
-            cta_label: 'Visit Link',
-            cta_url: '',
-            cta_product_barcode: '',
-            cta_product_name: ''
-        };
-        state.popupAdCtaMode = ad.cta_type === 'product' ? 'product' : 'url';
-        state.popupAdPendingBlob = null;
-        if (state.popupAdPreviewUrl && state.popupAdPreviewUrl.startsWith('blob:')) {
-            try { URL.revokeObjectURL(state.popupAdPreviewUrl); } catch (e) {}
-        }
-        state.popupAdPreviewUrl = safeImageUrl(ad.image_url);
-
+        const masterOn = state.siteConfig?.popup_ads_enabled !== false;
         const enabledCount = ads.filter((item) => item.enabled && isPopupAdRenderable(item)).length;
 
         pane.innerHTML = `
@@ -10584,7 +10968,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                 <div class="admin-section-head">
                     <div>
                         <h3>Website Popup Ads Studio</h3>
-                        <p>Create multiple popup ads in custom order (1, 2, 3...). When a visitor closes Ad #1, Ad #2 opens next automatically, and each CTA button can open a Web Link or Product Details Card.</p>
+                        <p>Manage multiple popup ads in custom order (1, 2, 3...). Turn all ads ON or OFF with the main switch, or click Edit / + Add New Popup Ad to configure an ad in a popup window.</p>
                     </div>
                     <div class="popup-ad-studio-head-actions">
                         <button type="button" class="btn btn-ghost btn-compact" onclick="previewPopupAdSequence()" ${enabledCount ? '' : 'disabled'}>Preview Sequence (${enabledCount})</button>
@@ -10592,23 +10976,38 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                     </div>
                 </div>
 
+                <!-- Main Switch to Turn ALL Popup Ads ON / OFF -->
+                <div class="admin-card-box">
+                    <label class="admin-switch-row" for="popup-ads-master-switch">
+                        <span>
+                            <strong>Enable All Website Popup Ads (Main Switch) <span class="badge ${masterOn ? 'badge-verified' : 'badge-source'}" style="margin-left:6px;">${masterOn ? 'ALL ON' : 'ALL OFF'}</span></strong>
+                            <small>${masterOn
+                                ? (enabledCount ? `${enabledCount} active popup ad(s) will open automatically when visitors visit the site` : 'Main switch is ON, but no individual ads are enabled below')
+                                : 'Main switch is OFF — all startup popup ads are paused without losing your individual ad settings'}</small>
+                        </span>
+                        <span class="sl-switch">
+                            <input type="checkbox" id="popup-ads-master-switch" ${masterOn ? 'checked' : ''} onchange="toggleAllPopupAdsMaster(this.checked)" />
+                            <span class="sl-switch-slider"></span>
+                        </span>
+                    </label>
+                </div>
+
                 <!-- Ordered Popup Ads Queue (1, 2, 3...) -->
                 <div class="admin-card-box">
                     <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
-                        <h4 style="margin:0;">Popup Ads Sequence (${ads.length} Total &bull; ${enabledCount} Active)</h4>
+                        <h4 style="margin:0;">Popup Ads Sequence (${ads.length} Total &bull; ${enabledCount} Enabled${masterOn ? '' : ' &bull; Paused by Main Switch'})</h4>
                         <span style="font-size:0.78rem; color:var(--text-secondary);">Set Order (1, 2, 3...) to control opening sequence</span>
                     </div>
                     ${ads.length ? `
                         <div class="popup-ads-queue-list">
                             ${ads.map((item, idx) => {
-                                const isActiveEdit = editingAd && editingAd.id === item.id;
                                 const isProd = item.cta_type === 'product' && item.cta_product_barcode;
                                 const targetDesc = isProd
                                     ? `Product: ${item.cta_product_name || item.cta_product_barcode} (${item.cta_product_barcode})`
                                     : (item.cta_url ? `Link: ${item.cta_url}` : 'Close button only');
                                 const itemImg = safeImageUrl(item.image_url);
                                 return `
-                                    <div class="popup-ad-queue-item ${isActiveEdit ? 'is-editing' : ''}">
+                                    <div class="popup-ad-queue-item">
                                         <div class="popup-ad-order-controls">
                                             <label class="popup-ad-order-label" title="Display Order (1, 2, 3...)">
                                                 <span>#</span>
@@ -10629,7 +11028,6 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                                             <div class="admin-row-title">
                                                 <span>${escapeHtml(item.title || (itemImg ? 'Image Poster Ad' : 'Untitled Ad'))}</span>
                                                 <span class="badge ${item.enabled ? 'badge-verified' : 'badge-source'}">${item.enabled ? 'ACTIVE' : 'OFF'}</span>
-                                                ${isActiveEdit ? '<span class="badge badge-sl">Editing</span>' : ''}
                                             </div>
                                             <div class="admin-row-sub">${escapeHtml(targetDesc)}</div>
                                         </div>
@@ -10647,148 +11045,186 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                             }).join('')}
                         </div>
                     ` : `
-                        <div style="text-align:center; padding:18px 12px; color:var(--text-secondary); font-size:0.86rem;">
-                            No popup ads added yet. Create your first popup ad using the editor below!
+                        <div style="text-align:center; padding:22px 12px; color:var(--text-secondary); font-size:0.86rem;">
+                            No popup ads added yet. Click <strong>+ Add New Popup Ad</strong> above to create your first popup ad!
                         </div>
                     `}
                 </div>
+            </div>
+        `;
+    }
 
-                <!-- Ad Editor Form -->
-                <form onsubmit="savePopupAdForm(event)" class="admin-list-stack">
-                    <div class="admin-card-box">
-                        <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
-                            <h4 style="margin:0;">${isCreatingNew ? `Creating New Popup Ad (#${ad.order})` : `Editing Popup Ad #${ad.order}`}</h4>
-                            ${isCreatingNew && ads.length ? `<button type="button" class="btn btn-ghost btn-compact" onclick="editPopupAdItem('${escapeHtml(ads[0].id)}')">Back to Ad #1</button>` : ''}
+    function openPopupAdEditorModal(targetId = '__NEW__') {
+        const ads = getSortedPopupAds(state.siteConfig);
+        const editingAd = (targetId && targetId !== '__NEW__')
+            ? (ads.find((a) => a.id === targetId) || null)
+            : null;
+        const isCreatingNew = !editingAd;
+        state.popupAdEditingId = isCreatingNew ? '__NEW__' : editingAd.id;
+
+        const ad = editingAd || {
+            ...DEFAULT_SITE_CONFIG.popup_ad,
+            id: '',
+            enabled: true,
+            order: ads.length + 1,
+            cta_type: 'url',
+            cta_label: 'Visit Link',
+            cta_url: '',
+            cta_product_barcode: '',
+            cta_product_name: ''
+        };
+
+        state.popupAdCtaMode = ad.cta_type === 'product' ? 'product' : 'url';
+        state.popupAdPendingBlob = null;
+        if (state.popupAdPreviewUrl && state.popupAdPreviewUrl.startsWith('blob:')) {
+            try { URL.revokeObjectURL(state.popupAdPreviewUrl); } catch (e) {}
+        }
+        state.popupAdPreviewUrl = safeImageUrl(ad.image_url);
+
+        const titleEl = document.getElementById('popup-ad-editor-title');
+        if (titleEl) {
+            titleEl.textContent = isCreatingNew
+                ? `Add New Popup Ad (#${ad.order})`
+                : `Edit Popup Ad #${ad.order}`;
+        }
+        const saveBtn = document.getElementById('save-popup-ad-btn');
+        if (saveBtn) {
+            saveBtn.textContent = isCreatingNew
+                ? 'Save & Add Popup Ad'
+                : `Save Changes (Ad #${ad.order})`;
+        }
+
+        const bodyEl = document.getElementById('popup-ad-editor-body');
+        if (!bodyEl) return;
+
+        bodyEl.innerHTML = `
+            <div class="admin-list-stack">
+                <div class="admin-card-box" style="margin-bottom:0;">
+                    <label class="admin-switch-row" for="ad-enabled">
+                        <span>
+                            <strong>Enable This Popup Ad</strong>
+                            <small>Active ads appear in numerical order (1, 2, 3...) when visitors load or close the previous ad</small>
+                        </span>
+                        <span class="sl-switch">
+                            <input type="checkbox" id="ad-enabled" ${ad.enabled ? 'checked' : ''} />
+                            <span class="sl-switch-slider"></span>
+                        </span>
+                    </label>
+                </div>
+
+                <div class="admin-card-box" style="margin-bottom:0;">
+                    <h4>Ad Banner / Poster Image (Optional)</h4>
+                    <div style="display:flex; flex-direction:column; gap:12px;">
+                        <div class="popup-ad-admin-thumb" id="ad-image-preview">
+                            ${state.popupAdPreviewUrl
+                                ? `<img src="${escapeHtml(state.popupAdPreviewUrl)}" alt="Popup Ad Preview" />`
+                                : '<span>No ad image selected (Upload or paste URL below)</span>'
+                            }
                         </div>
-                        <label class="admin-switch-row" for="ad-enabled">
+                        <div class="popup-ad-admin-upload-row">
+                            <label for="ad-image-file" class="btn btn-primary btn-compact" style="margin:0; cursor:pointer;">Upload Ad Image</label>
+                            <input type="file" id="ad-image-file" accept="image/*,.gif,.webp,.png,.jpg,.jpeg" style="display:none;" onchange="handlePopupAdImageSelected(this)" />
+                            <button type="button" id="ad-image-clear-btn" class="btn btn-danger-soft btn-compact" style="display:${state.popupAdPreviewUrl ? 'inline-flex' : 'none'};" onclick="clearPopupAdImage()">Remove Image</button>
+                        </div>
+                        <div class="form-group" style="margin:0;">
+                            <label for="ad-image-url">Or Paste Image URL</label>
+                            <input type="url" id="ad-image-url" class="form-control" placeholder="https://..." value="${escapeHtml(ad.image_url || '')}" oninput="syncPopupAdUrlPreview(this.value)" />
+                        </div>
+                    </div>
+                </div>
+
+                <div class="admin-card-box" style="margin-bottom:0;">
+                    <h4>Ad Order, Copy &amp; Bottom Button Action</h4>
+                    <div class="form-grid">
+                        <div class="form-group">
+                            <label for="ad-order">Display Order (1, 2, 3...)</label>
+                            <input type="number" id="ad-order" class="form-control" min="1" max="99" value="${ad.order || 1}" required />
+                        </div>
+                        <div class="form-group">
+                            <label for="ad-delay">Show Delay (First Ad on Load)</label>
+                            <select id="ad-delay" class="form-control">
+                                <option value="0" ${Number(ad.delay_ms) === 0 ? 'selected' : ''}>Instant (0s)</option>
+                                <option value="450" ${(ad.delay_ms === undefined || Number(ad.delay_ms) === 450) ? 'selected' : ''}>Fast Smooth (0.45s)</option>
+                                <option value="1000" ${Number(ad.delay_ms) === 1000 ? 'selected' : ''}>1 Second</option>
+                                <option value="2000" ${Number(ad.delay_ms) === 2000 ? 'selected' : ''}>2 Seconds</option>
+                                <option value="3000" ${Number(ad.delay_ms) === 3000 ? 'selected' : ''}>3 Seconds</option>
+                                <option value="5000" ${Number(ad.delay_ms) === 5000 ? 'selected' : ''}>5 Seconds</option>
+                                <option value="8000" ${Number(ad.delay_ms) === 8000 ? 'selected' : ''}>8 Seconds</option>
+                                <option value="10000" ${Number(ad.delay_ms) === 10000 ? 'selected' : ''}>10 Seconds</option>
+                                <option value="15000" ${Number(ad.delay_ms) === 15000 ? 'selected' : ''}>15 Seconds</option>
+                                <option value="20000" ${Number(ad.delay_ms) === 20000 ? 'selected' : ''}>20 Seconds</option>
+                                <option value="30000" ${Number(ad.delay_ms) === 30000 ? 'selected' : ''}>30 Seconds</option>
+                            </select>
+                        </div>
+                        <div class="form-group full">
+                            <label for="ad-badge">Badge Tag (Optional)</label>
+                            <input type="text" id="ad-badge" class="form-control" placeholder="e.g. SPECIAL OFFER, SPONSORED, NEW" maxlength="30" value="${escapeHtml(ad.badge || '')}" />
+                        </div>
+                        <div class="form-group full">
+                            <label for="ad-title">Ad Headline / Title</label>
+                            <input type="text" id="ad-title" class="form-control" placeholder="e.g. Check out this Featured Product!" maxlength="120" value="${escapeHtml(ad.title || '')}" />
+                        </div>
+                        <div class="form-group full">
+                            <label for="ad-subtitle">Ad Description / Details</label>
+                            <textarea id="ad-subtitle" class="form-control" rows="3" placeholder="Enter promotional message, discount details, or announcement..." maxlength="500">${escapeHtml(ad.subtitle || '')}</textarea>
+                        </div>
+                        <div class="form-group full">
+                            <label>Bottom Button Action Type</label>
+                            <div class="popup-ad-cta-mode-tabs">
+                                <button type="button" id="ad-cta-mode-url" class="pill ${state.popupAdCtaMode === 'url' ? 'active' : ''}" onclick="setPopupAdCtaMode('url')">Open Web Link (URL)</button>
+                                <button type="button" id="ad-cta-mode-product" class="pill ${state.popupAdCtaMode === 'product' ? 'active' : ''}" onclick="setPopupAdCtaMode('product')">Open Product Details Card</button>
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label for="ad-cta-label">Action Button Text</label>
+                            <input type="text" id="ad-cta-label" class="form-control" placeholder="${state.popupAdCtaMode === 'product' ? 'e.g. View Product, See Details' : 'e.g. Visit Website, Shop Now'}" maxlength="40" value="${escapeHtml(ad.cta_label || '')}" />
+                        </div>
+                        <div class="form-group" id="ad-cta-url-group" style="display:${state.popupAdCtaMode === 'url' ? 'flex' : 'none'};">
+                            <label for="ad-cta-url">Action Button Web Link (URL)</label>
+                            <input type="url" id="ad-cta-url" class="form-control" placeholder="https://example.com" maxlength="500" value="${escapeHtml(ad.cta_url || '')}" />
+                        </div>
+                    </div>
+
+                    <div id="ad-cta-url-options" style="display:${state.popupAdCtaMode === 'url' ? 'block' : 'none'}; margin-top:12px;">
+                        <label class="admin-switch-row" for="ad-new-tab">
                             <span>
-                                <strong>Enable This Popup Ad</strong>
-                                <small>Active ads appear in numerical order (1, 2, 3...) when visitors load or close the previous ad</small>
+                                <strong>Open Web Link in New Tab</strong>
+                                <small>Keeps SL Product Facts open in the background when visitors click the button</small>
                             </span>
                             <span class="sl-switch">
-                                <input type="checkbox" id="ad-enabled" ${ad.enabled ? 'checked' : ''} />
+                                <input type="checkbox" id="ad-new-tab" ${ad.open_in_new_tab !== false ? 'checked' : ''} />
                                 <span class="sl-switch-slider"></span>
                             </span>
                         </label>
                     </div>
 
-                    <div class="admin-card-box">
-                        <h4>Ad Banner / Poster Image (Optional)</h4>
-                        <div style="display:flex; flex-direction:column; gap:12px;">
-                            <div class="popup-ad-admin-thumb" id="ad-image-preview">
-                                ${state.popupAdPreviewUrl
-                                    ? `<img src="${escapeHtml(state.popupAdPreviewUrl)}" alt="Popup Ad Preview" />`
-                                    : '<span>No ad image selected (Upload or paste URL below)</span>'
-                                }
-                            </div>
-                            <div class="popup-ad-admin-upload-row">
-                                <label for="ad-image-file" class="btn btn-primary btn-compact" style="margin:0; cursor:pointer;">Upload Ad Image</label>
-                                <input type="file" id="ad-image-file" accept="image/*,.gif,.webp,.png,.jpg,.jpeg" style="display:none;" onchange="handlePopupAdImageSelected(this)" />
-                                <button type="button" id="ad-image-clear-btn" class="btn btn-danger-soft btn-compact" style="display:${state.popupAdPreviewUrl ? 'inline-flex' : 'none'};" onclick="clearPopupAdImage()">Remove Image</button>
-                            </div>
-                            <div class="form-group" style="margin:0;">
-                                <label for="ad-image-url">Or Paste Image URL</label>
-                                <input type="url" id="ad-image-url" class="form-control" placeholder="https://..." value="${escapeHtml(ad.image_url || '')}" oninput="syncPopupAdUrlPreview(this.value)" />
+                    <!-- Link Product Picker (Search + Barcode Scan + Custom Premium Dropdown) -->
+                    <div id="ad-cta-product-group" class="popup-ad-product-picker" style="display:${state.popupAdCtaMode === 'product' ? 'flex' : 'none'};">
+                        <input type="hidden" id="ad-cta-product-name-hidden" value="${escapeHtml(ad.cta_product_name || '')}" />
+                        <div class="form-group" style="margin:0;">
+                            <label for="ad-product-search">Search or Scan Product Barcode to Link</label>
+                            <div class="popup-ad-product-search-row">
+                                <input type="text" id="ad-product-search" class="form-control" placeholder="Search by product name, brand, or barcode..." oninput="onPopupAdProductSearchInput(this.value)" />
+                                <button type="button" class="btn btn-primary btn-compact" onclick="openScannerModal('popup_ad_product')" title="Scan barcode with camera">
+                                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/></svg>
+                                    <span>Scan</span>
+                                </button>
                             </div>
                         </div>
+                        <div class="form-group" style="margin:0;">
+                            <label for="ad-product-select">Select Linked Product (Searchable Dropdown)</label>
+                            <select id="ad-product-select" class="form-control" data-searchable="1" onchange="onPopupAdProductSelectChange(this.value)">
+                                <option value="">Loading products...</option>
+                            </select>
+                        </div>
+                        <div id="ad-linked-product-card" class="popup-ad-linked-card" style="display:none;"></div>
                     </div>
-
-                    <div class="admin-card-box">
-                        <h4>Ad Order, Copy &amp; Bottom Button Action</h4>
-                        <div class="form-grid">
-                            <div class="form-group">
-                                <label for="ad-order">Display Order (1, 2, 3...)</label>
-                                <input type="number" id="ad-order" class="form-control" min="1" max="99" value="${ad.order || 1}" required />
-                            </div>
-                            <div class="form-group">
-                                <label for="ad-delay">Show Delay (First Ad on Load)</label>
-                                <select id="ad-delay" class="form-control">
-                                    <option value="0" ${Number(ad.delay_ms) === 0 ? 'selected' : ''}>Instant (0s)</option>
-                                    <option value="450" ${(ad.delay_ms === undefined || Number(ad.delay_ms) === 450) ? 'selected' : ''}>Fast Smooth (0.45s)</option>
-                                    <option value="1000" ${Number(ad.delay_ms) === 1000 ? 'selected' : ''}>1 Second</option>
-                                    <option value="2000" ${Number(ad.delay_ms) === 2000 ? 'selected' : ''}>2 Seconds</option>
-                                    <option value="3000" ${Number(ad.delay_ms) === 3000 ? 'selected' : ''}>3 Seconds</option>
-                                    <option value="5000" ${Number(ad.delay_ms) === 5000 ? 'selected' : ''}>5 Seconds</option>
-                                    <option value="8000" ${Number(ad.delay_ms) === 8000 ? 'selected' : ''}>8 Seconds</option>
-                                    <option value="10000" ${Number(ad.delay_ms) === 10000 ? 'selected' : ''}>10 Seconds</option>
-                                    <option value="15000" ${Number(ad.delay_ms) === 15000 ? 'selected' : ''}>15 Seconds</option>
-                                    <option value="20000" ${Number(ad.delay_ms) === 20000 ? 'selected' : ''}>20 Seconds</option>
-                                    <option value="30000" ${Number(ad.delay_ms) === 30000 ? 'selected' : ''}>30 Seconds</option>
-                                </select>
-                            </div>
-                            <div class="form-group full">
-                                <label for="ad-badge">Badge Tag (Optional)</label>
-                                <input type="text" id="ad-badge" class="form-control" placeholder="e.g. SPECIAL OFFER, SPONSORED, NEW" maxlength="30" value="${escapeHtml(ad.badge || '')}" />
-                            </div>
-                            <div class="form-group full">
-                                <label for="ad-title">Ad Headline / Title</label>
-                                <input type="text" id="ad-title" class="form-control" placeholder="e.g. Check out this Featured Product!" maxlength="120" value="${escapeHtml(ad.title || '')}" />
-                            </div>
-                            <div class="form-group full">
-                                <label for="ad-subtitle">Ad Description / Details</label>
-                                <textarea id="ad-subtitle" class="form-control" rows="3" placeholder="Enter promotional message, discount details, or announcement..." maxlength="500">${escapeHtml(ad.subtitle || '')}</textarea>
-                            </div>
-                            <div class="form-group full">
-                                <label>Bottom Button Action Type</label>
-                                <div class="popup-ad-cta-mode-tabs">
-                                    <button type="button" id="ad-cta-mode-url" class="pill ${state.popupAdCtaMode === 'url' ? 'active' : ''}" onclick="setPopupAdCtaMode('url')">Open Web Link (URL)</button>
-                                    <button type="button" id="ad-cta-mode-product" class="pill ${state.popupAdCtaMode === 'product' ? 'active' : ''}" onclick="setPopupAdCtaMode('product')">Open Product Details Card</button>
-                                </div>
-                            </div>
-                            <div class="form-group">
-                                <label for="ad-cta-label">Action Button Text</label>
-                                <input type="text" id="ad-cta-label" class="form-control" placeholder="${state.popupAdCtaMode === 'product' ? 'e.g. View Product, See Details' : 'e.g. Visit Website, Shop Now'}" maxlength="40" value="${escapeHtml(ad.cta_label || '')}" />
-                            </div>
-                            <div class="form-group" id="ad-cta-url-group" style="display:${state.popupAdCtaMode === 'url' ? 'flex' : 'none'};">
-                                <label for="ad-cta-url">Action Button Web Link (URL)</label>
-                                <input type="url" id="ad-cta-url" class="form-control" placeholder="https://example.com" maxlength="500" value="${escapeHtml(ad.cta_url || '')}" />
-                            </div>
-                        </div>
-
-                        <div id="ad-cta-url-options" style="display:${state.popupAdCtaMode === 'url' ? 'block' : 'none'}; margin-top:12px;">
-                            <label class="admin-switch-row" for="ad-new-tab">
-                                <span>
-                                    <strong>Open Web Link in New Tab</strong>
-                                    <small>Keeps SL Product Facts open in the background when visitors click the button</small>
-                                </span>
-                                <span class="sl-switch">
-                                    <input type="checkbox" id="ad-new-tab" ${ad.open_in_new_tab !== false ? 'checked' : ''} />
-                                    <span class="sl-switch-slider"></span>
-                                </span>
-                            </label>
-                        </div>
-
-                        <!-- Link Product Picker (Search + Barcode Scan + Custom Premium Dropdown) -->
-                        <div id="ad-cta-product-group" class="popup-ad-product-picker" style="display:${state.popupAdCtaMode === 'product' ? 'flex' : 'none'};">
-                            <input type="hidden" id="ad-cta-product-name-hidden" value="${escapeHtml(ad.cta_product_name || '')}" />
-                            <div class="form-group" style="margin:0;">
-                                <label for="ad-product-search">Search or Scan Product Barcode to Link</label>
-                                <div class="popup-ad-product-search-row">
-                                    <input type="text" id="ad-product-search" class="form-control" placeholder="Search by product name, brand, or barcode..." oninput="onPopupAdProductSearchInput(this.value)" />
-                                    <button type="button" class="btn btn-primary btn-compact" onclick="openScannerModal('popup_ad_product')" title="Scan barcode with camera">
-                                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/></svg>
-                                        <span>Scan</span>
-                                    </button>
-                                </div>
-                            </div>
-                            <div class="form-group" style="margin:0;">
-                                <label for="ad-product-select">Select Linked Product (Searchable Dropdown)</label>
-                                <select id="ad-product-select" class="form-control" data-searchable="1" onchange="onPopupAdProductSelectChange(this.value)">
-                                    <option value="">Loading products...</option>
-                                </select>
-                            </div>
-                            <div id="ad-linked-product-card" class="popup-ad-linked-card" style="display:none;"></div>
-                        </div>
-                    </div>
-
-                    <div class="popup-ad-admin-footer">
-                        <button type="button" class="btn btn-ghost" onclick="previewPopupAdFromForm()">Preview This Ad</button>
-                        <button type="submit" class="btn btn-primary" id="save-popup-ad-btn">${isCreatingNew ? 'Save &amp; Add Popup Ad' : `Save Changes (Ad #${ad.order})`}</button>
-                    </div>
-                </form>
+                </div>
             </div>
         `;
-        pane.querySelectorAll('select.form-control').forEach(initPremiumSelect);
+
+        bodyEl.querySelectorAll('select.form-control').forEach(initPremiumSelect);
+        window.openModal('popup-ad-editor-modal');
         loadPopupAdCatalogProducts(false).then(() => {
             populatePopupAdProductSelect(ad.cta_product_barcode || '', '');
         });
@@ -10894,13 +11330,28 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
     };
 
     window.startNewPopupAdForm = function startNewPopupAdForm() {
-        state.popupAdEditingId = '__NEW__';
-        renderAdminPopupAdPane(document.getElementById('admin-main-pane'));
+        openPopupAdEditorModal('__NEW__');
     };
 
     window.editPopupAdItem = function editPopupAdItem(id) {
-        state.popupAdEditingId = id;
-        renderAdminPopupAdPane(document.getElementById('admin-main-pane'));
+        openPopupAdEditorModal(id);
+    };
+
+    window.toggleAllPopupAdsMaster = async function toggleAllPopupAdsMaster(enabled) {
+        if (!canManagePopupAds()) {
+            showToast('You do not have permission to configure website popup ads.', 'warn');
+            renderAdminPopupAdPane(document.getElementById('admin-main-pane'));
+            return;
+        }
+        try {
+            await saveSiteConfigPatch({ popup_ads_enabled: Boolean(enabled) });
+            state.popupAdShownThisLoad = true;
+            renderAdminPopupAdPane(document.getElementById('admin-main-pane'));
+            showToast(enabled ? 'All Popup Ads turned ON!' : 'All Popup Ads turned OFF!');
+        } catch (err) {
+            renderAdminPopupAdPane(document.getElementById('admin-main-pane'));
+            showToast(`Update failed: ${err.message}`, 'error');
+        }
     };
 
     async function persistPopupAdsList(newList) {
@@ -11164,7 +11615,8 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             const finalList = existingList.map((item, i) => ({ ...item, order: i + 1 }));
 
             await persistPopupAdsList(finalList);
-            state.popupAdEditingId = draft.id;
+            state.popupAdEditingId = null;
+            window.closeModal('popup-ad-editor-modal');
             renderAdminPopupAdPane(document.getElementById('admin-main-pane'));
             showToast(draft.enabled
                 ? `Popup Ad #${insertAt + 1} saved & active in sequence!`
@@ -11234,9 +11686,17 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         return `${cfg.SUPABASE_URL}/storage/v1/object/public/site-audio/${objectPath}`;
     }
 
+    function canManageSoundEffects() {
+        return Boolean(state.adminSession?.admin?.is_super_admin || hasAdminService('tab_sound_effects'));
+    }
+
+    function canManageFestivalThemes() {
+        return Boolean(state.adminSession?.admin?.is_super_admin || hasAdminService('tab_festival_themes'));
+    }
+
     function renderAdminSoundEffectsPane(pane) {
-        if (!state.adminSession?.admin?.is_super_admin) {
-            pane.innerHTML = '<div class="admin-card-box">Only Super Admin can manage sound &amp; music tracks.</div>';
+        if (!canManageSoundEffects()) {
+            pane.innerHTML = '<div class="admin-card-box">You do not have permission to manage sound &amp; music tracks.</div>';
             return;
         }
         if (!state.audioDraft) {
@@ -11258,7 +11718,8 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                     </div>
                     <div class="audio-head-actions">
                         <button type="button" class="btn btn-ghost btn-compact" onclick="stopAllEventAudio()">Stop Audio</button>
-                        <button type="button" class="btn btn-primary btn-compact" onclick="saveAudioEffectsForm()">Save All Sound Settings</button>
+                        <button type="button" class="btn btn-ghost btn-compact" onclick="resetAudioDraftFromSaved()">Discard Changes</button>
+                        <button type="button" class="btn btn-primary btn-compact" id="save-audio-effects-btn" onclick="saveAudioEffectsForm()">Save Sound Settings</button>
                     </div>
                 </div>
 
@@ -11347,11 +11808,6 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                                 `;
                             }).join('')}
                         </div>
-                    </div>
-
-                    <div class="popup-ad-admin-footer">
-                        <button type="button" class="btn btn-ghost" onclick="resetAudioDraftFromSaved()">Discard Unsaved Changes</button>
-                        <button type="submit" class="btn btn-primary" id="save-audio-effects-btn">Save &amp; Publish Sound Settings</button>
                     </div>
                 </form>
             </div>
@@ -11479,8 +11935,8 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
 
     window.saveAudioEffectsForm = async function saveAudioEffectsForm(e) {
         if (e) e.preventDefault();
-        if (!state.adminSession?.admin?.is_super_admin) {
-            showToast('Only Super Admin can save website sound & music tracks.', 'warn');
+        if (!canManageSoundEffects()) {
+            showToast('You do not have permission to save website sound & music tracks.', 'warn');
             return;
         }
         if (!state.audioDraft) state.audioDraft = buildAudioDraftFromConfig();
@@ -11527,7 +11983,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         } catch (err) {
             showToast(`Save failed: ${err.message}`, 'error');
         } finally {
-            if (btn) { btn.disabled = false; btn.textContent = 'Save & Publish Sound Settings'; }
+            if (btn) { btn.disabled = false; btn.textContent = 'Save Sound Settings'; }
         }
     };
 
@@ -12988,10 +13444,6 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                         }).join('')}
                     </div>
                 </div>
-
-                <div class="popup-ad-admin-footer">
-                    <button type="button" class="btn btn-primary" id="save-festival-bottom-btn" onclick="saveFestivalThemesForm()">Save &amp; Publish Festival Themes</button>
-                </div>
             </div>
         `;
         pane.querySelectorAll('select.form-control').forEach(initPremiumSelect);
@@ -13203,14 +13655,13 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
     };
 
     window.saveFestivalThemesForm = async function saveFestivalThemesForm() {
-        if (!state.adminSession?.admin?.is_super_admin) {
-            showToast('Only Super Admin can configure festival themes.', 'warn');
+        if (!canManageFestivalThemes()) {
+            showToast('You do not have permission to configure festival themes.', 'warn');
             return;
         }
         if (!state.festivalDraft) state.festivalDraft = buildFestivalDraftFromConfig();
         const topBtn = document.getElementById('save-festival-top-btn');
-        const botBtn = document.getElementById('save-festival-bottom-btn');
-        [topBtn, botBtn].forEach((b) => { if (b) { b.disabled = true; b.textContent = 'Saving...'; } });
+        if (topBtn) { topBtn.disabled = true; topBtn.textContent = 'Saving...'; }
         try {
             const finalCustomImages = [];
             const draftImgs = Array.isArray(state.festivalDraft.custom_images) ? state.festivalDraft.custom_images : [];
@@ -13222,7 +13673,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                 const pend = state.pendingFestivalCustomFiles?.[im.id];
                 if (pend && pend.blob) {
                     uploadedCount++;
-                    [topBtn, botBtn].forEach((b) => { if (b) b.textContent = `Uploading (${uploadedCount}/${pendingKeys.length})...`; });
+                    if (topBtn) topBtn.textContent = `Uploading (${uploadedCount}/${pendingKeys.length})...`;
                     const publicUrl = await uploadProductImage(`festival_custom_${uploadedCount}`, pend.blob, pend.ext || 'png');
                     if (pend.previewUrl && pend.previewUrl.startsWith('blob:')) {
                         try { URL.revokeObjectURL(pend.previewUrl); } catch (e) {}
@@ -13275,7 +13726,6 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             showToast(`Save failed: ${err.message}`, 'error');
         } finally {
             if (topBtn) { topBtn.disabled = false; topBtn.textContent = 'Save & Publish'; }
-            if (botBtn) { botBtn.disabled = false; botBtn.textContent = 'Save & Publish Festival Themes'; }
         }
     };
 
@@ -13296,17 +13746,27 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         return webUsers.map((w) => {
             const isAlreadyAdmin = Boolean(w.admin_id);
             const safePic = safeImageUrl(w.avatar_url || '');
+            const displayName = w.full_name || w.username || w.email || 'User';
+            const initials = String(displayName).trim().charAt(0).toUpperCase() || 'U';
+            const providerLabel = w.provider === 'google' ? 'Google' : 'Email';
+            const subParts = [
+                w.email ? escapeHtml(w.email) : '',
+                w.username ? `@${escapeHtml(w.username)}` : '',
+                providerLabel
+            ].filter(Boolean).join(' &bull; ');
             return `
                 <div class="admin-row-card">
-                    <div class="admin-row-main">
-                        <div class="admin-row-title" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                            ${safePic ? `<img src="${escapeHtml(safePic)}" alt="" style="width:22px; height:22px; border-radius:50%; object-fit:cover;" />` : ''}
-                            <span>${escapeHtml(w.full_name || w.username || w.email)}</span>
-                            <span class="badge ${w.provider === 'google' ? 'badge-sl' : 'badge-source'}">${w.provider === 'google' ? 'Google' : 'Email Account'}</span>
-                            ${isAlreadyAdmin ? '<span class="badge badge-verified">Admin Enabled</span>' : ''}
-                        </div>
-                        <div class="admin-row-sub">
-                            ${escapeHtml(w.email)}${w.username ? ` &bull; <code>@${escapeHtml(w.username)}</code>` : ''}
+                    <div style="display:flex; align-items:center; gap:12px; flex:1 1 auto; min-width:0;">
+                        ${safePic
+                            ? `<img src="${escapeHtml(safePic)}" alt="" style="width:36px; height:36px; border-radius:50%; object-fit:cover; flex-shrink:0; border:1px solid var(--border-subtle);" />`
+                            : `<div style="width:36px; height:36px; border-radius:50%; background:rgba(16,185,129,0.14); color:var(--accent-emerald-bright); display:flex; align-items:center; justify-content:center; font-weight:800; font-size:0.86rem; flex-shrink:0;">${escapeHtml(initials)}</div>`
+                        }
+                        <div class="admin-row-main" style="min-width:0;">
+                            <div class="admin-row-title" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                                <span>${escapeHtml(displayName)}</span>
+                                ${isAlreadyAdmin ? '<span class="badge badge-verified">Admin</span>' : ''}
+                            </div>
+                            <div class="admin-row-sub">${subParts}</div>
                         </div>
                     </div>
                     <div class="admin-row-actions">
@@ -13343,54 +13803,68 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
 
         const users = state.adminUsersCache || [];
         pane.innerHTML = `
-            <div class="admin-pane-enter">
+            <div class="admin-pane-enter admin-list-stack">
                 <div class="admin-section-head">
                     <div>
                         <h3>Admin Users &amp; Enabled Services</h3>
                         <p>Grant admin services to any registered/Google user or create custom admins. Users log in normally with their email/username &amp; services unlock automatically.</p>
                     </div>
-                    <button type="button" class="btn btn-primary btn-compact" onclick="openAdminUserModal(null)">+ Add New Admin</button>
+                    <div class="admin-head-actions">
+                        <button type="button" class="btn btn-primary btn-compact" onclick="openAdminUserModal(null)">+ Add New Admin</button>
+                    </div>
                 </div>
 
-                <div class="admin-list-stack">
-                    ${users.map((u) => {
-                        const enabledServices = ADMIN_SERVICES_META.filter((s) => adminUserHasServiceKey(u, s.key));
-                        const subBits = [
-                            `<code>@${escapeHtml(u.username)}</code>`,
-                            u.email ? escapeHtml(u.email) : '',
-                            `${enabledServices.length}/${ADMIN_SERVICES_META.length} services`
-                        ].filter(Boolean).join(' &bull; ');
-                        return `
-                            <div class="admin-row-card">
-                                <div class="admin-row-main">
-                                    <div class="admin-row-title">
-                                        <span>${escapeHtml(u.display_name || u.username)}</span>
-                                        <span class="badge ${u.is_super_admin ? 'badge-sl' : 'badge-source'}">${escapeHtml(u.role_label || 'Admin')}</span>
-                                        <span class="badge ${u.is_active ? 'badge-verified' : 'badge-source'}">${u.is_active ? 'Active' : 'Disabled'}</span>
-                                        ${u.website_user_id ? '<span class="badge badge-source">Linked Account</span>' : ''}
+                <div class="admin-card-box">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
+                        <div>
+                            <h4 style="margin:0;">Admin Accounts (${users.length})</h4>
+                            <small style="color:var(--text-secondary);">Click <strong>Edit &amp; Services</strong> to customize tabs and permissions for each admin.</small>
+                        </div>
+                    </div>
+                    <div class="admin-list-stack">
+                        ${users.map((u) => {
+                            const enabledServices = ADMIN_SERVICES_META.filter((s) => adminUserHasServiceKey(u, s.key));
+                            const displayName = u.display_name || u.username || 'Admin';
+                            const initials = String(displayName).trim().charAt(0).toUpperCase() || 'A';
+                            const serviceSummary = u.is_super_admin
+                                ? 'All Services (Full Access)'
+                                : `${enabledServices.length}/${ADMIN_SERVICES_META.length} services enabled`;
+                            const subBits = [
+                                `@${escapeHtml(u.username)}`,
+                                u.email ? escapeHtml(u.email) : '',
+                                u.is_super_admin ? '' : escapeHtml(u.role_label || 'Moderator'),
+                                serviceSummary
+                            ].filter(Boolean).join(' &bull; ');
+                            return `
+                                <div class="admin-row-card">
+                                    <div style="display:flex; align-items:center; gap:12px; flex:1 1 auto; min-width:0;">
+                                        <div style="width:38px; height:38px; border-radius:11px; background:${u.is_super_admin ? 'rgba(245,158,11,0.16)' : 'rgba(16,185,129,0.14)'}; color:${u.is_super_admin ? '#fbbf24' : 'var(--accent-emerald-bright)'}; display:flex; align-items:center; justify-content:center; font-weight:800; font-size:0.9rem; flex-shrink:0;">${escapeHtml(initials)}</div>
+                                        <div class="admin-row-main" style="min-width:0;">
+                                            <div class="admin-row-title" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                                                <span>${escapeHtml(displayName)}</span>
+                                                ${u.is_super_admin ? '<span class="badge badge-sl">Super Admin</span>' : ''}
+                                                ${!u.is_active ? '<span class="badge badge-source">Disabled</span>' : ''}
+                                            </div>
+                                            <div class="admin-row-sub">${subBits}</div>
+                                        </div>
                                     </div>
-                                    <div class="admin-row-sub">${subBits}</div>
-                                    <div class="auth-perm-pills" style="margin-top:8px;">
-                                        ${enabledServices.slice(0, 6).map((s) => `<span class="auth-perm-pill">${escapeHtml(s.label)}</span>`).join('')}
-                                        ${enabledServices.length > 6 ? `<span class="badge badge-source">+${enabledServices.length - 6} more</span>` : ''}
+                                    <div class="admin-row-actions">
+                                        <button type="button" class="btn btn-ghost btn-compact" onclick="openAdminUserModal('${u.id}')">Edit &amp; Services</button>
+                                        ${!u.is_super_admin ? `<button type="button" class="btn btn-danger-soft btn-compact" onclick="deleteAdminUser('${u.id}', '${escapeHtml(u.username).replace(/'/g, "\\'")}')">Delete</button>` : ''}
                                     </div>
                                 </div>
-                                <div class="admin-row-actions">
-                                    <button type="button" class="btn btn-ghost btn-compact" onclick="openAdminUserModal('${u.id}')">Edit &amp; Services</button>
-                                    ${!u.is_super_admin ? `<button type="button" class="btn btn-danger-soft btn-compact" onclick="deleteAdminUser('${u.id}', '${escapeHtml(u.username).replace(/'/g, "\\'")}')">Delete</button>` : ''}
-                                </div>
-                            </div>
-                        `;
-                    }).join('')}
+                            `;
+                        }).join('')}
+                    </div>
                 </div>
 
-                <div class="admin-card-box" style="margin-top:18px;">
-                    <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
+                <div class="admin-card-box">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
                         <div>
                             <h4 style="margin:0;">Website &amp; Google Users (${(state.websiteUsersCache || []).length})</h4>
                             <small style="color:var(--text-secondary);">Promote any signed-up or Google user to an Admin with custom enabled services.</small>
                         </div>
-                        <input type="text" class="form-control" style="max-width:250px;" value="${escapeHtml(state.websiteUserSearch || '')}" placeholder="Search email, name, username..." oninput="filterWebsiteUsersList(this.value)" />
+                        <input type="text" class="form-control" style="max-width:280px; flex:1 1 220px;" value="${escapeHtml(state.websiteUserSearch || '')}" placeholder="Search email, name, username..." oninput="filterWebsiteUsersList(this.value)" />
                     </div>
                     <div id="admin-web-users-list" class="admin-list-stack">
                         ${renderRegisteredWebsiteUsersRows()}
@@ -13410,40 +13884,36 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         const hiddenId = document.getElementById('au-website-user-id');
         if (hiddenId) hiddenId.value = websiteUserId || '';
         const w = websiteUserId ? (state.websiteUsersCache || []).find((x) => x.id === websiteUserId) : null;
-        const passEl = document.getElementById('au-password');
-        const passLbl = document.getElementById('au-password-label');
         if (w) {
             document.getElementById('au-display-name').value = w.full_name || w.username || '';
             document.getElementById('au-username').value = w.username || (w.email ? w.email.split('@')[0] : '');
             document.getElementById('au-email').value = w.email || '';
-            if (passEl) passEl.required = false;
-            if (passLbl) passLbl.textContent = 'Password (Optional — uses Google / Website login)';
-        } else {
-            if (passEl) passEl.required = !document.getElementById('au-id').value.trim();
-            if (passLbl) passLbl.textContent = 'Password (Required unless Email is linked)';
         }
     };
 
     window.openAdminUserModal = function openAdminUserModal(userId, prefillWebsiteUser = null) {
         const u = userId ? (state.adminUsersCache || []).find((x) => x.id === userId) : null;
         const w = prefillWebsiteUser || null;
+        const isSuperTarget = Boolean(u && u.is_super_admin);
         document.getElementById('admin-user-modal-title').textContent = u
             ? `Edit Admin — ${u.display_name || u.username}`
-            : (w ? `Grant Admin Access — ${w.full_name || w.email}` : 'Add New Admin User');
+            : (w ? `Grant Admin Access — ${w.full_name || w.email}` : 'Grant Admin Access by Gmail');
         document.getElementById('au-id').value = u ? u.id : '';
         document.getElementById('au-website-user-id').value = u ? (u.website_user_id || '') : (w ? w.id : '');
         document.getElementById('au-display-name').value = u ? (u.display_name || '') : (w ? (w.full_name || w.username || '') : '');
         document.getElementById('au-username').value = u ? (u.username || '') : (w ? (w.username || (w.email ? w.email.split('@')[0] : '')) : '');
-        document.getElementById('au-email').value = u ? (u.email || '') : (w ? (w.email || '') : '');
+        const emailEl = document.getElementById('au-email');
+        const emailLbl = document.getElementById('au-email-label');
+        if (emailEl) {
+            emailEl.value = u ? (u.email || '') : (w ? (w.email || '') : '');
+            emailEl.required = !isSuperTarget;
+        }
+        if (emailLbl) {
+            emailLbl.textContent = isSuperTarget ? 'Gmail Address (Optional for Super Admin)' : 'User Gmail Address *';
+        }
         document.getElementById('au-role').value = u ? (u.role_label || 'Moderator') : 'Moderator';
-        document.getElementById('au-password').value = '';
-        const isLinkedUser = Boolean((u && (u.website_user_id || u.email)) || w);
-        document.getElementById('au-password').required = !u && !isLinkedUser;
-        document.getElementById('au-password-label').textContent = u
-            ? 'New Password (Leave blank to keep)'
-            : (isLinkedUser ? 'Password (Optional — uses Google / Website login)' : 'Password (Required unless Email is linked)');
         document.getElementById('au-active').checked = u ? Boolean(u.is_active) : true;
-        document.getElementById('au-active').disabled = Boolean(u && u.is_super_admin);
+        document.getElementById('au-active').disabled = isSuperTarget;
 
         const pickGroup = document.getElementById('au-pick-user-group');
         const pickSel = document.getElementById('au-pick-website-user');
@@ -13451,7 +13921,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         if (pickGroup && pickSel) {
             if (!u && availableWebUsers.length > 0) {
                 pickGroup.style.display = 'block';
-                pickSel.innerHTML = '<option value="">-- Create standalone admin or pick registered user --</option>' +
+                pickSel.innerHTML = '<option value="">-- Enter Gmail manually or select registered user --</option>' +
                     availableWebUsers.map((x) => `<option value="${escapeHtml(x.id)}">${escapeHtml(x.full_name || x.username)} (${escapeHtml(x.email)} • ${x.provider === 'google' ? 'Google' : 'Email'})</option>`).join('');
                 pickSel.value = w ? w.id : '';
                 refreshPremiumSelect(pickSel);
@@ -13462,7 +13932,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
 
         const grid = document.getElementById('au-services-grid');
         if (grid) {
-            const lockedSuper = Boolean(u && u.is_super_admin);
+            const lockedSuper = isSuperTarget;
             const targetObj = u ? { is_super_admin: lockedSuper, services: (u.services || {}) } : { is_super_admin: false, services: {} };
             const tabItems = ADMIN_SERVICES_META.filter((s) => s.group === 'tabs');
             const actionItems = ADMIN_SERVICES_META.filter((s) => s.group !== 'tabs');
@@ -13484,9 +13954,9 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             grid.innerHTML = `
                 <div class="admin-super-lock-note">
                     <strong>Super Admin Exclusive Tabs:</strong>
-                    <span>Access Rules, Site Customizer &amp; Admin Users are locked strictly to the Super Admin login.</span>
+                    <span>Access Rules, Site Customizer, Admin Users &amp; Super Admin Login are locked strictly to the Super Admin login.</span>
                 </div>
-                <div class="admin-services-section-title">Admin Panel Tabs Visibility (ON / OFF)</div>
+                <div class="admin-services-section-title">Admin Console Tabs Visibility (ON / OFF)</div>
                 ${tabItems.map(renderTile).join('')}
                 <div class="admin-services-section-title">Catalog, Product &amp; Report Actions</div>
                 ${actionItems.map(renderTile).join('')}
@@ -13497,7 +13967,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
 
     window.applyAdminServicePreset = function applyAdminServicePreset(preset) {
         const catalogKeys = new Set([
-            'admin_panel_access', 'tab_overview', 'tab_taxonomy', 'tab_products', 'tab_security',
+            'admin_panel_access', 'tab_overview', 'tab_taxonomy', 'tab_products',
             'product_add', 'product_edit', 'product_edit_barcode', 'product_verify',
             'category_add', 'category_edit', 'brand_add', 'brand_edit', 'reports_manage'
         ]);
@@ -13510,11 +13980,31 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         });
     };
 
+    function buildUniqueAdminHandleFromEmail(emailStr, excludeId = null) {
+        const local = String(emailStr || '').split('@')[0] || 'admin';
+        let base = local.toLowerCase().replace(/[^a-z0-9._-]/g, '');
+        if (base.length < 3) base = `adm_${base}`.padEnd(5, '0');
+        base = base.slice(0, 24);
+        const taken = new Set(
+            (state.adminUsersCache || [])
+                .filter((x) => !excludeId || x.id !== excludeId)
+                .map((x) => String(x.username || '').toLowerCase())
+        );
+        if (!taken.has(base)) return base;
+        for (let i = 2; i < 1000; i++) {
+            const candidate = `${base.slice(0, 20)}_${i}`;
+            if (!taken.has(candidate)) return candidate;
+        }
+        return `${base.slice(0, 16)}_${Date.now().toString().slice(-5)}`;
+    }
+
     window.submitAdminUserForm = async function submitAdminUserForm(e) {
         e.preventDefault();
         const idVal = document.getElementById('au-id').value.trim() || null;
         const webUid = document.getElementById('au-website-user-id').value.trim() || null;
-        const emailVal = document.getElementById('au-email').value.trim() || null;
+        const emailVal = document.getElementById('au-email').value.trim().toLowerCase() || null;
+        const existingUsername = document.getElementById('au-username').value.trim();
+        const finalUsername = existingUsername || buildUniqueAdminHandleFromEmail(emailVal, idVal);
         const btn = document.getElementById('au-submit-btn');
         btn.disabled = true;
         btn.textContent = 'Saving...';
@@ -13538,9 +14028,9 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                 body: JSON.stringify({
                     p_token: state.adminSession.token,
                     p_id: idVal,
-                    p_username: document.getElementById('au-username').value.trim(),
+                    p_username: finalUsername,
                     p_display_name: document.getElementById('au-display-name').value.trim(),
-                    p_password: document.getElementById('au-password').value || '',
+                    p_password: '',
                     p_role_label: document.getElementById('au-role').value.trim() || 'Moderator',
                     p_is_active: Boolean(document.getElementById('au-active').checked),
                     p_services: services,
@@ -13590,74 +14080,50 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         }
     };
 
-    // ================= SECURITY & CREDENTIALS TAB =================
+    // ================= SUPER ADMIN LOGIN CREDENTIALS TAB =================
     function renderAdminSecurityPane(pane) {
         const adm = state.adminSession?.admin || {};
         const panelUser = state.adminSession?.panel_username || 'adminpanel';
         const isSuper = Boolean(adm.is_super_admin);
 
+        if (!isSuper) {
+            pane.innerHTML = '<div class="admin-card-box">Only Super Admin can update Super Admin Panel login credentials.</div>';
+            return;
+        }
+
         pane.innerHTML = `
-            <div class="admin-pane-enter">
+            <div class="admin-pane-enter admin-list-stack">
                 <div class="admin-section-head">
                     <div>
-                        <h3>Security &amp; Login Credentials</h3>
-                        <p>Update Admin Panel Gate credentials and Admin Account login username &amp; password.</p>
+                        <h3>Super Admin Panel Login</h3>
+                        <p>Update the single Super Admin username &amp; password used to unlock the Admin Panel. Users granted admin access unlock automatically via Gmail sign-in.</p>
+                    </div>
+                    <div class="admin-head-actions">
+                        <button type="button" class="btn btn-primary btn-compact" id="sec-panel-btn" onclick="document.getElementById('sec-panel-form')?.requestSubmit()">Update Super Admin Login</button>
                     </div>
                 </div>
 
-                <div class="admin-list-stack">
-                    ${isSuper ? `
-                        <form class="admin-card-box" onsubmit="submitPanelCredentialsUpdate(event)">
-                            <h4>1. Change Admin Panel Login (Secret Gate)</h4>
-                            <div class="form-grid">
-                                <div class="form-group">
-                                    <label for="sec-panel-user">Admin Panel Username *</label>
-                                    <input type="text" id="sec-panel-user" class="form-control" value="${escapeHtml(panelUser)}" required minlength="3" />
-                                </div>
-                                <div class="form-group">
-                                    <label for="sec-panel-cur">Current Panel Password *</label>
-                                    <input type="password" id="sec-panel-cur" class="form-control" placeholder="Current password" required />
-                                </div>
-                                <div class="form-group">
-                                    <label for="sec-panel-new">New Panel Password (Optional)</label>
-                                    <input type="password" id="sec-panel-new" class="form-control" placeholder="Min 6 chars (leave blank to keep)" />
-                                </div>
-                                <div class="form-group">
-                                    <label for="sec-panel-conf">Confirm New Password</label>
-                                    <input type="password" id="sec-panel-conf" class="form-control" placeholder="Repeat new password" />
-                                </div>
-                            </div>
-                            <div style="display:flex; justify-content:flex-end; margin-top:12px;">
-                                <button type="submit" class="btn btn-primary" id="sec-panel-btn">Update Panel Credentials</button>
-                            </div>
-                        </form>
-                    ` : ''}
-
-                    <form class="admin-card-box" onsubmit="submitAccountCredentialsUpdate(event)">
-                        <h4>${isSuper ? '2. ' : ''}Change Admin Account Login (@${escapeHtml(adm.username || 'admin')})</h4>
-                        <div class="form-grid">
-                            <div class="form-group">
-                                <label for="sec-acc-user">Admin Account Username *</label>
-                                <input type="text" id="sec-acc-user" class="form-control" value="${escapeHtml(adm.username || '')}" required minlength="3" />
-                            </div>
-                            <div class="form-group">
-                                <label for="sec-acc-cur">Current Account Password *</label>
-                                <input type="password" id="sec-acc-cur" class="form-control" placeholder="Current account password" required />
-                            </div>
-                            <div class="form-group">
-                                <label for="sec-acc-new">New Account Password (Optional)</label>
-                                <input type="password" id="sec-acc-new" class="form-control" placeholder="Min 6 chars (leave blank to keep)" />
-                            </div>
-                            <div class="form-group">
-                                <label for="sec-acc-conf">Confirm New Password</label>
-                                <input type="password" id="sec-acc-conf" class="form-control" placeholder="Repeat new password" />
-                            </div>
+                <form id="sec-panel-form" class="admin-card-box" onsubmit="submitPanelCredentialsUpdate(event)">
+                    <h4>Super Admin Credentials</h4>
+                    <div class="form-grid">
+                        <div class="form-group">
+                            <label for="sec-panel-user">Super Admin Username *</label>
+                            <input type="text" id="sec-panel-user" class="form-control" value="${escapeHtml(panelUser)}" required minlength="3" />
                         </div>
-                        <div style="display:flex; justify-content:flex-end; margin-top:12px;">
-                            <button type="submit" class="btn btn-primary" id="sec-acc-btn">Update Admin Account Credentials</button>
+                        <div class="form-group">
+                            <label for="sec-panel-cur">Current Password *</label>
+                            <input type="password" id="sec-panel-cur" class="form-control" placeholder="Current password" required />
                         </div>
-                    </form>
-                </div>
+                        <div class="form-group">
+                            <label for="sec-panel-new">New Password (Optional)</label>
+                            <input type="password" id="sec-panel-new" class="form-control" placeholder="Min 6 chars (leave blank to keep)" />
+                        </div>
+                        <div class="form-group">
+                            <label for="sec-panel-conf">Confirm New Password</label>
+                            <input type="password" id="sec-panel-conf" class="form-control" placeholder="Repeat new password" />
+                        </div>
+                    </div>
+                </form>
             </div>
         `;
     }
@@ -13669,11 +14135,11 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         const newPass = document.getElementById('sec-panel-new').value;
         const confPass = document.getElementById('sec-panel-conf').value;
         if (newPass && newPass !== confPass) {
-            showToast('New panel passwords do not match.', 'warn');
+            showToast('New passwords do not match.', 'warn');
             return;
         }
         const btn = document.getElementById('sec-panel-btn');
-        btn.disabled = true;
+        if (btn) { btn.disabled = true; btn.textContent = 'Updating...'; }
         try {
             const { data: res } = await supaFetch('/rest/v1/rpc/admin_update_panel_credentials', {
                 method: 'POST',
@@ -13692,61 +14158,14 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                 document.getElementById('sec-panel-cur').value = '';
                 document.getElementById('sec-panel-new').value = '';
                 document.getElementById('sec-panel-conf').value = '';
-                showToast('Admin Panel login credentials updated!');
+                showToast('Super Admin login credentials updated!');
             } else {
                 throw new Error((res && res.message) || 'Update failed');
             }
         } catch (err) {
             showToast(err.message, 'error');
         } finally {
-            btn.disabled = false;
-        }
-    };
-
-    window.submitAccountCredentialsUpdate = async function submitAccountCredentialsUpdate(e) {
-        e.preventDefault();
-        const curPass = document.getElementById('sec-acc-cur').value;
-        const newUser = document.getElementById('sec-acc-user').value.trim();
-        const newPass = document.getElementById('sec-acc-new').value;
-        const confPass = document.getElementById('sec-acc-conf').value;
-        if (newPass && newPass !== confPass) {
-            showToast('New account passwords do not match.', 'warn');
-            return;
-        }
-        const btn = document.getElementById('sec-acc-btn');
-        btn.disabled = true;
-        try {
-            const { data: res } = await supaFetch('/rest/v1/rpc/admin_update_account_credentials', {
-                method: 'POST',
-                useAnon: true,
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    p_token: state.adminSession.token,
-                    p_current_password: curPass,
-                    p_new_username: newUser,
-                    p_new_password: newPass || null
-                })
-            });
-            if (res && res.ok) {
-                state.adminSession.admin.username = res.username || newUser;
-                saveAdminSession(state.adminSession);
-                renderAuthNavbarButton();
-                const ident = document.getElementById('admin-shell-identity');
-                if (ident) {
-                    const adm = state.adminSession.admin;
-                    ident.textContent = `${adm.display_name || adm.username} (@${adm.username}) • ${adm.role_label || 'Admin'}`;
-                }
-                document.getElementById('sec-acc-cur').value = '';
-                document.getElementById('sec-acc-new').value = '';
-                document.getElementById('sec-acc-conf').value = '';
-                showToast('Admin Account login credentials updated!');
-            } else {
-                throw new Error((res && res.message) || 'Update failed');
-            }
-        } catch (err) {
-            showToast(err.message, 'error');
-        } finally {
-            btn.disabled = false;
+            if (btn) { btn.disabled = false; btn.textContent = 'Update Super Admin Login'; }
         }
     };
 

@@ -4732,9 +4732,16 @@
         return compressImageSource(file, maxW, maxH, quality, true);
     }
 
-    // ================= AI BACKGROUND REMOVAL (BRIA RMBG-1.4 + SMART OFFLINE CUTOUT) =================
-    async function removeImageBackgroundAI(imageInput) {
+    // ================= AI BACKGROUND REMOVAL (BRIA RMBG-1.4 + IN-BROWSER IS-NET + SMART CUTOUT V2) =================
+    async function removeImageBackgroundAI(imageInput, options = {}) {
         if (!imageInput) throw new Error('No image data provided.');
+        const isLogo = Boolean(options && options.isLogo);
+        const onProgress = typeof options?.onProgress === 'function' ? options.onProgress : null;
+        const notifyProgress = (label) => {
+            if (onProgress && label) {
+                try { onProgress(label); } catch (e) {}
+            }
+        };
 
         const prepareImageForAI = (srcUrl, maxDim = 1080) => new Promise((resolve, reject) => {
             const img = new Image();
@@ -4854,12 +4861,18 @@
                 dataUrl = await fetchUrlToDataUrl(imageInput);
             } catch (e1) {
                 if (/^https?:\/\//i.test(imageInput)) {
-                    try {
-                        const relayUrl = `https://wsrv.nl/?url=${encodeURIComponent(imageInput)}&output=png&n=-1`;
-                        dataUrl = await fetchUrlToDataUrl(relayUrl);
-                    } catch (e2) {
-                        dataUrl = imageInput;
+                    const relays = [
+                        `https://wsrv.nl/?url=${encodeURIComponent(imageInput)}&output=png&n=-1`,
+                        `https://images.weserv.nl/?url=${encodeURIComponent(imageInput)}&output=png&n=-1`
+                    ];
+                    let relayed = '';
+                    for (const relayUrl of relays) {
+                        try {
+                            relayed = await fetchUrlToDataUrl(relayUrl);
+                            if (relayed && relayed.startsWith('data:image/')) break;
+                        } catch (e2) {}
                     }
+                    dataUrl = relayed || imageInput;
                 } else {
                     dataUrl = imageInput;
                 }
@@ -4868,22 +4881,61 @@
 
         const preparedDataUrl = await prepareImageForAI(dataUrl, 1280).catch(() => dataUrl);
 
+        // Verify a returned cutout actually removed backdrop rather than returning an uncut opaque square
+        const hasMeaningfulCutout = (cutoutDataUrl) => new Promise((resolve) => {
+            if (!cutoutDataUrl || !String(cutoutDataUrl).startsWith('data:image/')) {
+                resolve(false);
+                return;
+            }
+            const img = new Image();
+            img.onload = () => {
+                try {
+                    const w = Math.min(256, Math.max(1, img.naturalWidth || img.width));
+                    const h = Math.min(256, Math.max(1, img.naturalHeight || img.height));
+                    const c = document.createElement('canvas');
+                    c.width = w;
+                    c.height = h;
+                    const ctx = c.getContext('2d', { willReadFrequently: true });
+                    ctx.drawImage(img, 0, 0, w, h);
+                    const px = ctx.getImageData(0, 0, w, h).data;
+                    const total = w * h;
+                    let transparentCount = 0;
+                    for (let i = 3; i < px.length; i += 4) {
+                        if (px[i] < 220) transparentCount++;
+                    }
+                    const corners = [
+                        px[3],
+                        px[((w - 1) * 4) + 3],
+                        px[((h - 1) * w * 4) + 3],
+                        px[(((h - 1) * w + (w - 1)) * 4) + 3]
+                    ];
+                    const anyCornerClear = corners.some((a) => a < 220);
+                    resolve(transparentCount >= Math.max(1, total * 0.005) || (anyCornerClear && transparentCount >= 4));
+                } catch (e) {
+                    resolve(true);
+                }
+            };
+            img.onerror = () => resolve(false);
+            img.src = cutoutDataUrl;
+        });
+
         // 1. Try local background-removal proxy ONLY if running on localhost/desktop Node server
         const isLocalHost = window.location && /^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname || '');
         if (isLocalHost) {
             try {
+                notifyProgress('Local AI...');
                 const ac = new AbortController();
-                const t = setTimeout(() => ac.abort(), 30000);
+                const t = setTimeout(() => ac.abort(), 18000);
                 try {
                     const proxyRes = await fetch('/api/remove-bg-ai', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ image: preparedDataUrl, timeoutMs: 30000 }),
+                        body: JSON.stringify({ image: preparedDataUrl, timeoutMs: 18000 }),
                         signal: ac.signal
                     });
                     if (proxyRes.ok) {
                         const j = await proxyRes.json().catch(() => null);
-                        if (j && j.success && j.image && j.image.startsWith('data:image/')) {
+                        if (j && j.success && j.image && j.image.startsWith('data:image/') && await hasMeaningfulCutout(j.image)) {
                             return { dataUrl: await trimTransparentCutout(j.image, 1080), engine: 'BRIA RMBG-1.4 AI' };
                         }
                     }
@@ -4894,7 +4946,7 @@
         }
 
         // 2. Direct browser AI Hugging Face Spaces (multi-engine failover with proper PNG/slider extraction)
-        const tryGradioSpace = async (hfBase, endpoint, label, spaceTimeoutMs = 38000) => {
+        const tryGradioSpace = async (hfBase, endpoint, label, spaceTimeoutMs = 12000) => {
             const ac = new AbortController();
             const t = setTimeout(() => ac.abort(), spaceTimeoutMs);
             try {
@@ -4952,26 +5004,448 @@
                     r.onloadend = () => resolve(r.result);
                     r.readAsDataURL(resBlob);
                 });
+                if (!(await hasMeaningfulCutout(cutoutDataUrl))) return null;
                 return { dataUrl: await trimTransparentCutout(cutoutDataUrl, 1080), engine: label };
             } finally {
                 clearTimeout(t);
             }
         };
 
-        if (preparedDataUrl.startsWith('data:image/')) {
-            const spaces = [
-                ['https://not-lain-background-removal.hf.space', '/image', 'RMBG-1.4 AI', 28000],
-                ['https://briaai-bria-rmbg-1-4.hf.space', '/run', 'BRIA RMBG-1.4 AI', 38000]
-            ];
-            for (const [base, ep, lbl, tMs] of spaces) {
-                try {
-                    const aiRes = await tryGradioSpace(base, ep, lbl, tMs);
-                    if (aiRes && aiRes.dataUrl) return aiRes;
-                } catch (e) {}
+        // 2b. True In-Browser Neural Network AI (@imgly/background-removal IS-Net ONNX) — cached in browser after first run
+        const loadImglyModule = () => {
+            if (window._slpImglyBgModPromise) return window._slpImglyBgModPromise;
+            window._slpImglyBgModPromise = (async () => {
+                const cdns = [
+                    'https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.7.0/+esm',
+                    'https://unpkg.com/@imgly/background-removal@1.7.0/dist/index.mjs'
+                ];
+                let lastErr = null;
+                for (const modUrl of cdns) {
+                    try {
+                        const mod = await import(modUrl);
+                        if (mod && typeof mod.removeBackground === 'function') return mod;
+                    } catch (e) {
+                        lastErr = e;
+                    }
+                }
+                window._slpImglyBgModPromise = null;
+                throw lastErr || new Error('In-browser AI module unavailable');
+            })();
+            return window._slpImglyBgModPromise;
+        };
+
+        const tryBrowserNeuralAI = async () => {
+            if (!preparedDataUrl.startsWith('data:image/')) return null;
+            const mod = await Promise.race([
+                loadImglyModule(),
+                new Promise((_, reject) => setTimeout(() => reject(new Error('AI loader timeout')), 12000))
+            ]);
+            const srcRes = await fetch(preparedDataUrl);
+            const srcBlob = await srcRes.blob();
+            let lastPct = -1;
+            const runWithModel = async (modelName) => {
+                return await Promise.race([
+                    mod.removeBackground(srcBlob, {
+                        model: modelName,
+                        output: { format: 'image/png', quality: 1, type: 'foreground' },
+                        progress: (_key, current, total) => {
+                            if (total > 0) {
+                                const pct = Math.min(99, Math.max(1, Math.round((current / total) * 100)));
+                                if (pct !== lastPct && (pct === 100 || pct - lastPct >= 8)) {
+                                    lastPct = pct;
+                                    notifyProgress(`AI ${pct}%...`);
+                                }
+                            } else {
+                                notifyProgress('AI Segmenting...');
+                            }
+                        }
+                    }),
+                    new Promise((_, reject) => setTimeout(() => reject(new Error('Browser AI timeout')), 65000))
+                ]);
+            };
+            notifyProgress('Loading AI...');
+            let outBlob = null;
+            try {
+                outBlob = await runWithModel('isnet_fp16');
+            } catch (eFp16) {
+                outBlob = await runWithModel('isnet_quint8');
             }
+            if (!outBlob || !outBlob.size) return null;
+            const cutoutDataUrl = await new Promise((resolve, reject) => {
+                const r = new FileReader();
+                r.onloadend = () => resolve(r.result);
+                r.onerror = () => reject(new Error('Failed to read AI cutout'));
+                r.readAsDataURL(outBlob);
+            });
+            if (!(await hasMeaningfulCutout(cutoutDataUrl))) return null;
+            return { dataUrl: await trimTransparentCutout(cutoutDataUrl, 1080), engine: 'IS-Net Neural AI' };
+        };
+
+        if (preparedDataUrl.startsWith('data:image/')) {
+            // Try fast online RMBG-1.4 space first (10s cap so sleeping space fails over rapidly)
+            try {
+                notifyProgress('RMBG AI...');
+                const fastAi = await tryGradioSpace('https://not-lain-background-removal.hf.space', '/image', 'RMBG-1.4 AI', 10000);
+                if (fastAi && fastAi.dataUrl) return fastAi;
+            } catch (e) {}
+
+            // Reliable In-Browser Neural Network AI (runs locally on WASM/WebGPU & caches model weights)
+            try {
+                const neuralAi = await tryBrowserNeuralAI();
+                if (neuralAi && neuralAi.dataUrl) return neuralAi;
+            } catch (e) {}
+
+            // Secondary HF Space backup if browser WASM/CDN blocked
+            try {
+                notifyProgress('Backup AI...');
+                const backupAi = await tryGradioSpace('https://briaai-bria-rmbg-1-4.hf.space', '/run', 'BRIA RMBG-1.4 AI', 14000);
+                if (backupAi && backupAi.dataUrl) return backupAi;
+            } catch (e) {}
         }
 
-        // 3. Offline Smart Cutout Fallback (Edge-Sealed Border Flood-Fill + Component Pruning + Edge Feathering)
+        // 3. Offline Smart Cutout v2 Fallback (Multi-Ring Sampling + Shadow-Aware Backdrop + Frame/Hole Removal + Anti-Halo)
+        notifyProgress('Smart Cutout...');
+        const smartCutoutRgba = (pixels, w, h, opts = {}) => {
+            const total = w * h;
+            if (!total) return;
+            const logoMode = Boolean(opts.isLogo);
+            const colorDist = (r1, g1, b1, r2, g2, b2) => {
+                const dr = r1 - r2, dg = g1 - g2, db = b1 - b2;
+                return Math.sqrt((dr * dr * 0.299) + (dg * dg * 0.587) + (db * db * 0.114));
+            };
+            const lumaOf = (r, g, b) => (r * 0.299 + g * 0.587 + b * 0.114);
+            const chromaOf = (r, g, b) => (Math.max(r, g, b) - Math.min(r, g, b));
+
+            // 1. Sample multiple perimeter rings + corner patches so thin borders/frames don't hide the true backdrop
+            const samples = [];
+            const step = Math.max(1, Math.floor(Math.min(w, h) / 64));
+            const addSample = (pxIdx) => {
+                if (pixels[pxIdx + 3] < 20) return;
+                const r = pixels[pxIdx], g = pixels[pxIdx + 1], b = pixels[pxIdx + 2];
+                for (let i = 0; i < samples.length; i++) {
+                    if (colorDist(r, g, b, samples[i].r, samples[i].g, samples[i].b) < 14) {
+                        samples[i].r = (samples[i].r * samples[i].n + r) / (samples[i].n + 1);
+                        samples[i].g = (samples[i].g * samples[i].n + g) / (samples[i].n + 1);
+                        samples[i].b = (samples[i].b * samples[i].n + b) / (samples[i].n + 1);
+                        samples[i].n++;
+                        return;
+                    }
+                }
+                samples.push({ r, g, b, n: 1 });
+            };
+            const ringInsets = [0, Math.max(1, Math.round(Math.min(w, h) * 0.02)), Math.max(2, Math.round(Math.min(w, h) * 0.045))];
+            for (const ins of ringInsets) {
+                const x0 = Math.min(w - 1, ins), x1 = Math.max(x0, w - 1 - ins);
+                const y0 = Math.min(h - 1, ins), y1 = Math.max(y0, h - 1 - ins);
+                for (let x = x0; x <= x1; x += step) {
+                    addSample((y0 * w + x) * 4);
+                    addSample((y1 * w + x) * 4);
+                }
+                for (let y = y0; y <= y1; y += step) {
+                    addSample((y * w + x0) * 4);
+                    addSample((y * w + x1) * 4);
+                }
+            }
+            const cSizeX = Math.max(2, Math.round(w * 0.06));
+            const cSizeY = Math.max(2, Math.round(h * 0.06));
+            const cStep = Math.max(1, Math.floor(Math.min(cSizeX, cSizeY) / 6));
+            for (let y = 0; y < cSizeY; y += cStep) {
+                for (let x = 0; x < cSizeX; x += cStep) {
+                    addSample((y * w + x) * 4);
+                    addSample((y * w + (w - 1 - x)) * 4);
+                    addSample(((h - 1 - y) * w + x) * 4);
+                    addSample(((h - 1 - y) * w + (w - 1 - x)) * 4);
+                }
+            }
+            samples.sort((a, b) => b.n - a.n);
+            const totalSamples = samples.reduce((acc, s) => acc + s.n, 0);
+            const bgPalette = samples.filter((s, idx) => idx === 0 || s.n >= totalSamples * 0.04).slice(0, 4);
+            if (!bgPalette.length) return;
+
+            for (let i = 0; i < bgPalette.length; i++) {
+                bgPalette[i].l = lumaOf(bgPalette[i].r, bgPalette[i].g, bgPalette[i].b);
+                bgPalette[i].c = chromaOf(bgPalette[i].r, bgPalette[i].g, bgPalette[i].b);
+            }
+            const primaryBg = bgPalette[0];
+            const tolerance = logoMode ? 32 : 27;
+
+            // Shadow-tolerant & chroma-aware background distance
+            const minBgDist = (r, g, b) => {
+                let best = 999;
+                const pxL = lumaOf(r, g, b);
+                const pxC = chromaOf(r, g, b);
+                for (let i = 0; i < bgPalette.length; i++) {
+                    const bg = bgPalette[i];
+                    let d = colorDist(r, g, b, bg.r, bg.g, bg.b);
+                    // On neutral studio backdrops (white/off-white/light gray), absorb natural studio vignette/shadows without eating dark or colored objects
+                    if (bg.c <= 24 && pxC <= 26) {
+                        const cDiff = Math.max(Math.abs((r - g) - (bg.r - bg.g)), Math.abs((g - b) - (bg.g - bg.b)));
+                        if (cDiff <= 18) {
+                            if (bg.l >= 195 && pxL >= Math.max(145, bg.l - 82)) {
+                                d = Math.min(d, (bg.l - pxL) * 0.31 + cDiff * 0.65);
+                            } else if (bg.l < 195 && Math.abs(pxL - bg.l) <= 42) {
+                                d = Math.min(d, Math.abs(pxL - bg.l) * 0.52 + cDiff * 0.65);
+                            }
+                        }
+                    }
+                    if (d < best) best = d;
+                }
+                return best;
+            };
+
+            // 2. Soft Leak-Guard (non-dilated!) ONLY for non-logo product photos so white highlights don't bleed into white backdrops,
+            //    while thin borders/shadow edges do NOT form an impenetrable rectangular wall.
+            const leakGuard = new Uint8Array(total);
+            if (!logoMode) {
+                for (let y = 1; y < h - 1; y++) {
+                    for (let x = 1; x < w - 1; x++) {
+                        const idx = y * w + x;
+                        const p = idx * 4;
+                        if (pixels[p + 3] < 20) continue;
+                        const dSelf = minBgDist(pixels[p], pixels[p + 1], pixels[p + 2]);
+                        if (dSelf > tolerance * 0.92) {
+                            leakGuard[idx] = 1;
+                        }
+                    }
+                }
+            }
+
+            const mask = new Uint8Array(total).fill(255);
+            const visited = new Uint8Array(total);
+            const queue = new Int32Array(total);
+            let head = 0, tail = 0;
+
+            const trySeed = (idx, strictTol = tolerance) => {
+                if (visited[idx]) return;
+                const p = idx * 4;
+                if (pixels[p + 3] < 20 || minBgDist(pixels[p], pixels[p + 1], pixels[p + 2]) <= strictTol) {
+                    visited[idx] = 1;
+                    queue[tail++] = idx;
+                }
+            };
+
+            // Seed from outer perimeter + 4 extreme corners (safely bypasses 1-3px frame margins/artifacts)
+            for (let x = 0; x < w; x++) { trySeed(x); trySeed((h - 1) * w + x); }
+            for (let y = 0; y < h; y++) { trySeed(y * w); trySeed(y * w + (w - 1)); }
+            const cornerInsetX = Math.max(2, Math.round(w * 0.035));
+            const cornerInsetY = Math.max(2, Math.round(h * 0.035));
+            for (let y = 0; y < cornerInsetY; y++) {
+                for (let x = 0; x < cornerInsetX; x++) {
+                    trySeed(y * w + x, tolerance * 0.72);
+                    trySeed(y * w + (w - 1 - x), tolerance * 0.72);
+                    trySeed((h - 1 - y) * w + x, tolerance * 0.72);
+                    trySeed((h - 1 - y) * w + (w - 1 - x), tolerance * 0.72);
+                }
+            }
+
+            while (head < tail) {
+                const curr = queue[head++];
+                mask[curr] = 0;
+                const cx = curr % w, cy = (curr / w) | 0;
+                if (cx > 0 && !leakGuard[curr - 1]) trySeed(curr - 1);
+                if (cx < w - 1 && !leakGuard[curr + 1]) trySeed(curr + 1);
+                if (cy > 0 && !leakGuard[curr - w]) trySeed(curr - w);
+                if (cy < h - 1 && !leakGuard[curr + w]) trySeed(curr + w);
+            }
+
+            // 3. Enclosed Pocket & Rectangular Frame ("kotuwa") Removal:
+            //    Find uniform backdrop-matching pockets trapped inside rectangular card borders, bottle handles, or logo letter holes (O, A, R, e).
+            const pocketVisited = new Uint8Array(total);
+            const pocketTol = logoMode ? tolerance * 0.92 : Math.min(20, tolerance * 0.72);
+            const marginZoneX = Math.max(4, Math.round(w * 0.16));
+            const marginZoneY = Math.max(4, Math.round(h * 0.16));
+
+            for (let i = 0; i < total; i++) {
+                if (mask[i] !== 255 || pocketVisited[i]) continue;
+                const p0 = i * 4;
+                if (pixels[p0 + 3] >= 20 && minBgDist(pixels[p0], pixels[p0 + 1], pixels[p0 + 2]) > pocketTol) continue;
+
+                let qH = 0, qT = 0;
+                let minX = w, maxX = -1, minY = h, maxY = -1;
+                let sumDistCornerBg = 0;
+                pocketVisited[i] = 1;
+                queue[qT++] = i;
+
+                while (qH < qT) {
+                    const cur = queue[qH++];
+                    const cx = cur % w, cy = (cur / w) | 0;
+                    if (cx < minX) minX = cx;
+                    if (cx > maxX) maxX = cx;
+                    if (cy < minY) minY = cy;
+                    if (cy > maxY) maxY = cy;
+                    const cp = cur * 4;
+                    sumDistCornerBg += colorDist(pixels[cp], pixels[cp + 1], pixels[cp + 2], primaryBg.r, primaryBg.g, primaryBg.b);
+
+                    if (cx > 0) {
+                        const n = cur - 1;
+                        if (mask[n] === 255 && !pocketVisited[n]) {
+                            const np = n * 4;
+                            if (pixels[np + 3] < 20 || minBgDist(pixels[np], pixels[np + 1], pixels[np + 2]) <= pocketTol) {
+                                pocketVisited[n] = 1; queue[qT++] = n;
+                            }
+                        }
+                    }
+                    if (cx < w - 1) {
+                        const n = cur + 1;
+                        if (mask[n] === 255 && !pocketVisited[n]) {
+                            const np = n * 4;
+                            if (pixels[np + 3] < 20 || minBgDist(pixels[np], pixels[np + 1], pixels[np + 2]) <= pocketTol) {
+                                pocketVisited[n] = 1; queue[qT++] = n;
+                            }
+                        }
+                    }
+                    if (cy > 0) {
+                        const n = cur - w;
+                        if (mask[n] === 255 && !pocketVisited[n]) {
+                            const np = n * 4;
+                            if (pixels[np + 3] < 20 || minBgDist(pixels[np], pixels[np + 1], pixels[np + 2]) <= pocketTol) {
+                                pocketVisited[n] = 1; queue[qT++] = n;
+                            }
+                        }
+                    }
+                    if (cy < h - 1) {
+                        const n = cur + w;
+                        if (mask[n] === 255 && !pocketVisited[n]) {
+                            const np = n * 4;
+                            if (pixels[np + 3] < 20 || minBgDist(pixels[np], pixels[np + 1], pixels[np + 2]) <= pocketTol) {
+                                pocketVisited[n] = 1; queue[qT++] = n;
+                            }
+                        }
+                    }
+                }
+
+                const avgPrimaryDist = sumDistCornerBg / Math.max(1, qT);
+                const touchesFrameZone = (minX <= marginZoneX || maxX >= w - 1 - marginZoneX || minY <= marginZoneY || maxY >= h - 1 - marginZoneY);
+                const bboxW = maxX - minX + 1;
+                const bboxH = maxY - minY + 1;
+                const spansWide = (bboxW >= w * 0.48 || bboxH >= h * 0.48);
+
+                // Remove enclosed pocket when:
+                // - In logo mode: any uniform backdrop pocket >= 9px (handles 'O', 'A', 'R', 'e' cutouts cleanly)
+                // - In product mode: uniform backdrop pocket trapped inside a rectangular border (touches outer frame zone OR wraps wide around product OR is a tight-matching enclosed gap >= 0.35% area matching primaryBg closely)
+                const isEnclosedBg = logoMode
+                    ? (qT >= 9 && avgPrimaryDist <= 28)
+                    : (
+                        (qT >= Math.max(64, total * 0.015) && (touchesFrameZone || spansWide) && avgPrimaryDist <= 24) ||
+                        (qT >= Math.max(120, total * 0.008) && avgPrimaryDist <= 10 && touchesFrameZone)
+                    );
+
+                if (isEnclosedBg) {
+                    for (let k = 0; k < qT; k++) mask[queue[k]] = 0;
+                }
+            }
+
+            // 4. Peel 1-2px residual outer fringe halo where pixels match background next to cleared pixels
+            for (let pass = 0; pass < 2; pass++) {
+                const peel = [];
+                for (let y = 1; y < h - 1; y++) {
+                    for (let x = 1; x < w - 1; x++) {
+                        const idx = y * w + x;
+                        if (mask[idx] !== 255) continue;
+                        if (mask[idx - 1] !== 0 && mask[idx + 1] !== 0 && mask[idx - w] !== 0 && mask[idx + w] !== 0) continue;
+                        const p = idx * 4;
+                        if (minBgDist(pixels[p], pixels[p + 1], pixels[p + 2]) <= tolerance * 0.88) {
+                            peel.push(idx);
+                        }
+                    }
+                }
+                for (let k = 0; k < peel.length; k++) mask[peel[k]] = 0;
+            }
+
+            // 5. Connected-component pruning: remove stray noise islands AND disconnected thin outer frame borders ("kotuwa" frame lines)
+            const compLabel = new Int32Array(total);
+            const compStats = [null];
+            let nextComp = 1;
+            const cxMin = w * 0.24, cxMax = w * 0.76, cyMin = h * 0.24, cyMax = h * 0.76;
+            const fEdgeX = Math.max(3, Math.round(w * 0.06));
+            const fEdgeY = Math.max(3, Math.round(h * 0.06));
+
+            for (let i = 0; i < total; i++) {
+                if (mask[i] !== 255 || compLabel[i] !== 0) continue;
+                const lbl = nextComp++;
+                let qH = 0, qT = 0, count = 0, inCenter = false;
+                let minX = w, maxX = -1, minY = h, maxY = -1;
+                compLabel[i] = lbl;
+                queue[qT++] = i;
+                while (qH < qT) {
+                    const cur = queue[qH++];
+                    count++;
+                    const cx = cur % w, cy = (cur / w) | 0;
+                    if (cx < minX) minX = cx;
+                    if (cx > maxX) maxX = cx;
+                    if (cy < minY) minY = cy;
+                    if (cy > maxY) maxY = cy;
+                    if (!inCenter && cx >= cxMin && cx <= cxMax && cy >= cyMin && cy <= cyMax) inCenter = true;
+                    if (cx > 0 && mask[cur - 1] === 255 && !compLabel[cur - 1]) { compLabel[cur - 1] = lbl; queue[qT++] = cur - 1; }
+                    if (cx < w - 1 && mask[cur + 1] === 255 && !compLabel[cur + 1]) { compLabel[cur + 1] = lbl; queue[qT++] = cur + 1; }
+                    if (cy > 0 && mask[cur - w] === 255 && !compLabel[cur - w]) { compLabel[cur - w] = lbl; queue[qT++] = cur - w; }
+                    if (cy < h - 1 && mask[cur + w] === 255 && !compLabel[cur + w]) { compLabel[cur + w] = lbl; queue[qT++] = cur + w; }
+                }
+                const boxArea = Math.max(1, (maxX - minX + 1) * (maxY - minY + 1));
+                const fillRatio = count / boxArea;
+                const looksLikeHollowFrame = (!inCenter && (maxX - minX + 1) >= w * 0.5 && (maxY - minY + 1) >= h * 0.5 && fillRatio < 0.14);
+                const nearOuterRimOnly = (maxX <= fEdgeX || minX >= w - 1 - fEdgeX || maxY <= fEdgeY || minY >= h - 1 - fEdgeY);
+                compStats.push({ count, inCenter, looksLikeHollowFrame, nearOuterRimOnly });
+            }
+
+            let maxCompSize = 0;
+            for (let c = 1; c < compStats.length; c++) {
+                if (!compStats[c].looksLikeHollowFrame && compStats[c].count > maxCompSize) {
+                    maxCompSize = compStats[c].count;
+                }
+            }
+            for (let i = 0; i < total; i++) {
+                const lbl = compLabel[i];
+                if (lbl > 0) {
+                    const st = compStats[lbl];
+                    if (st.looksLikeHollowFrame || (st.nearOuterRimOnly && st.count < maxCompSize * 0.12)) {
+                        mask[i] = 0;
+                    } else if (!logoMode && (st.count < maxCompSize * 0.035 || (!st.inCenter && st.count < maxCompSize * 0.22))) {
+                        mask[i] = 0;
+                    } else if (logoMode && st.count < Math.max(4, total * 0.00015)) {
+                        mask[i] = 0;
+                    }
+                }
+            }
+
+            // 6. Edge Feathering + Anti-Halo Color Decontamination
+            const featherRadius = logoMode ? 1 : 2;
+            const softMask = new Uint8Array(mask);
+            for (let y = featherRadius; y < h - featherRadius; y++) {
+                for (let x = featherRadius; x < w - featherRadius; x++) {
+                    const idx = y * w + x;
+                    if (mask[idx] === 255) {
+                        let bgHits = 0, totalChecks = 0;
+                        for (let dy = -featherRadius; dy <= featherRadius; dy++) {
+                            for (let dx = -featherRadius; dx <= featherRadius; dx++) {
+                                if (dx === 0 && dy === 0) continue;
+                                totalChecks++;
+                                if (mask[(y + dy) * w + (x + dx)] === 0) bgHits++;
+                            }
+                        }
+                        if (bgHits > 0) {
+                            const p = idx * 4;
+                            const dist = minBgDist(pixels[p], pixels[p + 1], pixels[p + 2]);
+                            const colorWeight = Math.min(1, Math.max(0, (dist - tolerance * 0.5) / (tolerance * 0.95)));
+                            const edgeWeight = 1 - (bgHits / totalChecks) * 0.48;
+                            const alphaNorm = Math.min(1, Math.max(0.18, colorWeight * 0.62 + edgeWeight * 0.38));
+                            softMask[idx] = Math.round(alphaNorm * 255);
+                            if (alphaNorm < 0.92 && dist < tolerance * 1.4) {
+                                const spill = Math.min(0.45, (1 - alphaNorm) * 0.55);
+                                pixels[p] = Math.max(0, Math.min(255, Math.round((pixels[p] - primaryBg.r * spill) / Math.max(0.5, 1 - spill))));
+                                pixels[p + 1] = Math.max(0, Math.min(255, Math.round((pixels[p + 1] - primaryBg.g * spill) / Math.max(0.5, 1 - spill))));
+                                pixels[p + 2] = Math.max(0, Math.min(255, Math.round((pixels[p + 2] - primaryBg.b * spill) / Math.max(0.5, 1 - spill))));
+                            }
+                        }
+                    }
+                }
+            }
+            for (let i = 0; i < total; i++) {
+                pixels[i * 4 + 3] = Math.min(pixels[i * 4 + 3], softMask[i]);
+            }
+        };
+        if (typeof window !== 'undefined') window._slpSmartCutoutRgba = smartCutoutRgba;
+
         const localCutout = await new Promise((resolve, reject) => {
             const img = new Image();
             if (/^https?:\/\//i.test(preparedDataUrl)) img.crossOrigin = 'anonymous';
@@ -4989,191 +5463,7 @@
                     ctx.drawImage(img, 0, 0, w, h);
 
                     const imgData = ctx.getImageData(0, 0, w, h);
-                    const pixels = imgData.data;
-                    const total = w * h;
-                    const colorDist = (r1, g1, b1, r2, g2, b2) => {
-                        const dr = r1 - r2, dg = g1 - g2, db = b1 - b2;
-                        return Math.sqrt((dr * dr * 0.299) + (dg * dg * 0.587) + (db * db * 0.114));
-                    };
-
-                    const samples = [];
-                    const step = Math.max(1, Math.floor(Math.min(w, h) / 64));
-                    const addSample = (pxIdx) => {
-                        if (pixels[pxIdx + 3] < 20) return;
-                        const r = pixels[pxIdx], g = pixels[pxIdx + 1], b = pixels[pxIdx + 2];
-                        for (let i = 0; i < samples.length; i++) {
-                            if (colorDist(r, g, b, samples[i].r, samples[i].g, samples[i].b) < 15) {
-                                samples[i].r = (samples[i].r * samples[i].n + r) / (samples[i].n + 1);
-                                samples[i].g = (samples[i].g * samples[i].n + g) / (samples[i].n + 1);
-                                samples[i].b = (samples[i].b * samples[i].n + b) / (samples[i].n + 1);
-                                samples[i].n++;
-                                return;
-                            }
-                        }
-                        samples.push({ r, g, b, n: 1 });
-                    };
-                    for (let x = 0; x < w; x += step) {
-                        addSample(x * 4);
-                        addSample(((h - 1) * w + x) * 4);
-                    }
-                    for (let y = 0; y < h; y += step) {
-                        addSample((y * w) * 4);
-                        addSample((y * w + (w - 1)) * 4);
-                    }
-                    samples.sort((a, b) => b.n - a.n);
-                    const bgPalette = samples.slice(0, 3);
-                    if (!bgPalette.length) {
-                        resolve(canvas.toDataURL('image/png'));
-                        return;
-                    }
-
-                    const tolerance = 24;
-                    const minBgDist = (r, g, b) => {
-                        let best = 999;
-                        for (let i = 0; i < bgPalette.length; i++) {
-                            const d = colorDist(r, g, b, bgPalette[i].r, bgPalette[i].g, bgPalette[i].b);
-                            if (d < best) best = d;
-                        }
-                        return best;
-                    };
-
-                    // Edge-Barrier Map: prevent BFS from tunneling across sharp product contours into interior white labels
-                    const rawEdge = new Uint8Array(total);
-                    const edgeThresh = 22;
-                    for (let y = 1; y < h - 1; y++) {
-                        for (let x = 1; x < w - 1; x++) {
-                            const idx = y * w + x;
-                            const p = idx * 4;
-                            const pR = p + 4, pD = (idx + w) * 4;
-                            const d1 = colorDist(pixels[p], pixels[p + 1], pixels[p + 2], pixels[pR], pixels[pR + 1], pixels[pR + 2]);
-                            const d2 = colorDist(pixels[p], pixels[p + 1], pixels[p + 2], pixels[pD], pixels[pD + 1], pixels[pD + 2]);
-                            if (d1 > edgeThresh || d2 > edgeThresh) {
-                                rawEdge[idx] = 1;
-                            }
-                        }
-                    }
-                    const barrier = new Uint8Array(total);
-                    for (let y = 1; y < h - 1; y++) {
-                        for (let x = 1; x < w - 1; x++) {
-                            const idx = y * w + x;
-                            if (rawEdge[idx]) {
-                                barrier[idx] = 1;
-                                barrier[idx - 1] = 1;
-                                barrier[idx + 1] = 1;
-                                barrier[idx - w] = 1;
-                                barrier[idx + w] = 1;
-                            }
-                        }
-                    }
-
-                    const mask = new Uint8Array(total).fill(255);
-                    const visited = new Uint8Array(total);
-                    const queue = new Int32Array(total);
-                    let head = 0, tail = 0;
-                    const trySeed = (idx) => {
-                        if (visited[idx] || barrier[idx]) return;
-                        const p = idx * 4;
-                        if (pixels[p + 3] < 20 || minBgDist(pixels[p], pixels[p + 1], pixels[p + 2]) <= tolerance) {
-                            visited[idx] = 1;
-                            queue[tail++] = idx;
-                        }
-                    };
-                    for (let x = 0; x < w; x++) { trySeed(x); trySeed((h - 1) * w + x); }
-                    for (let y = 0; y < h; y++) { trySeed(y * w); trySeed(y * w + (w - 1)); }
-                    while (head < tail) {
-                        const curr = queue[head++];
-                        mask[curr] = 0;
-                        const cx = curr % w, cy = Math.floor(curr / w);
-                        if (cx > 0) trySeed(curr - 1);
-                        if (cx < w - 1) trySeed(curr + 1);
-                        if (cy > 0) trySeed(curr - w);
-                        if (cy < h - 1) trySeed(curr + w);
-                    }
-
-                    // Peel 1-2px outer barrier halo where pixels strongly match background outside foreground core
-                    for (let pass = 0; pass < 2; pass++) {
-                        const peel = [];
-                        for (let y = 1; y < h - 1; y++) {
-                            for (let x = 1; x < w - 1; x++) {
-                                const idx = y * w + x;
-                                if (mask[idx] !== 255) continue;
-                                const adjBg = mask[idx - 1] === 0 || mask[idx + 1] === 0 || mask[idx - w] === 0 || mask[idx + w] === 0;
-                                if (!adjBg) continue;
-                                const p = idx * 4;
-                                if (minBgDist(pixels[p], pixels[p + 1], pixels[p + 2]) <= tolerance * 0.85) {
-                                    peel.push(idx);
-                                }
-                            }
-                        }
-                        for (let k = 0; k < peel.length; k++) mask[peel[k]] = 0;
-                    }
-
-                    // Connected-component pruning: remove tiny stray corner noise blobs (< 3% of main subject)
-                    const compLabel = new Int32Array(total);
-                    const compSizes = [0];
-                    const compTouchesCenter = [false];
-                    let nextComp = 1;
-                    const cxMin = w * 0.2, cxMax = w * 0.8, cyMin = h * 0.2, cyMax = h * 0.8;
-                    for (let i = 0; i < total; i++) {
-                        if (mask[i] !== 255 || compLabel[i] !== 0) continue;
-                        const lbl = nextComp++;
-                        let qH = 0, qT = 0, count = 0, inCenter = false;
-                        compLabel[i] = lbl;
-                        queue[qT++] = i;
-                        while (qH < qT) {
-                            const cur = queue[qH++];
-                            count++;
-                            const cx = cur % w, cy = Math.floor(cur / w);
-                            if (!inCenter && cx >= cxMin && cx <= cxMax && cy >= cyMin && cy <= cyMax) inCenter = true;
-                            if (cx > 0 && mask[cur - 1] === 255 && !compLabel[cur - 1]) { compLabel[cur - 1] = lbl; queue[qT++] = cur - 1; }
-                            if (cx < w - 1 && mask[cur + 1] === 255 && !compLabel[cur + 1]) { compLabel[cur + 1] = lbl; queue[qT++] = cur + 1; }
-                            if (cy > 0 && mask[cur - w] === 255 && !compLabel[cur - w]) { compLabel[cur - w] = lbl; queue[qT++] = cur - w; }
-                            if (cy < h - 1 && mask[cur + w] === 255 && !compLabel[cur + w]) { compLabel[cur + w] = lbl; queue[qT++] = cur + w; }
-                        }
-                        compSizes.push(count);
-                        compTouchesCenter.push(inCenter);
-                    }
-                    let maxCompSize = 0;
-                    for (let c = 1; c < compSizes.length; c++) {
-                        if (compSizes[c] > maxCompSize) maxCompSize = compSizes[c];
-                    }
-                    for (let i = 0; i < total; i++) {
-                        const lbl = compLabel[i];
-                        if (lbl > 0) {
-                            const sz = compSizes[lbl];
-                            if (sz < maxCompSize * 0.04 || (!compTouchesCenter[lbl] && sz < maxCompSize * 0.25)) {
-                                mask[i] = 0;
-                            }
-                        }
-                    }
-
-                    const featherRadius = 2;
-                    const softMask = new Uint8Array(mask);
-                    for (let y = featherRadius; y < h - featherRadius; y++) {
-                        for (let x = featherRadius; x < w - featherRadius; x++) {
-                            const idx = y * w + x;
-                            if (mask[idx] === 255) {
-                                let bgHits = 0, totalChecks = 0;
-                                for (let dy = -featherRadius; dy <= featherRadius; dy++) {
-                                    for (let dx = -featherRadius; dx <= featherRadius; dx++) {
-                                        if (dx === 0 && dy === 0) continue;
-                                        totalChecks++;
-                                        if (mask[(y + dy) * w + (x + dx)] === 0) bgHits++;
-                                    }
-                                }
-                                if (bgHits > 0) {
-                                    const p = idx * 4;
-                                    const dist = minBgDist(pixels[p], pixels[p + 1], pixels[p + 2]);
-                                    const colorWeight = Math.min(1, Math.max(0, (dist - tolerance * 0.55) / (tolerance * 0.95)));
-                                    const edgeWeight = 1 - (bgHits / totalChecks) * 0.5;
-                                    softMask[idx] = Math.round(Math.min(1, Math.max(0.18, colorWeight * 0.65 + edgeWeight * 0.35)) * 255);
-                                }
-                            }
-                        }
-                    }
-                    for (let i = 0; i < total; i++) {
-                        pixels[i * 4 + 3] = Math.min(pixels[i * 4 + 3], softMask[i]);
-                    }
+                    smartCutoutRgba(imgData.data, w, h, { isLogo });
                     ctx.putImageData(imgData, 0, 0);
                     resolve(canvas.toDataURL('image/png'));
                 } catch (err) {
@@ -5189,7 +5479,7 @@
             img.src = preparedDataUrl;
         });
 
-        return { dataUrl: await trimTransparentCutout(localCutout, 1080), engine: 'Offline Smart Cutout' };
+        return { dataUrl: await trimTransparentCutout(localCutout, 1080), engine: 'Smart Cutout v2' };
     }
 
     function setAiBgVisualState(previewEl, btnEl, isActive, flashDone = false) {
@@ -5226,14 +5516,10 @@
         const metaEl = document.getElementById(`${prefix}-image-meta`);
         const previewEl = document.getElementById(`${prefix}-image-preview`);
 
-        const alreadyCutout = Boolean(previewEl && previewEl.classList.contains('transparent-bg'));
+        // Always segment from the clean uncropped original photo so re-running fixes any prior bad box cutout
         const sourceInput = isEdit
-            ? (alreadyCutout
-                ? (state.editCompressedImageBlob || state.editRawFile || state.editOrigBlob || state.editOrigImageUrl || safeImageUrl(state.selectedProduct?.image_url))
-                : (state.editRawFile || state.editOrigBlob || state.editOrigImageUrl || state.editCompressedImageBlob || safeImageUrl(state.selectedProduct?.image_url)))
-            : (alreadyCutout
-                ? (state.compressedImageBlob || state.addRawFile || state.addOrigBlob || state.addOrigPreviewUrl)
-                : (state.addRawFile || state.addOrigBlob || state.addOrigPreviewUrl || state.compressedImageBlob));
+            ? (state.editRawFile || state.editOrigBlob || state.editOrigImageUrl || state.editCompressedImageBlob || safeImageUrl(state.selectedProduct?.image_url))
+            : (state.addRawFile || state.addOrigBlob || state.addOrigPreviewUrl || state.compressedImageBlob);
 
         if (!sourceInput) {
             showToast('Please choose a product photo first.', 'warn');
@@ -5241,14 +5527,17 @@
         }
 
         if (btn) btn.disabled = true;
-        if (btnTxt) btnTxt.innerHTML = '<span style="display:inline-block; animation:aiSpin 1.6s linear infinite;">&#10022;</span> Removing...';
+        const setBtnProgress = (lbl) => {
+            if (btnTxt) btnTxt.innerHTML = `<span style="display:inline-block; animation:aiSpin 1.6s linear infinite;">&#10022;</span> ${escapeHtml(lbl || 'Removing...')}`;
+        };
+        setBtnProgress('Removing...');
         setBgRemovalModalLock(lockKey, true);
         setAiBgVisualState(previewEl, btn, true, false);
         let didRemove = false;
 
         try {
             const [result] = await Promise.all([
-                removeImageBackgroundAI(sourceInput),
+                removeImageBackgroundAI(sourceInput, { isLogo: false, onProgress: setBtnProgress }),
                 new Promise((r) => setTimeout(r, 950))
             ]);
             const cfg = getConfig();
@@ -9613,28 +9902,25 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         const btnTxt = document.getElementById('tax-ai-bg-text');
         const previewEl = document.getElementById('tax-brand-logo-preview');
         const urlVal = safeBrandLogoUrl(document.getElementById('tax-brand-logo-url')?.value || '');
-        const alreadyCutout = Boolean(
-            state.brandLogoBlob &&
-            state.brandLogoOrigBlob &&
-            state.brandLogoBlob !== state.brandLogoOrigBlob
-        );
-        const sourceInput = alreadyCutout
-            ? (state.brandLogoBlob || state.brandLogoRawFile || state.brandLogoOrigUrl || urlVal)
-            : (state.brandLogoRawFile || state.brandLogoBlob || state.brandLogoOrigUrl || urlVal);
+        // Always segment from the clean original logo so re-running cleans the full logo & interior holes
+        const sourceInput = state.brandLogoRawFile || state.brandLogoOrigBlob || state.brandLogoOrigUrl || urlVal || state.brandLogoBlob;
 
         if (!sourceInput) {
             showToast('Please upload or choose a brand logo first.', 'warn');
             return;
         }
         if (btn) btn.disabled = true;
-        if (btnTxt) btnTxt.innerHTML = '<span style="display:inline-block; animation:aiSpin 1.6s linear infinite;">&#10022;</span> Removing...';
+        const setLogoBtnProgress = (lbl) => {
+            if (btnTxt) btnTxt.innerHTML = `<span style="display:inline-block; animation:aiSpin 1.6s linear infinite;">&#10022;</span> ${escapeHtml(lbl || 'Removing...')}`;
+        };
+        setLogoBtnProgress('Removing...');
         setBgRemovalModalLock('tax', true);
         setAiBgVisualState(previewEl, btn, true, false);
         let didRemove = false;
 
         try {
             const [result] = await Promise.all([
-                removeImageBackgroundAI(sourceInput),
+                removeImageBackgroundAI(sourceInput, { isLogo: true, onProgress: setLogoBtnProgress }),
                 new Promise((r) => setTimeout(r, 950))
             ]);
             const comp = await compressImageSource(result.dataUrl, 512, 512, 0.92, true, { maxBytes: 140 * 1024 });

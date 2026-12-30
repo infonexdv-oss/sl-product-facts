@@ -4879,7 +4879,7 @@
             }
         }
 
-        const preparedDataUrl = await prepareImageForAI(dataUrl, 1280).catch(() => dataUrl);
+        const preparedDataUrl = await prepareImageForAI(dataUrl, 1024).catch(() => dataUrl);
 
         // Verify a returned cutout actually removed backdrop rather than returning an uncut opaque square
         const hasMeaningfulCutout = (cutoutDataUrl) => new Promise((resolve) => {
@@ -5011,95 +5011,131 @@
             }
         };
 
-        // 2b. True In-Browser Neural Network AI (@imgly/background-removal IS-Net ONNX) — cached in browser after first run
-        const loadImglyModule = () => {
-            if (window._slpImglyBgModPromise) return window._slpImglyBgModPromise;
-            window._slpImglyBgModPromise = (async () => {
-                const cdns = [
-                    'https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.7.0/+esm',
-                    'https://unpkg.com/@imgly/background-removal@1.7.0/dist/index.mjs'
-                ];
-                let lastErr = null;
-                for (const modUrl of cdns) {
-                    try {
-                        const mod = await import(modUrl);
-                        if (mod && typeof mod.removeBackground === 'function') return mod;
-                    } catch (e) {
-                        lastErr = e;
-                    }
-                }
-                window._slpImglyBgModPromise = null;
-                throw lastErr || new Error('In-browser AI module unavailable');
-            })();
-            return window._slpImglyBgModPromise;
-        };
-
+        // 2b. Isolated Blob Web Worker Neural AI (@imgly/background-removal isnet_quint8) — NEVER blocks or freezes main UI thread
         const tryBrowserNeuralAI = async () => {
-            if (!preparedDataUrl.startsWith('data:image/')) return null;
-            const mod = await Promise.race([
-                loadImglyModule(),
-                new Promise((_, reject) => setTimeout(() => reject(new Error('AI loader timeout')), 12000))
-            ]);
-            const srcRes = await fetch(preparedDataUrl);
-            const srcBlob = await srcRes.blob();
-            let lastPct = -1;
-            const runWithModel = async (modelName) => {
-                return await Promise.race([
-                    mod.removeBackground(srcBlob, {
-                        model: modelName,
-                        output: { format: 'image/png', quality: 1, type: 'foreground' },
-                        progress: (_key, current, total) => {
-                            if (total > 0) {
-                                const pct = Math.min(99, Math.max(1, Math.round((current / total) * 100)));
-                                if (pct !== lastPct && (pct === 100 || pct - lastPct >= 8)) {
-                                    lastPct = pct;
-                                    notifyProgress(`AI ${pct}%...`);
-                                }
-                            } else {
-                                notifyProgress('AI Segmenting...');
+            if (!preparedDataUrl.startsWith('data:image/') || typeof Worker === 'undefined') return null;
+            const fastInputDataUrl = await prepareImageForAI(preparedDataUrl, 640).catch(() => preparedDataUrl);
+            const parts = fastInputDataUrl.split(',');
+            if (parts.length !== 2) return null;
+            const mime = parts[0].match(/:(.*?);/)?.[1] || 'image/png';
+            const bin = atob(parts[1]);
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+
+            const workerSrc = `
+                let bgModPromise = null;
+                async function getBgMod() {
+                    if (bgModPromise) return bgModPromise;
+                    const cdns = [
+                        'https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.7.0/+esm',
+                        'https://unpkg.com/@imgly/background-removal@1.7.0/dist/index.mjs'
+                    ];
+                    let lastErr = null;
+                    for (const u of cdns) {
+                        try {
+                            const m = await import(u);
+                            if (m && typeof m.removeBackground === 'function') {
+                                bgModPromise = Promise.resolve(m);
+                                return m;
                             }
-                        }
-                    }),
-                    new Promise((_, reject) => setTimeout(() => reject(new Error('Browser AI timeout')), 65000))
-                ]);
-            };
-            notifyProgress('Loading AI...');
-            let outBlob = null;
+                        } catch (e) { lastErr = e; }
+                    }
+                    throw lastErr || new Error('AI worker module unavailable');
+                }
+                self.onmessage = async (ev) => {
+                    try {
+                        const { buffer, mimeType } = ev.data || {};
+                        self.postMessage({ type: 'stage', label: 'Loading AI...' });
+                        const mod = await getBgMod();
+                        const srcBlob = new Blob([buffer], { type: mimeType || 'image/png' });
+                        let lastPct = -1;
+                        const outBlob = await mod.removeBackground(srcBlob, {
+                            model: 'isnet_quint8',
+                            proxyToWorker: false,
+                            output: { format: 'image/png', quality: 0.96, type: 'foreground' },
+                            progress: (_key, current, total) => {
+                                if (total > 0) {
+                                    const pct = Math.min(98, Math.max(1, Math.round((current / total) * 100)));
+                                    if (pct !== lastPct && (pct >= 98 || pct - lastPct >= 10)) {
+                                        lastPct = pct;
+                                        self.postMessage({ type: 'stage', label: pct >= 95 ? 'Finishing Cutout...' : ('AI ' + pct + '%...') });
+                                    }
+                                }
+                            }
+                        });
+                        if (!outBlob || !outBlob.size) throw new Error('Empty cutout');
+                        const outBuf = await outBlob.arrayBuffer();
+                        self.postMessage({ type: 'done', buffer: outBuf, mimeType: outBlob.type || 'image/png' }, [outBuf]);
+                    } catch (err) {
+                        self.postMessage({ type: 'error', message: (err && err.message) || 'Worker AI failed' });
+                    }
+                };
+            `;
+
+            const workerBlobUrl = URL.createObjectURL(new Blob([workerSrc], { type: 'text/javascript' }));
+            let worker = null;
+            let timerId = null;
             try {
-                outBlob = await runWithModel('isnet_fp16');
-            } catch (eFp16) {
-                outBlob = await runWithModel('isnet_quint8');
+                notifyProgress('Loading AI...');
+                const outBlob = await new Promise((resolve, reject) => {
+                    worker = new Worker(workerBlobUrl, { type: 'module' });
+                    timerId = setTimeout(() => {
+                        try { if (worker) worker.terminate(); } catch (e) {}
+                        reject(new Error('Offline AI worker timeout'));
+                    }, 26000);
+                    worker.onmessage = (e) => {
+                        const d = e.data || {};
+                        if (d.type === 'stage') {
+                            notifyProgress(d.label || 'AI Segmenting...');
+                        } else if (d.type === 'done' && d.buffer) {
+                            clearTimeout(timerId);
+                            resolve(new Blob([d.buffer], { type: d.mimeType || 'image/png' }));
+                        } else if (d.type === 'error') {
+                            clearTimeout(timerId);
+                            reject(new Error(d.message || 'Worker AI error'));
+                        }
+                    };
+                    worker.onerror = (err) => {
+                        clearTimeout(timerId);
+                        reject(new Error((err && err.message) || 'Worker init failed'));
+                    };
+                    worker.postMessage({ buffer: bytes.buffer, mimeType: mime }, [bytes.buffer]);
+                });
+
+                const cutoutDataUrl = await new Promise((resolve, reject) => {
+                    const r = new FileReader();
+                    r.onloadend = () => resolve(r.result);
+                    r.onerror = () => reject(new Error('Failed to read AI cutout'));
+                    r.readAsDataURL(outBlob);
+                });
+                if (!(await hasMeaningfulCutout(cutoutDataUrl))) return null;
+                return { dataUrl: await trimTransparentCutout(cutoutDataUrl, 1080), engine: 'IS-Net Worker AI' };
+            } finally {
+                if (timerId) clearTimeout(timerId);
+                try { if (worker) worker.terminate(); } catch (e) {}
+                try { URL.revokeObjectURL(workerBlobUrl); } catch (e) {}
             }
-            if (!outBlob || !outBlob.size) return null;
-            const cutoutDataUrl = await new Promise((resolve, reject) => {
-                const r = new FileReader();
-                r.onloadend = () => resolve(r.result);
-                r.onerror = () => reject(new Error('Failed to read AI cutout'));
-                r.readAsDataURL(outBlob);
-            });
-            if (!(await hasMeaningfulCutout(cutoutDataUrl))) return null;
-            return { dataUrl: await trimTransparentCutout(cutoutDataUrl, 1080), engine: 'IS-Net Neural AI' };
         };
 
         if (preparedDataUrl.startsWith('data:image/')) {
-            // Try fast online RMBG-1.4 space first (10s cap so sleeping space fails over rapidly)
+            // 2a. Primary fast cloud AI: BRIA RMBG-1.4 (no ZeroGPU quota wall, ~4-7s, zero browser freeze)
             try {
-                notifyProgress('RMBG AI...');
-                const fastAi = await tryGradioSpace('https://not-lain-background-removal.hf.space', '/image', 'RMBG-1.4 AI', 10000);
-                if (fastAi && fastAi.dataUrl) return fastAi;
+                notifyProgress('BRIA AI...');
+                const primaryAi = await tryGradioSpace('https://briaai-bria-rmbg-1-4.hf.space', '/run', 'BRIA RMBG-1.4 AI', 16000);
+                if (primaryAi && primaryAi.dataUrl) return primaryAi;
             } catch (e) {}
 
-            // Reliable In-Browser Neural Network AI (runs locally on WASM/WebGPU & caches model weights)
+            // 2b. Fast secondary cloud space (skip quickly if ZeroGPU quota exhausted)
+            try {
+                notifyProgress('RMBG AI...');
+                const secondaryAi = await tryGradioSpace('https://not-lain-background-removal.hf.space', '/image', 'RMBG-1.4 AI', 8000);
+                if (secondaryAi && secondaryAi.dataUrl) return secondaryAi;
+            } catch (e) {}
+
+            // 2c. Non-freezing Isolated Web Worker Neural AI (isnet_quint8 inside Blob Worker)
             try {
                 const neuralAi = await tryBrowserNeuralAI();
                 if (neuralAi && neuralAi.dataUrl) return neuralAi;
-            } catch (e) {}
-
-            // Secondary HF Space backup if browser WASM/CDN blocked
-            try {
-                notifyProgress('Backup AI...');
-                const backupAi = await tryGradioSpace('https://briaai-bria-rmbg-1-4.hf.space', '/run', 'BRIA RMBG-1.4 AI', 14000);
-                if (backupAi && backupAi.dataUrl) return backupAi;
             } catch (e) {}
         }
 

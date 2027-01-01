@@ -13,7 +13,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&family=Outfit:wght@700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="styles.css?v=43" />
+    <link rel="stylesheet" href="styles.css?v=48" />
     <!-- Optional Camera Barcode Scanner (loads asynchronously; manual search works even offline/blocked) -->
     <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
     <!-- Excel Export Library matching Rupix Pro Bulk Product Upload Template -->
@@ -369,7 +369,7 @@
                         <div class="form-group">
                             <label for="f-brand">Brand</label>
                             <div class="taxonomy-row">
-                                <select id="f-brand" class="form-control" data-searchable="1" onchange="handleBrandSelectChange(this.value, 'f')"></select>
+                                <select id="f-brand" class="form-control" data-searchable="1" data-quick-add="brand" onchange="handleBrandSelectChange(this.value, 'f')"></select>
                                 <button type="button" class="btn btn-ghost btn-compact" onclick="toggleNewBrandInput(true, 'f')" title="Add New Brand">+ New</button>
                             </div>
                             <div id="f-new-brand-wrap" class="taxonomy-new-row" style="display: none;">
@@ -382,7 +382,7 @@
                         <div class="form-group">
                             <label for="f-category">Category *</label>
                             <div class="taxonomy-row">
-                                <select id="f-category" class="form-control" data-searchable="1" onchange="handleCategorySelectChange(this.value)" required></select>
+                                <select id="f-category" class="form-control" data-searchable="1" data-quick-add="category" onchange="handleCategorySelectChange(this.value)" required></select>
                                 <button type="button" class="btn btn-ghost btn-compact" onclick="toggleNewCategoryInput(true)" title="Add New Category">+ New</button>
                             </div>
                             <div id="f-new-category-wrap" class="taxonomy-new-row" style="display: none;">
@@ -523,20 +523,29 @@
                     </div>
                     <div class="form-grid">
                         <div class="form-group full">
-                            <label for="e-barcode" id="e-barcode-label">Barcode (Locked)</label>
-                            <div class="barcode-locked-row">
+                            <div class="barcode-label-row">
+                                <label for="e-barcode" id="e-barcode-label">Barcode (Locked)</label>
+                                <span class="badge badge-source" id="e-barcode-badge" style="white-space: nowrap;">🔒 Locked</span>
+                            </div>
+                            <div class="barcode-locked-row" id="e-barcode-row">
                                 <input
                                     type="text"
                                     id="e-barcode"
                                     class="form-control"
                                     readonly
                                     disabled
+                                    autocomplete="off"
                                     inputmode="text"
                                     maxlength="64"
                                     oninput="debouncedEditBarcodeCheck(this.value)"
                                     style="font-family: var(--font-mono); opacity: 0.78; cursor: not-allowed;"
                                 />
-                                <span class="badge badge-source" id="e-barcode-badge" style="white-space: nowrap;">🔒 Locked</span>
+                                <button type="button" id="e-barcode-scan-btn" class="btn scan-btn" style="display:none;" onclick="openScannerModal('edit')">Scan</button>
+                                <button type="button" id="e-generate-sl-btn" class="btn btn-auto-barcode" style="display:none;" onclick="generateSL479Barcode('edit')" title="Auto-generate standard Sri Lanka (479) EAN-13 barcode">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5v14"/><path d="M8 5v14"/><path d="M12 5v14"/><path d="M17 5v14"/><path d="M21 5v14"/></svg>
+                                    <span>Auto 479</span>
+                                </button>
+                                <button type="button" id="e-barcode-check-btn" class="btn btn-ghost" style="display:none;" onclick="checkEditBarcodeAvailability(document.getElementById('e-barcode').value, { showUnchangedStatus: true })">Check</button>
                             </div>
                             <div id="e-barcode-status" class="barcode-status-box"></div>
                         </div>
@@ -549,7 +558,7 @@
                         <div class="form-group">
                             <label for="e-brand">Brand</label>
                             <div class="taxonomy-row">
-                                <select id="e-brand" class="form-control" data-searchable="1" onchange="handleBrandSelectChange(this.value, 'e')"></select>
+                                <select id="e-brand" class="form-control" data-searchable="1" data-quick-add="brand" onchange="handleBrandSelectChange(this.value, 'e')"></select>
                                 <button type="button" class="btn btn-ghost btn-compact" onclick="toggleNewBrandInput(true, 'e')" title="Add New Brand">+ New</button>
                             </div>
                             <div id="e-new-brand-wrap" class="taxonomy-new-row" style="display: none;">
@@ -562,7 +571,7 @@
                         <div class="form-group">
                             <label for="e-category">Category *</label>
                             <div class="taxonomy-row">
-                                <select id="e-category" class="form-control" data-searchable="1" onchange="handleCategorySelectChange(this.value, 'e')" required></select>
+                                <select id="e-category" class="form-control" data-searchable="1" data-quick-add="category" onchange="handleCategorySelectChange(this.value, 'e')" required></select>
                                 <button type="button" class="btn btn-ghost btn-compact" onclick="toggleNewCategoryInput(true, 'e')" title="Add New Category">+ New</button>
                             </div>
                             <div id="e-new-category-wrap" class="taxonomy-new-row" style="display: none;">
@@ -1306,9 +1315,19 @@
             <div class="modal-body zoom-modal-body">
                 <div id="zoom-stage" class="zoom-stage"></div>
             </div>
-            <div class="modal-footer" style="justify-content: space-between; align-items: center;">
+            <div class="modal-footer zoom-modal-footer" style="justify-content: space-between; align-items: center;">
                 <span id="zoom-modal-badge" class="badge badge-source">Full Preview</span>
-                <button type="button" class="btn btn-primary" onclick="closeModal('image-zoom-modal')">Close</button>
+                <div class="zoom-footer-actions">
+                    <button type="button" id="zoom-download-png-btn" class="btn btn-ghost" style="display:none;" onclick="downloadZoomContentAsPng()">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                            <polyline points="7 10 12 15 17 10"/>
+                            <line x1="12" y1="15" x2="12" y2="3"/>
+                        </svg>
+                        <span>Download PNG</span>
+                    </button>
+                    <button type="button" class="btn btn-primary" onclick="closeModal('image-zoom-modal')">Close</button>
+                </div>
             </div>
         </div>
     </div>
@@ -1316,6 +1335,6 @@
     <div class="toast-container" id="toast-container"></div>
 
     <script src="config.js?v=10"></script>
-    <script src="app.js?v=56"></script>
+    <script src="app.js?v=64"></script>
 </body>
 </html>

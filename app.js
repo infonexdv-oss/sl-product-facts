@@ -30,6 +30,8 @@
         brand_edit_audience: 'admin_only', // 'all' | 'logged_in' | 'guest_only' | 'admin_only'
         allow_excel_export: true,
         excel_export_audience: 'all', // 'all' | 'logged_in' | 'guest_only' | 'admin_only'
+        allow_zoom_png_download: true,
+        zoom_png_download_audience: 'all', // 'all' | 'logged_in' | 'guest_only' | 'admin_only'
         require_login_for_report: false,
         site_name: 'SL Product Facts',
         brand_badge: '1-Way API',
@@ -177,6 +179,7 @@
         { key: 'brand_edit', group: 'actions', label: 'Edit Brands & Logos', desc: 'Rename brands & upload/remove logos' },
         { key: 'brand_delete', group: 'actions', label: 'Delete Brands', desc: 'Remove unused brands' },
         { key: 'excel_export', group: 'actions', label: 'Download Rupix Excel', desc: 'Export all products to Rupix Pro Excel template' },
+        { key: 'zoom_png_download', group: 'actions', label: 'Download Photo / Barcode PNG', desc: 'Download full-view product photo or barcode as PNG' },
         { key: 'reports_manage', group: 'actions', label: 'Manage Reports', desc: 'Review & resolve issue reports' }
     ];
 
@@ -1016,6 +1019,9 @@
         if (!src.added_info_audience) {
             merged.added_info_audience = 'all';
         }
+        if (!src.zoom_png_download_audience) {
+            merged.zoom_png_download_audience = 'all';
+        }
         if (!Array.isArray(merged.custom_sections)) merged.custom_sections = [];
         if (!Array.isArray(merged.custom_nav_links)) merged.custom_nav_links = [];
         if (!Array.isArray(merged.custom_units) || !merged.custom_units.length) {
@@ -1604,7 +1610,7 @@
         }
     }
 
-    function confirmNewTaxonomy(kind, prefix = 'f') {
+    function saveNewTaxonomyFromInput(kind, rawValue, selectId) {
         const isBrand = kind === 'brand';
         const perm = isBrand ? canUserAddBrand() : canUserAddCategory();
         if (!perm.allowed) {
@@ -1614,14 +1620,12 @@
             } else {
                 showToast(perm.message, 'warn');
             }
-            toggleNewTaxonomyInput(kind, false, prefix);
             return null;
         }
-        const input = document.getElementById(`${prefix}-new-${kind}-input`);
-        const raw = (input ? input.value : '').trim().replace(/\s+/g, ' ');
+        const maxLen = isBrand ? 100 : 60;
+        const raw = String(rawValue || '').trim().replace(/\s+/g, ' ').slice(0, maxLen).trim();
         if (raw.length < 2) {
             showToast(`${isBrand ? 'Brand' : 'Category'} name must be at least 2 characters.`, 'warn');
-            if (input) input.focus();
             return null;
         }
         const list = isBrand ? state.brands : state.categories;
@@ -1632,8 +1636,9 @@
             const custom = getSavedCustomList(lsKey);
             custom.push(finalVal);
             localStorage.setItem(lsKey, JSON.stringify(custom));
-            if (isBrand) mergeBrands([finalVal]);
-            else mergeCategories([finalVal]);
+            if (isBrand) mergeBrands([...(state.brands || []), finalVal]);
+            else mergeCategories([...(state.categories || []), finalVal]);
+            markLocalRealtimeWrite(isBrand ? 'sl_brands' : 'sl_categories', finalVal);
 
             const useAdminTaxRpc = Boolean(
                 state.adminSession?.token &&
@@ -1664,11 +1669,31 @@
                 }
             }).catch(() => {});
         }
-        if (isBrand) populateBrandSelect(finalVal, `${prefix}-brand`);
-        else populateCategorySelect(finalVal, `${prefix}-category`);
-        toggleNewTaxonomyInput(kind, false, prefix);
+        if (isBrand) populateBrandSelect(finalVal, selectId);
+        else populateCategorySelect(finalVal, selectId);
+        const selEl = document.getElementById(selectId);
+        if (selEl) {
+            selEl.dispatchEvent(new Event('change', { bubbles: true }));
+        }
         if (!existing) playEventAudio('taxonomy_save');
         showToast(existing ? `Selected existing ${kind} "${finalVal}"` : `Added new ${kind} "${finalVal}"`);
+        return finalVal;
+    }
+
+    function confirmNewTaxonomy(kind, prefix = 'f') {
+        const input = document.getElementById(`${prefix}-new-${kind}-input`);
+        const finalVal = saveNewTaxonomyFromInput(kind, input ? input.value : '', `${prefix}-${kind}`);
+        if (!finalVal) {
+            const isBrand = kind === 'brand';
+            const perm = isBrand ? canUserAddBrand() : canUserAddCategory();
+            if (!perm.allowed) {
+                toggleNewTaxonomyInput(kind, false, prefix);
+            } else if (input) {
+                input.focus();
+            }
+            return null;
+        }
+        toggleNewTaxonomyInput(kind, false, prefix);
         return finalVal;
     }
 
@@ -2389,14 +2414,14 @@
         return encodeEanBits(str) || encodeCode128Bits(str);
     }
 
-    function generateBarcodeSvg(code, { height = 52, guardExtra = 7, quietLeft = 11, quietRight = 11 } = {}) {
+    function generateBarcodeSvg(code, { height = 40, guardExtra = 6.5, quietLeft = 11, quietRight = 11 } = {}) {
         const str = String(code || '').trim() || '00000000';
         const encoded = getBarcodeEncoding(str);
         const { bits, guardFlags, format } = encoded;
         const totalModules = bits.length + quietLeft + quietRight;
         const guardHeight = height + guardExtra;
-        const totalHeight = height + 19;
-        const textY = height + 14.5;
+        const totalHeight = height + 11.2;
+        const textY = height + 8.8;
         const els = [`<rect x="0" y="0" width="${totalModules}" height="${totalHeight}" fill="#ffffff"/>`];
 
         let i = 0;
@@ -2837,6 +2862,10 @@
         const bcLbl = document.getElementById('e-barcode-label');
         const bcBadge = document.getElementById('e-barcode-badge');
         const bcStatus = document.getElementById('e-barcode-status');
+        const bcRow = document.getElementById('e-barcode-row');
+        state.editBarcodeConflict = false;
+        clearTimeout(state.editBarcodeCheckTimer);
+        setEditFormDuplicateLocked(false);
         if (bcInput) {
             bcInput.value = p.barcode || '';
             bcInput.readOnly = !canEditBarcode;
@@ -2844,14 +2873,24 @@
             bcInput.style.opacity = canEditBarcode ? '1' : '0.78';
             bcInput.style.cursor = canEditBarcode ? 'text' : 'not-allowed';
         }
+        if (bcRow) bcRow.classList.toggle('is-editable', canEditBarcode);
+        ['e-barcode-scan-btn', 'e-generate-sl-btn', 'e-barcode-check-btn'].forEach((btnId) => {
+            const btnEl = document.getElementById(btnId);
+            if (btnEl) btnEl.style.display = canEditBarcode ? 'inline-flex' : 'none';
+        });
         if (bcLbl) bcLbl.textContent = canEditBarcode ? 'Barcode (Admin Editable) *' : 'Barcode (Locked)';
         if (bcBadge) {
             bcBadge.textContent = canEditBarcode ? 'Admin Unlocked' : '🔒 Locked';
             bcBadge.className = canEditBarcode ? 'badge badge-verified' : 'badge badge-source';
         }
         if (bcStatus) {
-            bcStatus.className = 'barcode-status-box';
-            bcStatus.textContent = '';
+            const gs1Fix = canEditBarcode ? getGs1FormatCorrection(p.barcode) : null;
+            if (gs1Fix) {
+                setAvailableBarcodeStatus(bcStatus, `Current barcode (${p.barcode || ''}).`, p.barcode || '', 'edit');
+            } else {
+                bcStatus.className = 'barcode-status-box';
+                bcStatus.textContent = '';
+            }
         }
 
         const verGroup = document.getElementById('e-verified-group');
@@ -3322,10 +3361,10 @@
         }, 120);
     };
 
-    function setAddFormDuplicateLocked(locked) {
+    function setProductFormDuplicateLocked({ formId, submitBtnId, barcodeId, modalId }, locked) {
         const isLocked = Boolean(locked);
-        const form = document.getElementById('add-product-form');
-        const submitBtn = document.getElementById('f-submit-btn');
+        const form = document.getElementById(formId);
+        const submitBtn = document.getElementById(submitBtnId);
         if (form) {
             form.classList.toggle('is-dup-locked', isLocked);
             const detailGroups = form.querySelectorAll('.form-grid > .form-group:not(:first-child)');
@@ -3335,8 +3374,8 @@
                 });
             });
             if (isLocked && document.activeElement && form.contains(document.activeElement)) {
-                const barcodeEl = document.getElementById('f-barcode');
-                if (document.activeElement !== barcodeEl && !document.activeElement.closest('.form-group:first-child') && document.activeElement.id !== 'add-modal') {
+                const barcodeEl = document.getElementById(barcodeId);
+                if (document.activeElement !== barcodeEl && !document.activeElement.closest('.form-group:first-child') && document.activeElement.id !== modalId) {
                     try { document.activeElement.blur(); } catch (e) {}
                 }
             }
@@ -3344,6 +3383,24 @@
         if (submitBtn) {
             submitBtn.disabled = isLocked;
         }
+    }
+
+    function setAddFormDuplicateLocked(locked) {
+        setProductFormDuplicateLocked({
+            formId: 'add-product-form',
+            submitBtnId: 'f-submit-btn',
+            barcodeId: 'f-barcode',
+            modalId: 'add-modal'
+        }, locked);
+    }
+
+    function setEditFormDuplicateLocked(locked) {
+        setProductFormDuplicateLocked({
+            formId: 'edit-product-form',
+            submitBtnId: 'e-submit-btn',
+            barcodeId: 'e-barcode',
+            modalId: 'edit-modal'
+        }, locked);
     }
 
     let barcodeCheckSeq = 0;
@@ -3368,6 +3425,51 @@
                 window.checkBarcodeAvailability(clean);
             }
         }, 280);
+    };
+
+    function getGs1FormatCorrection(code) {
+        const clean = String(code || '').trim();
+        if (!/^\d+$/.test(clean)) return null;
+        if (clean.length !== 13 && clean.length !== 12 && clean.length !== 8) return null;
+        if (hasValidGs1CheckDigit(clean)) return null;
+        const expectedDigit = computeGs1CheckDigit(clean.slice(0, -1));
+        const formatName = clean.length === 13 ? 'EAN-13' : (clean.length === 12 ? 'UPC-A' : 'EAN-8');
+        return {
+            formatName,
+            fixedBarcode: clean.slice(0, -1) + String(expectedDigit)
+        };
+    }
+
+    function setAvailableBarcodeStatus(box, okText, barcode, mode = 'add') {
+        if (!box) return;
+        const gs1Fix = getGs1FormatCorrection(barcode);
+        if (!gs1Fix) {
+            box.className = 'barcode-status-box ok';
+            box.textContent = okText;
+            return;
+        }
+        box.className = 'barcode-status-box warn';
+        box.innerHTML =
+            `<div class="barcode-gs1-warn-row">` +
+                `<span>${escapeHtml(okText)} Invalid ${escapeHtml(gs1Fix.formatName)} check digit — renders as Code 128 instead of ${escapeHtml(gs1Fix.formatName)}.</span>` +
+                `<button type="button" class="btn btn-primary btn-compact" onclick="applyGs1FixedBarcode('${escapeHtml(gs1Fix.fixedBarcode)}', '${mode}')">Fix to ${escapeHtml(gs1Fix.fixedBarcode)}</button>` +
+            `</div>`;
+    }
+
+    window.applyGs1FixedBarcode = async function applyGs1FixedBarcode(fixedCode, mode = 'add') {
+        const clean = String(fixedCode || '').trim();
+        if (!clean) return;
+        if (mode === 'edit') {
+            if (!hasAdminService('product_edit_barcode')) return;
+            const inp = document.getElementById('e-barcode');
+            if (inp) inp.value = clean;
+            await window.checkEditBarcodeAvailability(clean, { showUnchangedStatus: true });
+        } else {
+            const inp = document.getElementById('f-barcode');
+            if (inp) inp.value = clean;
+            await window.checkBarcodeAvailability(clean);
+            saveAddProductDraft(false);
+        }
     };
 
     window.checkBarcodeAvailability = async function checkBarcodeAvailability(rawCode) {
@@ -3399,8 +3501,12 @@
             }
             state.barcodeExists = false;
             setAddFormDuplicateLocked(false);
-            box.className = 'barcode-status-box ok';
-            box.textContent = `Available! ${check.barcode}${check.isSL ? ' (SL 479)' : ''} — Ready to add.`;
+            setAvailableBarcodeStatus(
+                box,
+                `Available! ${check.barcode}${check.isSL ? ' (SL 479)' : ''} — Ready to add.`,
+                check.barcode,
+                'add'
+            );
             return true;
         } catch (err) {
             box.className = 'barcode-status-box err';
@@ -3436,10 +3542,15 @@
         return `${base12}${checkDigit}`;
     }
 
-    window.generateSL479Barcode = async function generateSL479Barcode() {
-        const btn = document.getElementById('f-generate-sl-btn');
-        const input = document.getElementById('f-barcode');
-        const box = document.getElementById('f-barcode-status');
+    window.generateSL479Barcode = async function generateSL479Barcode(target = 'add') {
+        const isEdit = target === 'edit';
+        if (isEdit && !hasAdminService('product_edit_barcode')) {
+            showToast('Barcode editing permission required.', 'warn');
+            return;
+        }
+        const btn = document.getElementById(isEdit ? 'e-generate-sl-btn' : 'f-generate-sl-btn');
+        const input = document.getElementById(isEdit ? 'e-barcode' : 'f-barcode');
+        const box = document.getElementById(isEdit ? 'e-barcode-status' : 'f-barcode-status');
         if (!input) return;
 
         const origHtml = btn ? btn.innerHTML : '';
@@ -3476,16 +3587,22 @@
                 throw new Error('Could not find a unique barcode right now. Please try again.');
             }
 
-            clearTimeout(state.barcodeCheckTimer);
-            input.value = chosen;
-            await window.checkBarcodeAvailability(chosen);
-            saveAddProductDraft(false);
+            if (isEdit) {
+                clearTimeout(state.editBarcodeCheckTimer);
+                input.value = chosen;
+                await window.checkEditBarcodeAvailability(chosen, { showUnchangedStatus: true });
+            } else {
+                clearTimeout(state.barcodeCheckTimer);
+                input.value = chosen;
+                await window.checkBarcodeAvailability(chosen);
+                saveAddProductDraft(false);
+                const nameInp = document.getElementById('f-name');
+                if (nameInp && !nameInp.disabled && !String(nameInp.value || '').trim()) {
+                    nameInp.focus();
+                }
+            }
             playEventAudio('copy_action');
             showToast(`Generated SL 479 barcode: ${chosen}`);
-            const nameInp = document.getElementById('f-name');
-            if (nameInp && !nameInp.disabled && !String(nameInp.value || '').trim()) {
-                nameInp.focus();
-            }
         } catch (err) {
             if (box) {
                 box.className = 'barcode-status-box err';
@@ -3514,6 +3631,186 @@
         }
     }
 
+    let activeZoomContext = null;
+
+    function sanitizeDownloadStem(raw, fallback = 'sl-product-facts') {
+        const clean = String(raw || '')
+            .trim()
+            .replace(/[^a-z0-9]+/gi, '-')
+            .replace(/^-+|-+$/g, '')
+            .slice(0, 70);
+        return clean || fallback;
+    }
+
+    function buildZoomPngFilename(ctx) {
+        if (!ctx) return 'sl-product-facts.png';
+        if (ctx.kind === 'barcode') {
+            const titleStem = sanitizeDownloadStem(ctx.title, '');
+            const codeStem = sanitizeDownloadStem(ctx.barcode, 'barcode');
+            if (titleStem && titleStem.toLowerCase() !== codeStem.toLowerCase()) {
+                return `${titleStem}-${codeStem}.png`;
+            }
+            return `barcode-${codeStem}.png`;
+        }
+        const fallback = ctx.kind === 'brand_logo' ? 'brand-logo' : 'product-photo';
+        return `${sanitizeDownloadStem(ctx.title, fallback)}.png`;
+    }
+
+    function updateZoomDownloadButton() {
+        const btn = document.getElementById('zoom-download-png-btn');
+        if (!btn) return;
+        const perm = canUserDownloadZoomPng();
+        const hasTarget = Boolean(
+            activeZoomContext &&
+            (activeZoomContext.kind === 'barcode' ? activeZoomContext.svgMarkup : activeZoomContext.src)
+        );
+        const showBtn = hasTarget && (perm.allowed || perm.reason === 'login_required');
+        btn.style.display = showBtn ? 'inline-flex' : 'none';
+        btn.title = perm.reason === 'login_required'
+            ? 'Sign in to download PNG'
+            : (activeZoomContext?.kind === 'barcode' ? 'Download Barcode as PNG' : 'Download Image as PNG');
+    }
+
+    function triggerBlobDownload(blob, filename) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+    }
+
+    function canvasToPngBlob(canvas) {
+        return new Promise((resolve, reject) => {
+            canvas.toBlob((blob) => {
+                if (blob) resolve(blob);
+                else reject(new Error('Failed to encode PNG image'));
+            }, 'image/png');
+        });
+    }
+
+    async function renderBarcodeSvgToPngBlob(svgMarkup) {
+        const vbMatch = String(svgMarkup || '').match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/i);
+        const vbW = vbMatch ? Math.max(1, Number(vbMatch[1])) : 120;
+        const vbH = vbMatch ? Math.max(1, Number(vbMatch[2])) : 55;
+        const drawW = Math.max(960, Math.round(vbW * 10));
+        const drawH = Math.max(1, Math.round(vbH * (drawW / vbW)));
+        const padX = Math.round(drawW * 0.04);
+        const padY = Math.round(drawW * 0.03);
+
+        const exportSvg = String(svgMarkup).replace(
+            '<svg ',
+            `<svg xmlns="http://www.w3.org/2000/svg" width="${drawW}" height="${drawH}" `
+        );
+        const svgBlob = new Blob([exportSvg], { type: 'image/svg+xml;charset=utf-8' });
+        const svgUrl = URL.createObjectURL(svgBlob);
+        try {
+            const { source } = await loadImageElement(svgUrl, { isSvg: true, maxW: drawW, maxH: drawH });
+            const canvas = document.createElement('canvas');
+            canvas.width = drawW + padX * 2;
+            canvas.height = drawH + padY * 2;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.imageSmoothingEnabled = false;
+            ctx.drawImage(source, padX, padY, drawW, drawH);
+            return await canvasToPngBlob(canvas);
+        } finally {
+            URL.revokeObjectURL(svgUrl);
+        }
+    }
+
+    async function renderImageSrcToPngBlob(src) {
+        const isHttp = /^https?:\/\//i.test(src);
+        try {
+            const res = await fetch(src, isHttp ? { mode: 'cors', cache: 'no-store' } : {});
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const fetchedBlob = await res.blob();
+            if (fetchedBlob.type === 'image/png') {
+                return fetchedBlob;
+            }
+            const isSvgBlob = /svg/i.test(fetchedBlob.type || '') || /\.svg(\?|$)/i.test(src);
+            const objUrl = URL.createObjectURL(fetchedBlob);
+            try {
+                const { source, width, height } = await loadImageElement(objUrl, { isSvg: isSvgBlob, maxW: 1600, maxH: 1600 });
+                const w = Math.max(1, width || 800);
+                const h = Math.max(1, height || 800);
+                const canvas = document.createElement('canvas');
+                canvas.width = w;
+                canvas.height = h;
+                const ctx = canvas.getContext('2d');
+                ctx.clearRect(0, 0, w, h);
+                ctx.drawImage(source, 0, 0, w, h);
+                return await canvasToPngBlob(canvas);
+            } finally {
+                URL.revokeObjectURL(objUrl);
+            }
+        } catch (fetchErr) {
+            if (!isHttp) throw fetchErr;
+            const cbSrc = src + (src.includes('?') ? '&' : '?') + '_slpng=' + Date.now();
+            const isSvgUrl = /\.svg(\?|$)/i.test(src);
+            const { source, width, height } = await loadImageElement(cbSrc, { isSvg: isSvgUrl, maxW: 1600, maxH: 1600 });
+            const w = Math.max(1, width || 800);
+            const h = Math.max(1, height || 800);
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.clearRect(0, 0, w, h);
+            ctx.drawImage(source, 0, 0, w, h);
+            return await canvasToPngBlob(canvas);
+        }
+    }
+
+    window.downloadZoomContentAsPng = async function downloadZoomContentAsPng() {
+        const perm = canUserDownloadZoomPng();
+        if (!perm.allowed) {
+            if (perm.reason === 'login_required') {
+                showToast(perm.message, 'warn');
+                window.openAuthModal('login');
+            } else {
+                showToast(perm.message, 'warn');
+            }
+            return;
+        }
+        if (!activeZoomContext) return;
+
+        const btn = document.getElementById('zoom-download-png-btn');
+        const labelEl = btn ? btn.querySelector('span') : null;
+        const origLabel = labelEl ? labelEl.textContent : 'Download PNG';
+        if (btn) btn.disabled = true;
+        if (labelEl) labelEl.textContent = 'Preparing PNG...';
+
+        try {
+            const filename = buildZoomPngFilename(activeZoomContext);
+            let pngBlob = null;
+            if (activeZoomContext.kind === 'barcode' && activeZoomContext.svgMarkup) {
+                pngBlob = await renderBarcodeSvgToPngBlob(activeZoomContext.svgMarkup);
+            } else if (activeZoomContext.src) {
+                try {
+                    pngBlob = await renderImageSrcToPngBlob(activeZoomContext.src);
+                } catch (corsErr) {
+                    showToast('This external image host blocks direct PNG conversion. Opening image instead.', 'warn');
+                    window.open(activeZoomContext.src, '_blank', 'noopener');
+                    return;
+                }
+            }
+            if (!pngBlob) {
+                throw new Error('Nothing available to download');
+            }
+            triggerBlobDownload(pngBlob, filename);
+            playEventAudio('copy_action');
+            showToast(`Downloaded ${filename}`);
+        } catch (err) {
+            showToast(`PNG download failed: ${err.message}`, 'error');
+        } finally {
+            if (btn) btn.disabled = false;
+            if (labelEl) labelEl.textContent = origLabel;
+        }
+    };
+
     const openImageZoom = window.openImageZoom = function openImageZoom({ src, title = 'Photo Preview', subtitle = '', isTransparent = false, badge = 'Full Preview', isBrandLogo = false }) {
         if (!src) return;
         const stage = document.getElementById('zoom-stage');
@@ -3532,6 +3829,14 @@
         stage.classList.toggle('transparent-bg', hasAlphaBackdrop);
         stage.classList.toggle('zoom-brand-stage', Boolean(isBrandLogo));
         stage.innerHTML = `<img src="${escapeHtml(src)}" alt="${escapeHtml(title)}" />`;
+        activeZoomContext = {
+            kind: isBrandLogo ? 'brand_logo' : 'photo',
+            src,
+            title,
+            isTransparent: hasAlphaBackdrop,
+            isBrandLogo: Boolean(isBrandLogo)
+        };
+        updateZoomDownloadButton();
         window.openModal('image-zoom-modal');
     };
 
@@ -3604,7 +3909,7 @@
         const badgeEl = document.getElementById('zoom-modal-badge');
         if (!stage) return;
 
-        const rendered = generateBarcodeSvg(p.barcode, { height: 74, guardExtra: 8, quietLeft: 12, quietRight: 12 });
+        const rendered = generateBarcodeSvg(p.barcode, { height: 38, guardExtra: 6.5, quietLeft: 12, quietRight: 12 });
         if (titleEl) titleEl.textContent = p.name || 'Scan Barcode';
         if (subEl) subEl.textContent = `Hold scanner or camera 15–25cm away from screen`;
         if (badgeEl) {
@@ -3617,6 +3922,14 @@
                 ${rendered.svg}
             </div>
         `;
+        activeZoomContext = {
+            kind: 'barcode',
+            barcode: p.barcode,
+            format: rendered.format,
+            title: p.name || p.barcode,
+            svgMarkup: rendered.svg
+        };
+        updateZoomDownloadButton();
         window.openModal('image-zoom-modal');
     };
 
@@ -5997,6 +6310,17 @@
                         window.checkBarcodeAvailability(clean);
                     }
                     showToast(`Scanned barcode: ${clean}`);
+                } else if (state.scannerTarget === 'edit') {
+                    if (!hasAdminService('product_edit_barcode')) {
+                        showToast('Barcode editing permission required.', 'warn');
+                        return;
+                    }
+                    const input = document.getElementById('e-barcode');
+                    if (input) {
+                        input.value = clean;
+                        window.checkEditBarcodeAvailability(clean, { showUnchangedStatus: true });
+                    }
+                    showToast(`Scanned barcode: ${clean}`);
                 } else if (state.scannerTarget === 'popup_ad_product') {
                     if (typeof window.selectPopupAdProductByBarcode === 'function') {
                         window.selectPopupAdProductByBarcode(clean);
@@ -6247,32 +6571,110 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         portal.className = 'sl-select-portal';
         portal.setAttribute('role', 'listbox');
 
+        const quickAddKind = (sel.dataset && (sel.dataset.quickAdd === 'brand' || sel.dataset.quickAdd === 'category'))
+            ? sel.dataset.quickAdd
+            : '';
+
         const searchWrap = document.createElement('div');
         searchWrap.className = 'sl-select-search-wrap';
         searchWrap.innerHTML = '<svg class="sl-select-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>';
         const searchInput = document.createElement('input');
         searchInput.type = 'text';
         searchInput.className = 'sl-select-search';
-        searchInput.placeholder = 'Search option...';
+        searchInput.placeholder = quickAddKind === 'brand'
+            ? 'Search or type new brand...'
+            : (quickAddKind === 'category' ? 'Search or type new category...' : 'Search option...');
+        if (quickAddKind) {
+            searchInput.maxLength = quickAddKind === 'brand' ? 100 : 60;
+        }
         searchWrap.appendChild(searchInput);
+
+        let quickAddWrap = null;
+        let quickAddBtn = null;
+        if (quickAddKind) {
+            quickAddWrap = document.createElement('div');
+            quickAddWrap.className = 'sl-select-quick-add';
+            quickAddWrap.style.display = 'none';
+            quickAddBtn = document.createElement('button');
+            quickAddBtn.type = 'button';
+            quickAddBtn.className = 'sl-select-quick-add-btn';
+            quickAddBtn.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                const typedVal = searchInput.value;
+                const perm = quickAddKind === 'brand' ? canUserAddBrand() : canUserAddCategory();
+                if (!perm.allowed) {
+                    closeActivePremiumSelect();
+                    saveNewTaxonomyFromInput(quickAddKind, typedVal, sel.id);
+                    return;
+                }
+                const savedVal = saveNewTaxonomyFromInput(quickAddKind, typedVal, sel.id);
+                if (savedVal) {
+                    const prefixMatch = String(sel.id || '').match(/^([a-z]+)-(brand|category)$/i);
+                    if (prefixMatch) {
+                        toggleNewTaxonomyInput(quickAddKind, false, prefixMatch[1]);
+                    }
+                    closeActivePremiumSelect();
+                    trigger.focus();
+                }
+            });
+            quickAddWrap.appendChild(quickAddBtn);
+        }
 
         const listEl = document.createElement('div');
         listEl.className = 'sl-select-list';
         portal.appendChild(searchWrap);
+        if (quickAddWrap) portal.appendChild(quickAddWrap);
         portal.appendChild(listEl);
         document.body.appendChild(portal);
 
         let focusIdx = -1;
 
+        const updateQuickAddButton = (opts) => {
+            if (!quickAddKind || !quickAddWrap || !quickAddBtn) return false;
+            const maxLen = quickAddKind === 'brand' ? 100 : 60;
+            const rawTyped = String(searchInput.value || '').trim().replace(/\s+/g, ' ').slice(0, maxLen).trim();
+            const perm = quickAddKind === 'brand' ? canUserAddBrand() : canUserAddCategory();
+            const canTrigger = perm.allowed || perm.reason === 'login_required';
+            if (!canTrigger || rawTyped.length < 2 || rawTyped === '__ADD_NEW__') {
+                quickAddWrap.style.display = 'none';
+                return false;
+            }
+            const dbList = quickAddKind === 'brand' ? state.brands : state.categories;
+            const typedLower = rawTyped.toLowerCase();
+            const existsInDb = Array.isArray(dbList) && dbList.some(
+                (item) => String(item || '').trim().replace(/\s+/g, ' ').toLowerCase() === typedLower
+            );
+            const existsInOpts = opts.some(
+                (o) => o.value && o.value !== '__ADD_NEW__' && String(o.value).trim().replace(/\s+/g, ' ').toLowerCase() === typedLower
+            );
+            if (existsInDb || existsInOpts) {
+                quickAddWrap.style.display = 'none';
+                return false;
+            }
+            const kindLabel = quickAddKind === 'brand' ? 'New Brand' : 'New Category';
+            quickAddBtn.innerHTML =
+                `<span class="sl-select-quick-add-main">` +
+                    `<span class="sl-select-quick-add-plus">+</span>` +
+                    `<span class="sl-select-quick-add-label">Add &ldquo;<strong>${escapeHtml(rawTyped)}</strong>&rdquo;</span>` +
+                `</span>` +
+                `<span class="sl-select-quick-add-badge">${escapeHtml(kindLabel)}</span>`;
+            quickAddWrap.style.display = 'block';
+            return true;
+        };
+
         const renderList = () => {
-            const q = getLiveFilterQuery(searchInput.value, 2).toLowerCase();
+            const q = getLiveFilterQuery(searchInput.value, quickAddKind ? 1 : 2).toLowerCase();
             const opts = Array.from(sel.options);
             const alwaysSearchable = sel.dataset && sel.dataset.searchable === '1';
             searchWrap.style.display = (alwaysSearchable || opts.length >= 7) ? 'block' : 'none';
 
+            const showQuickAdd = updateQuickAddButton(opts);
             const filtered = opts.filter(o => !q || o.textContent.toLowerCase().includes(q));
+            focusIdx = -1;
             if (filtered.length === 0) {
-                listEl.innerHTML = '<div class="sl-select-empty">No matching option</div>';
+                listEl.innerHTML = showQuickAdd
+                    ? '<div class="sl-select-empty sl-select-empty-hint">Not in database yet &mdash; click above or press Enter to add</div>'
+                    : '<div class="sl-select-empty">No matching option</div>';
                 return;
             }
 
@@ -6359,9 +6761,14 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                 focusIdx = (focusIdx - 1 + items.length) % items.length;
                 items.forEach((el, i) => el.classList.toggle('focused', i === focusIdx));
                 items[focusIdx].scrollIntoView({ block: 'nearest' });
-            } else if (ev.key === 'Enter' && items.length) {
-                ev.preventDefault();
-                (items[focusIdx >= 0 ? focusIdx : 0] || items[0]).click();
+            } else if (ev.key === 'Enter') {
+                if (quickAddWrap && quickAddWrap.style.display !== 'none' && items.length === 0 && quickAddBtn) {
+                    ev.preventDefault();
+                    quickAddBtn.click();
+                } else if (items.length) {
+                    ev.preventDefault();
+                    (items[focusIdx >= 0 ? focusIdx : 0] || items[0]).click();
+                }
             }
         });
 
@@ -6534,6 +6941,17 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             audience: cfg.excel_export_audience || 'all',
             actionLabel: 'Rupix Pro Excel download',
             actionVerb: 'download the Rupix Pro product Excel file'
+        });
+    }
+
+    function canUserDownloadZoomPng() {
+        const cfg = state.siteConfig || DEFAULT_SITE_CONFIG;
+        return evaluateAccessRule({
+            adminPermKey: 'zoom_png_download',
+            enabled: cfg.allow_zoom_png_download !== false,
+            audience: cfg.zoom_png_download_audience || 'all',
+            actionLabel: 'Barcode & Photo PNG download',
+            actionVerb: 'download PNG images'
         });
     }
 
@@ -6833,40 +7251,84 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         }
     };
 
+    let editBarcodeCheckSeq = 0;
+
+    window.checkEditBarcodeAvailability = async function checkEditBarcodeAvailability(rawCode, { showUnchangedStatus = false } = {}) {
+        if (!hasAdminService('product_edit_barcode')) return false;
+        const box = document.getElementById('e-barcode-status');
+        if (!box) return false;
+        const origBc = String(state.selectedProduct?.barcode || '').trim();
+        const check = validateBarcode(rawCode);
+        const seq = ++editBarcodeCheckSeq;
+
+        if (!check.valid) {
+            state.editBarcodeConflict = true;
+            setEditFormDuplicateLocked(false);
+            box.className = 'barcode-status-box err';
+            box.textContent = check.message;
+            return false;
+        }
+        if (check.barcode === origBc) {
+            state.editBarcodeConflict = false;
+            setEditFormDuplicateLocked(false);
+            if (showUnchangedStatus) {
+                setAvailableBarcodeStatus(
+                    box,
+                    `Current product barcode (${check.barcode}) — valid.`,
+                    check.barcode,
+                    'edit'
+                );
+            } else {
+                const gs1Fix = getGs1FormatCorrection(check.barcode);
+                if (gs1Fix) {
+                    setAvailableBarcodeStatus(
+                        box,
+                        `Current barcode (${check.barcode}).`,
+                        check.barcode,
+                        'edit'
+                    );
+                } else {
+                    box.className = 'barcode-status-box';
+                    box.textContent = '';
+                }
+            }
+            return true;
+        }
+        try {
+            const { data } = await supaFetch(`/rest/v1/sl_products?barcode=eq.${encodeURIComponent(check.barcode)}&select=barcode,name&limit=1`, { useAnon: true });
+            const curVal = validateBarcode(document.getElementById('e-barcode')?.value || '').barcode;
+            if (seq !== editBarcodeCheckSeq && curVal !== check.barcode) {
+                return false;
+            }
+            if (Array.isArray(data) && data.length > 0) {
+                state.editBarcodeConflict = true;
+                setEditFormDuplicateLocked(true);
+                box.className = 'barcode-status-box warn';
+                box.textContent = `Conflict: Barcode already assigned to "${data[0].name}".`;
+                return false;
+            }
+            state.editBarcodeConflict = false;
+            setEditFormDuplicateLocked(false);
+            setAvailableBarcodeStatus(
+                box,
+                `New barcode ${check.barcode}${check.isSL ? ' (SL 479)' : ''} is available.`,
+                check.barcode,
+                'edit'
+            );
+            return true;
+        } catch (err) {
+            state.editBarcodeConflict = false;
+            setEditFormDuplicateLocked(false);
+            box.className = 'barcode-status-box err';
+            box.textContent = `Could not check barcode: ${err.message}`;
+            return false;
+        }
+    };
+
     window.debouncedEditBarcodeCheck = function debouncedEditBarcodeCheck(val) {
         clearTimeout(state.editBarcodeCheckTimer);
-        state.editBarcodeCheckTimer = setTimeout(async () => {
-            if (!hasAdminService('product_edit_barcode')) return;
-            const box = document.getElementById('e-barcode-status');
-            if (!box) return;
-            const origBc = String(state.selectedProduct?.barcode || '').trim();
-            const check = validateBarcode(val);
-            if (!check.valid) {
-                state.editBarcodeConflict = true;
-                box.className = 'barcode-status-box err';
-                box.textContent = check.message;
-                return;
-            }
-            if (check.barcode === origBc) {
-                state.editBarcodeConflict = false;
-                box.className = 'barcode-status-box';
-                box.textContent = '';
-                return;
-            }
-            try {
-                const { data } = await supaFetch(`/rest/v1/sl_products?barcode=eq.${encodeURIComponent(check.barcode)}&select=barcode,name&limit=1`, { useAnon: true });
-                if (Array.isArray(data) && data.length > 0) {
-                    state.editBarcodeConflict = true;
-                    box.className = 'barcode-status-box warn';
-                    box.textContent = `Conflict: Barcode already assigned to "${data[0].name}".`;
-                } else {
-                    state.editBarcodeConflict = false;
-                    box.className = 'barcode-status-box ok';
-                    box.textContent = `New barcode ${check.barcode} is available.`;
-                }
-            } catch (e) {
-                state.editBarcodeConflict = false;
-            }
+        state.editBarcodeCheckTimer = setTimeout(() => {
+            window.checkEditBarcodeAvailability(val, { showUnchangedStatus: false });
         }, 320);
     };
 
@@ -7387,6 +7849,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
             label.textContent = 'Sign In';
             btn.title = 'Sign In';
         }
+        updateZoomDownloadButton();
         updateDirectoryActionButtons();
     }
 
@@ -8254,6 +8717,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
         const pill = document.getElementById('brands-page-count-pill');
         if (!grid) return;
 
+        updateZoomDownloadButton();
         updateDirectoryActionButtons();
 
         const isCats = state.directoryTab === 'categories';
@@ -8974,6 +9438,7 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                 : 'Download all database products in Rupix Pro Excel upload template (.xlsx)';
         });
 
+        updateZoomDownloadButton();
         updateDirectoryActionButtons();
     }
 
@@ -9197,6 +9662,13 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                             <div class="admin-row-main">
                                 <div class="admin-row-title">Rupix Pro Excel Download <span class="badge ${c.allow_excel_export !== false ? 'badge-verified' : 'badge-source'}">${c.allow_excel_export !== false ? 'ON' : 'OFF'}</span></div>
                                 <div class="admin-row-sub">Enabled for: <strong>${escapeHtml(audLabel(c.excel_export_audience || 'all'))}</strong></div>
+                            </div>
+                            <button type="button" class="btn btn-ghost btn-compact" onclick="switchAdminPanelTab('access')">Configure</button>
+                        </div>
+                        <div class="admin-row-card">
+                            <div class="admin-row-main">
+                                <div class="admin-row-title">Barcode &amp; Photo PNG Download <span class="badge ${c.allow_zoom_png_download !== false ? 'badge-verified' : 'badge-source'}">${c.allow_zoom_png_download !== false ? 'ON' : 'OFF'}</span></div>
+                                <div class="admin-row-sub">Enabled for: <strong>${escapeHtml(audLabel(c.zoom_png_download_audience || 'all'))}</strong></div>
                             </div>
                             <button type="button" class="btn btn-ghost btn-compact" onclick="switchAdminPanelTab('access')">Configure</button>
                         </div>
@@ -9464,6 +9936,29 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                             </select>
                         </div>
                     </div>
+
+                    <div class="admin-card-box">
+                        <h4>8. Full-View Barcode &amp; Photo PNG Download</h4>
+                        <label class="admin-switch-row" for="cfg-allow-zoom-png-download" style="margin-bottom:12px;">
+                            <span>
+                                <strong>Enable Barcode &amp; Photo PNG Download</strong>
+                                <small>Shows a Download PNG button inside the full-view preview modal for barcodes and product photos</small>
+                            </span>
+                            <span class="sl-switch">
+                                <input type="checkbox" id="cfg-allow-zoom-png-download" ${c.allow_zoom_png_download !== false ? 'checked' : ''} />
+                                <span class="sl-switch-slider"></span>
+                            </span>
+                        </label>
+                        <div class="form-group">
+                            <label for="cfg-zoom-png-download-audience">Who can Download Barcode &amp; Photo PNGs?</label>
+                            <select id="cfg-zoom-png-download-audience" class="form-control">
+                                <option value="all" ${(c.zoom_png_download_audience || 'all') === 'all' ? 'selected' : ''}>Both (Login Users + New / Unlogged Users)</option>
+                                <option value="logged_in" ${c.zoom_png_download_audience === 'logged_in' ? 'selected' : ''}>Logged-in Users Only</option>
+                                <option value="guest_only" ${c.zoom_png_download_audience === 'guest_only' ? 'selected' : ''}>New / Unlogged Users Only (Guests)</option>
+                                <option value="admin_only" ${c.zoom_png_download_audience === 'admin_only' ? 'selected' : ''}>Admin Users Only</option>
+                            </select>
+                        </div>
+                    </div>
                 </form>
             </div>
         `;
@@ -9492,9 +9987,12 @@ async function syncProductsFromSLFacts(lastSyncedIso = '1970-01-01T00:00:00Z') {
                 show_added_info: Boolean(document.getElementById('cfg-show-added-info')?.checked),
                 added_info_audience: document.getElementById('cfg-added-info-audience')?.value || 'all',
                 allow_excel_export: Boolean(document.getElementById('cfg-allow-excel-export')?.checked),
-                excel_export_audience: document.getElementById('cfg-excel-export-audience')?.value || 'all'
+                excel_export_audience: document.getElementById('cfg-excel-export-audience')?.value || 'all',
+                allow_zoom_png_download: Boolean(document.getElementById('cfg-allow-zoom-png-download')?.checked),
+                zoom_png_download_audience: document.getElementById('cfg-zoom-png-download-audience')?.value || 'all'
             };
             await saveSiteConfigPatch(patch);
+            updateZoomDownloadButton();
             if (state.selectedProduct && document.getElementById('detail-modal')?.classList.contains('open')) {
                 renderProductDetailModal(state.selectedProduct);
             }
